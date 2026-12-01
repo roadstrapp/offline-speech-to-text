@@ -66,6 +66,16 @@ pub(crate) fn model_policy(arch: &str, supported: Option<&[String]>, allowed: &[
     -> Result<ModelLanguagePolicy, &'static str>
 {
     use ModelLanguagePolicy::*;
+    if AUTOMATIC_LANGUAGE_ARCHS.contains(&arch) {
+        // Such a model cannot follow a hint, so without a list a saved
+        // language would only mislabel its output for cleanup.
+        if allowed.is_empty() { return Ok(Automatic); }
+        let supported = supported.ok_or("This model cannot confirm support for the chosen languages")?;
+        if !supports_all(supported, allowed) {
+            return Err("Choose languages supported by this speech model");
+        }
+        return Ok(if allowed.len() == 1 { SingleHint } else { Automatic });
+    }
     if allowed.len() < 2 { return Ok(SingleHint); }
     let english_only = supported.is_some_and(english_only);
     if english_only {
@@ -77,7 +87,6 @@ pub(crate) fn model_policy(arch: &str, supported: Option<&[String]>, allowed: &[
     if !supports_all(supported, allowed) {
         return Err("Choose languages supported by this speech model");
     }
-    if AUTOMATIC_LANGUAGE_ARCHS.contains(&arch) { return Ok(Automatic); }
     Ok(Detect)
 }
 
@@ -103,6 +112,9 @@ mod tests {
         assert_eq!(model_policy("granite_speech5_ctc", Some(&granite), &parse_allowed("en,de")), Ok(Automatic));
         assert!(model_policy("granite_speech5_ctc", Some(&granite), &chosen).is_err());
         assert!(model_policy("granite_speech5_ctc", None, &parse_allowed("en,de")).is_err());
+        assert_eq!(model_policy("granite_speech5_ctc", Some(&granite), &[]), Ok(Automatic));
+        assert_eq!(model_policy("granite_speech5_ctc", Some(&granite), &parse_allowed("fr")), Ok(SingleHint));
+        assert!(model_policy("granite_speech5_ctc", Some(&granite), &parse_allowed("sk")).is_err());
         assert_eq!(model_policy("canary", None, &[]), Ok(SingleHint));
         assert_eq!(model_policy("canary", None, &parse_allowed("sk")), Ok(SingleHint));
     }

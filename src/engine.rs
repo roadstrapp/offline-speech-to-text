@@ -154,6 +154,8 @@ pub struct Engine {
     supports_initial_prompt: bool,
     /// Whether runs take preferred words as phrase-boosting terms.
     supports_vocabulary: bool,
+    /// Granite Speech 5 writes `<|nospeech|>` into its text for silence.
+    writes_control_markers: bool,
     custom_terms_path: PathBuf,
     files_dir: PathBuf,
     /// `None` means the runtime preserves long-input context itself (Whisper).
@@ -245,8 +247,11 @@ impl Engine {
         );
         let supports_initial_prompt =
             is_whisper && model.supports(transcribe_cpp::Feature::InitialPrompt);
+        // Phrase boosting is limited to Parakeet: other families that accept
+        // terms put them into a decoder prompt, which this app has not measured.
         let supports_vocabulary =
-            !is_whisper && model.supports(transcribe_cpp::Feature::Vocabulary);
+            model.arch() == "parakeet" && model.supports(transcribe_cpp::Feature::Vocabulary);
+        let writes_control_markers = model.arch() == "granite_speech5_ctc";
         // Whisper Turbo advertises translation despite being unreliable at
         // producing English output; don't apply English-only cleanup there.
         let translates_to_english =
@@ -321,6 +326,7 @@ impl Engine {
             run_ext,
             supports_initial_prompt,
             supports_vocabulary,
+            writes_control_markers,
             custom_terms_path: files_dir.join(crate::custom_terms::FILE_NAME),
             files_dir,
             bounded_window_samples,
@@ -606,7 +612,8 @@ impl Engine {
                 vocabulary: vocabulary.to_vec(),
                 ..Default::default()
             };
-            match self.session.run(samples, &opts).map(without_control_markers) {
+            let markers = self.writes_control_markers;
+            match self.session.run(samples, &opts).map(|t| without_control_markers(t, markers)) {
                 Ok(mut transcript) => {
                     // Most models do not report a language when given one; the cleanup stage
                     // needs to know which language this was.
@@ -623,7 +630,7 @@ impl Engine {
                     partial: Some(transcript),
                     ..
                 }) => {
-                    let mut transcript = without_control_markers(*transcript);
+                    let mut transcript = without_control_markers(*transcript, markers);
                     if transcript.language.is_none() { transcript.language = detected.take(); }
                     return Ok(transcript);
                 }
@@ -651,7 +658,10 @@ impl Engine {
     }
 }
 
-fn without_control_markers(mut transcript: transcribe_cpp::Transcript) -> transcribe_cpp::Transcript {
+fn without_control_markers(mut transcript: transcribe_cpp::Transcript, markers: bool) -> transcribe_cpp::Transcript {
+    if !markers {
+        return transcript;
+    }
     if let std::borrow::Cow::Owned(text) = crate::model_output::strip_control_markers(&transcript.text) {
         transcript.text = text;
     }

@@ -194,7 +194,7 @@
     <string name="models_catalog_section">Other models</string>
     <string name="models_catalog_desc">Exact GGUF downloads supported by this app version. Filter by family; larger models need more memory and storage.</string>
     <string name="models_catalog_all">All families</string>
-    <string name="models_granite_guidance">%1$s · Faster than Parakeet v3 for its 7 languages</string>
+    <string name="models_granite_guidance">%1$s · 7 languages, a little faster than Parakeet v3</string>
     <string name="models_canary_flash_guidance">%1$s · Choose a spoken language for transcription</string>
     <string name="models_catalog_meta">%1$s · %2$s · SHA-256 verified</string>
     <string name="models_catalog_guidance">%1$s · about %2$s RAM · %3$s</string>

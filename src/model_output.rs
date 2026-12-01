@@ -17,8 +17,10 @@ pub(crate) fn padded_for_run(samples: &[f32]) -> std::borrow::Cow<'_, [f32]> {
 }
 
 /// Removes control markers such as `<|nospeech|>` (Granite Speech 5 writes it
-/// for silence) and tidies the spaces they leave. Only `<|name|>` with a plain
-/// ASCII name counts as a marker; any other text is kept as written.
+/// for silence, sometimes followed by a full stop) and tidies the spaces they
+/// leave. Only `<|name|>` with a plain ASCII name counts as a marker; any other
+/// text is kept as written. Punctuation left with no word is no speech. Only
+/// for models known to write markers: other models may transcribe such text.
 pub(crate) fn strip_control_markers(text: &str) -> std::borrow::Cow<'_, str> {
     if !text.contains("<|") {
         return std::borrow::Cow::Borrowed(text);
@@ -43,6 +45,9 @@ pub(crate) fn strip_control_markers(text: &str) -> std::borrow::Cow<'_, str> {
     out.push_str(rest);
     if !removed {
         return std::borrow::Cow::Borrowed(text);
+    }
+    if !out.chars().any(char::is_alphanumeric) {
+        return std::borrow::Cow::Owned(String::new());
     }
     std::borrow::Cow::Owned(out.split_whitespace().collect::<Vec<_>>().join(" "))
 }
@@ -72,6 +77,9 @@ mod tests {
         assert_eq!(strip_control_markers(" <|nospeech|> "), "");
         assert_eq!(strip_control_markers("Hello <|nospeech|> world"), "Hello world");
         assert_eq!(strip_control_markers("<|en|>Hello"), "Hello");
+        assert_eq!(strip_control_markers("<|nospeech|>."), "");
+        assert_eq!(strip_control_markers(" <|nospeech|> . "), "");
+        assert_eq!(strip_control_markers("<|nospeech|> 42."), "42.");
     }
 
     #[test]
