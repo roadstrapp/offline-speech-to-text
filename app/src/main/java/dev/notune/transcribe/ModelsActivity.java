@@ -461,6 +461,9 @@ public class ModelsActivity extends AppCompatActivity {
             if (ModelCatalog.CANARY_FLASH_FILE.equals(model.fileName)) {
                 guidance = getString(R.string.models_canary_flash_guidance, guidance);
             }
+            if (ModelCatalog.GRANITE_5_FILE.equals(model.fileName)) {
+                guidance = getString(R.string.models_granite_guidance, guidance);
+            }
             ((TextView) row.findViewById(R.id.txt_download_model_guidance)).setText(guidance);
             row.findViewById(R.id.btn_download_details)
                     .setOnClickListener(v -> showModelDetails(model));
@@ -538,6 +541,7 @@ public class ModelsActivity extends AppCompatActivity {
             case "Moonshine": return R.string.models_family_moonshine;
             case "GigaAM": return R.string.models_family_gigaam;
             case "MedASR": return R.string.models_family_medasr;
+            case "Granite": return R.string.models_family_granite;
             case "Nemotron": return R.string.models_family_nemotron;
             default: return R.string.models_family_specialist;
         }

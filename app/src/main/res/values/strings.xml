@@ -194,6 +194,7 @@
     <string name="models_catalog_section">Other models</string>
     <string name="models_catalog_desc">Exact GGUF downloads supported by this app version. Filter by family; larger models need more memory and storage.</string>
     <string name="models_catalog_all">All families</string>
+    <string name="models_granite_guidance">%1$s · Faster than Parakeet v3 for its 7 languages</string>
     <string name="models_canary_flash_guidance">%1$s · Choose a spoken language for transcription</string>
     <string name="models_catalog_meta">%1$s · %2$s · SHA-256 verified</string>
     <string name="models_catalog_guidance">%1$s · about %2$s RAM · %3$s</string>
@@ -204,6 +205,7 @@
     <string name="models_family_canary">Multilingual transcription and speech translation. Canary 1B v2 covers 25 European languages and follows the language you choose (English when none is set). Use the benchmark to compare speed on your device.</string>
     <string name="models_family_moonshine">Compact English models, including streaming variants. OSTT keeps each dictation continuous and inserts one final result after you stop.</string>
     <string name="models_family_gigaam">Russian-focused transcription with compact CTC and RNN-T variants.</string>
+    <string name="models_family_granite">Granite Speech 5 transcribes English, French, German, Spanish, Portuguese, Italian and Japanese without being told the language, a little faster than Parakeet v3 on phones. It leaves out filler words, cannot translate and does not use your preferred words while decoding. The older Granite 4 models are much larger.</string>
     <string name="models_family_medasr">Compact English medical-speech specialist. Prefer a general family for ordinary dictation.</string>
     <string name="models_family_nemotron">Streaming-oriented models; the multilingual variant supports language prompting. OSTT keeps each dictation continuous and inserts one final result after you stop.</string>
     <string name="models_family_specialist">Specialist model family. Language and feature support varies by model; review its source details before choosing it over the main recommendation.</string>

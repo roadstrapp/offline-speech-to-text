@@ -37,14 +37,14 @@ class ReleaseConfigurationTest(unittest.TestCase):
     def test_transcribe_cpp_runtime_stays_on_the_reviewed_lockstep_release(self):
         manifest = (ROOT / "Cargo.toml").read_text()
         lockfile = (ROOT / "Cargo.lock").read_text()
-        self.assertIn('transcribe-cpp = "0.4.2"', manifest)
+        self.assertIn('transcribe-cpp = "0.5.2"', manifest)
         self.assertRegex(
             lockfile,
-            r'name = "transcribe-cpp"\nversion = "0\.4\.2"',
+            r'name = "transcribe-cpp"\nversion = "0\.5\.2"',
         )
         self.assertRegex(
             lockfile,
-            r'name = "transcribe-cpp-sys"\nversion = "0\.4\.2"',
+            r'name = "transcribe-cpp-sys"\nversion = "0\.5\.2"',
         )
 
     def test_native_toolchain_is_explicit_and_update_compatible(self):
@@ -840,13 +840,14 @@ class ReleaseConfigurationTest(unittest.TestCase):
         self.assertIn("tryLock()", downloader)
         self.assertIn("setRequestProperty(\"Range\"", downloader)
         self.assertIn("setRequestProperty(\"If-Range\"", downloader)
-        # Three Parakeet entries, the generic pinned() builder, and the auxiliary language detector.
-        self.assertEqual(5, catalog.count("ModelDescriptor.Provenance.EXACT_PINNED"))
+        # Three Parakeet entries, Granite Speech 5, the generic pinned() builder, and the
+        # auxiliary language detector.
+        self.assertEqual(6, catalog.count("ModelDescriptor.Provenance.EXACT_PINNED"))
         self.assertIn("SenseVoice", catalog)
         self.assertIn("Whisper", catalog)
         self.assertIn("parakeet-tdt-1.1b", catalog)
         self.assertIn("parakeet-primeline-Q4_K_M.gguf", catalog)
-        self.assertIn("transcribe.cpp 0.4.2", catalog)
+        self.assertIn("transcribe.cpp 0.5.2", catalog)
         self.assertNotIn("transcribe.cpp 0.1.3", catalog)
         self.assertIn("ModelCatalog.curatedDownloads()", activity)
         self.assertIn("startDownload(model, origin)", activity)

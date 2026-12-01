@@ -46,6 +46,9 @@ static ACTIVE_THREADS: AtomicI32 = AtomicI32::new(0);
 #[derive(Clone)]
 pub(crate) struct TranscriptionJob {
     run_ext: Option<transcribe_cpp::RunExtension>,
+    /// Phrase-boosting terms for models with the runtime's vocabulary feature
+    /// (Parakeet); empty otherwise, which keeps decoding unchanged.
+    vocabulary: Vec<String>,
     preferred_terms: Option<Vec<String>>,
     /// Words the caller of this one request sent (`EXTRA_BIASING_STRINGS`), already
     /// bounded. They live and die with the job: never stored, logged or returned.
@@ -149,6 +152,8 @@ pub struct Engine {
     /// models that don't take the whisper run extension.
     run_ext: Option<transcribe_cpp::RunExtension>,
     supports_initial_prompt: bool,
+    /// Whether runs take preferred words as phrase-boosting terms.
+    supports_vocabulary: bool,
     custom_terms_path: PathBuf,
     files_dir: PathBuf,
     /// `None` means the runtime preserves long-input context itself (Whisper).
@@ -200,9 +205,13 @@ impl Engine {
         let language_policy = crate::language_selection::model_policy(
             &model.arch(), capabilities.as_ref().map(|c| c.languages.as_slice()), allowed_languages
         )?;
-        let language = if language_policy == ModelLanguagePolicy::EnglishOnly {
-            Some("en".to_string())
-        } else { language };
+        let language = match language_policy {
+            ModelLanguagePolicy::EnglishOnly => Some("en".to_string()),
+            // The model picks among its languages itself; a fixed hint would only
+            // mislabel the output language for cleanup.
+            ModelLanguagePolicy::Automatic => None,
+            _ => language,
+        };
         // Canary Flash defaults to English, which can translate German
         // speech even when the requested task is transcription.
         let requires_language = model.variant() == "canary-180m-flash";
@@ -236,6 +245,8 @@ impl Engine {
         );
         let supports_initial_prompt =
             is_whisper && model.supports(transcribe_cpp::Feature::InitialPrompt);
+        let supports_vocabulary =
+            !is_whisper && model.supports(transcribe_cpp::Feature::Vocabulary);
         // Whisper Turbo advertises translation despite being unreliable at
         // producing English output; don't apply English-only cleanup there.
         let translates_to_english =
@@ -252,10 +263,11 @@ impl Engine {
         };
 
         log::info!(
-            "engine: {} threads, task {:?}, whisper run extension: {}",
+            "engine: {} threads, task {:?}, whisper run extension: {}, vocabulary: {}",
             threads,
             task,
-            run_ext.is_some()
+            run_ext.is_some(),
+            supports_vocabulary
         );
         let options = transcribe_cpp::SessionOptions {
             n_threads: threads,
@@ -296,6 +308,7 @@ impl Engine {
                 "moonshine" => 3,
                 "gigaam" => 4,
                 "medasr" => 5,
+                "granite_speech5_ctc" => 6,
                 _ => 0,
             },
             session,
@@ -307,6 +320,7 @@ impl Engine {
             translates_to_english,
             run_ext,
             supports_initial_prompt,
+            supports_vocabulary,
             custom_terms_path: files_dir.join(crate::custom_terms::FILE_NAME),
             files_dir,
             bounded_window_samples,
@@ -341,9 +355,11 @@ impl Engine {
         } else {
             None
         };
+        let vocabulary = self.vocabulary(preferred_terms.as_deref(), request_terms);
         // Exact personal corrections are model-independent, including for
         // Parakeet. Snapshot them beside the Whisper prompt.
         TranscriptionJob {
+            vocabulary,
             corrections,
             preferred_terms,
             request_terms: request_terms.to_vec(),
@@ -399,7 +415,7 @@ impl Engine {
             } else {
                 samples
             };
-            let transcript = self.run(samples, &job.run_ext)?;
+            let transcript = self.run(samples, &job.run_ext, &job.vocabulary)?;
             if !transcript.text.trim().is_empty() {
                 job.output_language = job.output_language.combine(self.output_language(transcript.language.as_deref()));
             }
@@ -451,9 +467,18 @@ impl Engine {
     }
 
     pub(crate) fn refresh_final_terms(&self, job: &mut TranscriptionJob) {
-        // Preparation is non-Whisper only: these terms do not alter its native
-        // run options. Preserve the ordinary Stop-time cleanup snapshot.
+        // Preparation is non-Whisper only. Windows still to decode take the
+        // refreshed boosting terms; prepared ones keep the terms they used.
         (job.preferred_terms, job.corrections) = self.snapshot_cleanup_terms();
+        job.vocabulary = self.vocabulary(job.preferred_terms.as_deref(), &job.request_terms);
+    }
+
+    fn vocabulary(&self, own: Option<&[String]>, request: &[String]) -> Vec<String> {
+        if self.supports_vocabulary {
+            crate::custom_terms::compile_vocabulary(own, request)
+        } else {
+            Vec::new()
+        }
     }
 
     fn snapshot_cleanup_terms(
@@ -484,7 +509,7 @@ impl Engine {
         } else {
             audio
         };
-        let transcript = self.run(audio, &job.run_ext)?;
+        let transcript = self.run(audio, &job.run_ext, &job.vocabulary)?;
         if !transcript.text.trim().is_empty() {
             job.output_language = job.output_language.combine(self.output_language(transcript.language.as_deref()));
         }
@@ -562,12 +587,14 @@ impl Engine {
         &mut self,
         samples: &[f32],
         run_ext: &Option<transcribe_cpp::RunExtension>,
+        vocabulary: &[String],
     ) -> Result<transcribe_cpp::Transcript, String> {
         let range = crate::endpoint::speech_range(samples);
         let samples = &samples[range];
         if samples.is_empty() {
             return Ok(transcribe_cpp::Transcript::default());
         }
+        let samples = &*crate::model_output::padded_for_run(samples);
         // The detected language is per run: it never replaces the user's fixed hint, and a model
         // that rejects it must fail rather than silently leave the allowed set.
         let mut detected = self.detector.as_mut().map(|detector| detector.detect(samples));
@@ -576,9 +603,10 @@ impl Engine {
                 language: detected.clone().or_else(|| self.language.clone()),
                 task: self.task,
                 family: run_ext.clone(),
+                vocabulary: vocabulary.to_vec(),
                 ..Default::default()
             };
-            match self.session.run(samples, &opts) {
+            match self.session.run(samples, &opts).map(without_control_markers) {
                 Ok(mut transcript) => {
                     // Most models do not report a language when given one; the cleanup stage
                     // needs to know which language this was.
@@ -595,7 +623,7 @@ impl Engine {
                     partial: Some(transcript),
                     ..
                 }) => {
-                    let mut transcript = *transcript;
+                    let mut transcript = without_control_markers(*transcript);
                     if transcript.language.is_none() { transcript.language = detected.take(); }
                     return Ok(transcript);
                 }
@@ -621,6 +649,13 @@ impl Engine {
             }
         }
     }
+}
+
+fn without_control_markers(mut transcript: transcribe_cpp::Transcript) -> transcribe_cpp::Transcript {
+    if let std::borrow::Cow::Owned(text) = crate::model_output::strip_control_markers(&transcript.text) {
+        transcript.text = text;
+    }
+    transcript
 }
 
 /// Holds the loaded engine singleton.
@@ -1008,6 +1043,7 @@ mod tests {
     fn final_text_removes_fillers_only_from_known_english_output() {
         let job = |english_output| TranscriptionJob {
             run_ext: None,
+            vocabulary: Vec::new(),
             preferred_terms: None,
             request_terms: Vec::new(),
             corrections: None,

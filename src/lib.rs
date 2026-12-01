@@ -21,6 +21,7 @@ mod inference_gate;
 mod interactive_endpointing;
 mod language_selection;
 mod long_audio;
+mod model_output;
 mod managed_capture;
 pub mod main_activity;
 pub mod models;

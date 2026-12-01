@@ -8,12 +8,13 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Offline catalog for exact model artifacts supported by transcribe.cpp 0.4.2.
+ * Offline catalog for exact model artifacts supported by transcribe.cpp 0.5.2.
  */
 public final class ModelCatalog {
     static final String CANARY_FLASH_FILE = "canary-180m-flash-Q4_K_M.gguf";
     private static final long MIB = 1024L * 1024L;
-    private static final String RUNTIME = "transcribe.cpp 0.4.2";
+    private static final String RUNTIME = "transcribe.cpp 0.5.2";
+    static final String GRANITE_5_FILE = "granite-speech-5.0-470m-turboctc-Q8_0.gguf";
     private static final LinkedHashSet<String> PARAKEET_V3_LANGUAGES =
             new LinkedHashSet<>(Arrays.asList(
                     "bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de",
@@ -101,6 +102,30 @@ public final class ModelCatalog {
             false, ModelDescriptor.Capability.UNSUPPORTED);
 
     /**
+     * IBM Granite Speech 5.0 470M TurboCTC, multilingual release, as converted for
+     * transcribe.cpp in a community repository (the transcribe.cpp model collection only
+     * has the earlier English-only build). It transcribes each of its seven languages
+     * without a language hint, so it ignores the single-language choice but still accepts
+     * a "Languages I speak" list it covers. Q8 rather than Q4: on phones without i8mm the
+     * Q4_K build measured slower.
+     */
+    private static final ModelDescriptor GRANITE_5 = new ModelDescriptor(
+            "granite-speech-5-0-470m-turboctc-q8-0", "Granite Speech 5 · Q8", "Granite",
+            RUNTIME, GRANITE_5_FILE, 505663136L,
+            "fc34cbe71f979a6aeb8bea08bfac88d5c62c1736c0bc845827e37c90f28e336c",
+            "https://huggingface.co/vladers/granite-speech-5.0-470m-turboctc-GGUF/resolve/"
+                    + "88845afaa7beadca4b9ec545df0dd7332349ab88/" + GRANITE_5_FILE + "?download=true",
+            "https://huggingface.co/vladers/granite-speech-5.0-470m-turboctc-GGUF",
+            "Apache-2.0", "https://www.apache.org/licenses/LICENSE-2.0",
+            Collections.singleton("arm64-v8a"), false, false,
+            new LinkedHashSet<>(Arrays.asList("en", "fr", "de", "es", "pt", "it", "ja")),
+            ModelDescriptor.Capability.SUPPORTED, ModelDescriptor.Capability.UNSUPPORTED,
+            ModelDescriptor.Capability.UNSUPPORTED, ModelDescriptor.Capability.UNSUPPORTED,
+            Math.max(1024L * MIB, 505663136L * 2L + 512L * MIB), 505663136L + 64L * MIB,
+            ModelDescriptor.Provenance.EXACT_PINNED,
+            false, ModelDescriptor.Capability.UNKNOWN);
+
+    /**
      * Picks which of the user's languages is being spoken (VoxLingua107 ECAPA-TDNN, 107
      * languages). Auxiliary: downloaded on request, kept out of the speech-model list.
      */
@@ -143,6 +168,7 @@ public final class ModelCatalog {
         add(models, "GigaAM", "gigaam-v3-e2e-ctc-gguf", "59717de63d50dd9dd93b3249da6ad3f2f1c4ad6b", "gigaam-v3-e2e-ctc-Q4_K_M.gguf", 182497888L, "35581e11e048eef785657cff07e5fced794bba6d9c75143257f6452c8aeea655");
         add(models, "GigaAM", "gigaam-v3-e2e-rnnt-gguf", "3efd5b39882ceadca5570a8fb9fa1a2c801d6d6d", "gigaam-v3-e2e-rnnt-Q4_K_M.gguf", 183948704L, "7d69952fb431a8d7800ed9910dc61fea37d8406bfe96d10bf24c8bd4b7c68623");
         add(models, "GigaAM", "gigaam-v3-rnnt-gguf", "93cba3cdf21d66ca7a746718c849419c2946d6bb", "gigaam-v3-rnnt-Q4_K_M.gguf", 183246752L, "33b09558330ccfdc5c156e6d6b57c89759a0ac3b653bcdfcd5f1e13f20fc1e76");
+        models.add(GRANITE_5);
         add(models, "Granite", "granite-4.0-1b-speech-gguf", "9f243e662e448e8bcc64c3b1195413e106002334", "granite-4.0-1b-speech-Q4_K_M.gguf", 1602904800L, "eacd9bc06063a3fdb6bf904a2a82c2646d504922c6e4e5eb1988d61e780884d1");
         add(models, "Granite", "granite-speech-4.1-2b-gguf", "8636dae5eebb011a3d9b56215944ed0925a0d035", "granite-speech-4.1-2b-Q4_K_M.gguf", 1602904800L, "3171de08a99315481f0eac1979cbc0684911631d59907b2fe1e189dbcdce135f");
         add(models, "Granite", "granite-speech-4.1-2b-nar-gguf", "97fd42ae95532f13f119f78e048f46b5f5f1eee3", "granite-speech-4.1-2b-nar-Q4_K_M.gguf", 1560008832L, "68537a51d4d6d5a6be6e50f735a08af16646afba70fe8ab80dfe60ba7623325f");
@@ -210,7 +236,7 @@ public final class ModelCatalog {
         java.util.Set<String> choices = new LinkedHashSet<>(Arrays.asList(
                 DefaultModelContract.FILE_NAME, "parakeet-tdt-0.6b-v3-Q8_0.gguf",
                 "parakeet-primeline-Q4_K_M.gguf", "parakeet-ultra-Q4_K_M.gguf",
-                CANARY_FLASH_FILE, "canary-1b-v2-Q4_K_M.gguf",
+                CANARY_FLASH_FILE, "canary-1b-v2-Q4_K_M.gguf", GRANITE_5_FILE,
                 "whisper-tiny.en-Q4_K_M.gguf",
                 "whisper-tiny-Q4_K_M.gguf", "whisper-base-Q4_K_M.gguf",
                 "whisper-small-Q4_K_M.gguf", "whisper-medium-Q4_K_M.gguf",

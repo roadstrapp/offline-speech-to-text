@@ -54,8 +54,13 @@ pub(crate) fn english_only(supported: &[String]) -> bool {
 
 /// Loading policy for a saved multi-language list. The speech model remains the
 /// authority on supported languages; an unsupported list never becomes auto-detection.
+/// `Automatic` is a model that transcribes each of its languages without being told
+/// which one is spoken, so a supported list needs no separate detector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ModelLanguagePolicy { SingleHint, IgnoresList, EnglishOnly, Detect }
+pub(crate) enum ModelLanguagePolicy { SingleHint, IgnoresList, EnglishOnly, Automatic, Detect }
+
+/// Architectures that recognize any of their languages without a language hint.
+const AUTOMATIC_LANGUAGE_ARCHS: &[&str] = &["granite_speech5_ctc"];
 
 pub(crate) fn model_policy(arch: &str, supported: Option<&[String]>, allowed: &[String])
     -> Result<ModelLanguagePolicy, &'static str>
@@ -72,6 +77,7 @@ pub(crate) fn model_policy(arch: &str, supported: Option<&[String]>, allowed: &[
     if !supports_all(supported, allowed) {
         return Err("Choose languages supported by this speech model");
     }
+    if AUTOMATIC_LANGUAGE_ARCHS.contains(&arch) { return Ok(Automatic); }
     Ok(Detect)
 }
 
@@ -93,6 +99,10 @@ mod tests {
         }
         assert!(model_policy("whisper", Some(&["en".into()]), &parse_allowed("sk,de")).is_err());
         assert_eq!(model_policy("parakeet", None, &chosen), Ok(IgnoresList));
+        let granite: Vec<String> = ["en", "fr", "de", "es", "pt", "it", "ja"].map(String::from).into();
+        assert_eq!(model_policy("granite_speech5_ctc", Some(&granite), &parse_allowed("en,de")), Ok(Automatic));
+        assert!(model_policy("granite_speech5_ctc", Some(&granite), &chosen).is_err());
+        assert!(model_policy("granite_speech5_ctc", None, &parse_allowed("en,de")).is_err());
         assert_eq!(model_policy("canary", None, &[]), Ok(SingleHint));
         assert_eq!(model_policy("canary", None, &parse_allowed("sk")), Ok(SingleHint));
     }

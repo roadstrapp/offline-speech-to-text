@@ -136,7 +136,7 @@ public final class BehaviorTest {
         assertEquals(true, model.abis.contains("arm64-v8a")
                         && !model.requiresDotProduct && !model.requiresFp16,
                 "the baseline backend keeps every arm64 model installable");
-        assertEquals(13, ModelCatalog.curatedDownloads().size(), "picker only offers qualified choices");
+        assertEquals(14, ModelCatalog.curatedDownloads().size(), "picker only offers qualified choices");
         Set<String> curated = new HashSet<>();
         for (ModelDescriptor choice : ModelCatalog.curatedDownloads()) curated.add(choice.fileName);
         assertEquals(true, curated.contains("parakeet-tdt-0.6b-v3-Q8_0.gguf"), "owner reference has a verified download");
@@ -145,6 +145,18 @@ public final class BehaviorTest {
         assertEquals(true, curated.contains(ultra.fileName) && ultra.supportsLanguage("")
                         && ultra.supportsLanguage("en") && ultra.supportsLanguage("de"),
                 "Ultra remains usable in Auto and covers both tested languages");
+        ModelDescriptor granite = ModelCatalog.findByFileName(ModelCatalog.GRANITE_5_FILE);
+        assertEquals(true, curated.contains(granite.fileName) && granite.supportsLanguage("")
+                        && granite.supportsLanguage("de-DE") && granite.supportsLanguage("ja")
+                        && !granite.supportsLanguage("nl"),
+                "Granite Speech 5 is offered for its seven languages and needs no language choice");
+        assertEquals(true, granite.downloadUrl.contains(
+                        "vladers/granite-speech-5.0-470m-turboctc-GGUF/resolve/88845afaa7beadca4b9ec545df0dd7332349ab88/")
+                        && granite.byteSize == 505663136L
+                        && "Apache-2.0".equals(granite.licenseId),
+                "Granite Speech 5 is pinned to the reviewed multilingual Q8 artifact");
+        assertEquals(ModelDescriptor.Capability.UNKNOWN, granite.languageChoice,
+                "Granite keeps the spoken-language list instead of offering to clear it");
         ModelDescriptor canary = ModelCatalog.findByFileName("canary-1b-v2-Q4_K_M.gguf");
         assertEquals(true, canary.supportsLanguage("de-DE") && canary.supportsLanguage("en"),
                 "Canary v2 lists its 25 European languages");
@@ -161,7 +173,7 @@ public final class BehaviorTest {
                 }
             }
         }
-        assertEquals(55, ModelCatalog.verifiedDownloads().size(),
+        assertEquals(56, ModelCatalog.verifiedDownloads().size(),
                 "every model variant supported by the pinned runtime is downloadable");
         assertEquals(true, ModelCatalog.verifiedDownloads().stream().allMatch(
                         ModelDescriptor::isVerifiedDownload),
@@ -204,7 +216,7 @@ public final class BehaviorTest {
                 "primeLine downloads use the reviewed immutable model revision");
         assertEquals(true, primeLine.supportsLanguage("de-DE"),
                 "primeLine advertises its retained Parakeet v3 language coverage");
-        assertEquals("transcribe.cpp 0.4.2", primeLine.backend,
+        assertEquals("transcribe.cpp 0.5.2", primeLine.backend,
                 "new catalog entries name the active runtime version");
         assertEquals(true, ModelCatalog.localePreferredBalanced("fr-FR") == null,
                 "a language-tuned model does not override the general default elsewhere");

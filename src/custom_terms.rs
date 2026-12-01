@@ -137,6 +137,19 @@ pub(crate) fn parse_request_terms(raw: &str) -> Vec<String> {
     terms
 }
 
+/// Phrase-boosting terms for one job (models with the runtime's vocabulary feature):
+/// the user's own words first, then the request's words not already listed. Both lists
+/// are already bounded; nothing here is stored or logged.
+pub(crate) fn compile_vocabulary(own: Option<&[String]>, request: &[String]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    own.unwrap_or_default()
+        .iter()
+        .chain(request)
+        .filter(|term| seen.insert(term.to_lowercase()))
+        .cloned()
+        .collect()
+}
+
 /// The Whisper prompt for one job: the user's own words exactly as `compile_prompt`
 /// places them, then the request's words in the caller's order while they fit in the
 /// same bound. A request can therefore never push one of the user's words out.

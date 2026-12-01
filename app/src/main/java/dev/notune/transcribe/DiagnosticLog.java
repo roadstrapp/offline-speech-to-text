@@ -59,7 +59,7 @@ public final class DiagnosticLog {
             "created", "destroyed", "recording", "cancelled");
     private static final Set<String> ROUTES = tokens("ime", "microphone", "caller_audio");
     private static final Set<String> PHASES = tokens("capture", "processing", "delivery", "sample");
-    private static final Set<String> MODEL_FAMILIES = tokens("unknown", "whisper", "parakeet", "moonshine", "gigaam", "medasr");
+    private static final Set<String> MODEL_FAMILIES = tokens("unknown", "whisper", "parakeet", "moonshine", "gigaam", "medasr", "granite");
     private static final Set<String> REASONS = tokens("start", "stop", "end", "cancel", "destroy", "error",
             "text", "empty_decode", "insufficient_audio", "input_error", "delivered", "retained", "discarded", "callback_failed");
     private static final Set<String> OUTCOMES = tokens("text", "insufficient_audio", "empty_decode", "input_error");

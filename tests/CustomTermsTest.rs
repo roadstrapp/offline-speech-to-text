@@ -153,3 +153,16 @@ fn a_repeated_request_word_at_the_byte_bound_does_not_end_the_list() {
     assert_eq!(words.len(), 205);
     assert_eq!(words.last().unwrap(), "Droneboard");
 }
+
+#[test]
+fn vocabulary_lists_own_words_then_new_request_words() {
+    let own = vec!["Nostr".to_string(), "HeliBoard".to_string()];
+    assert_eq!(
+        custom_terms::compile_vocabulary(Some(&own), &request(&["Droneboard", "nostr", "Zapstore", "droneboard"])),
+        ["Nostr", "HeliBoard", "Droneboard", "Zapstore"]
+    );
+    assert!(custom_terms::compile_vocabulary(None, &[]).is_empty());
+    // Unlike the Whisper prompt there is no byte budget: every bounded request word is kept.
+    let thousand: Vec<String> = (0..1000).map(|index| format!("name{index}")).collect();
+    assert_eq!(custom_terms::compile_vocabulary(Some(&own), &thousand).len(), 1002);
+}
