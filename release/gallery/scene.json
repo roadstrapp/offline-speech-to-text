@@ -1,0 +1,17 @@
+{
+  "app": "offline-speech-to-text",
+  "content_origin": "authentic-app-content",
+  "original_fiction": false,
+  "content": {
+    "home": "Home with Granite Speech 5 active, ready for voice input.",
+    "installed": "Granite Speech 5 and Parakeet v3 Q8 are both installed. Granite Speech 5 is active."
+  },
+  "source_inputs": {
+    "app/src/main/java/dev/notune/transcribe/MainActivity.java": "e8a5199740ac8ebf3f8b6a987599c7f785cb7080c514d77d103850d2fd1e1627",
+    "app/src/main/java/dev/notune/transcribe/ModelsActivity.java": "87bce86fdde7ab54c2360777decbf3c2e3069325dcab11cbce66562ebd3ab7b8",
+    "app/src/main/java/dev/notune/transcribe/ModelCatalog.java": "41b5812a3c8b1ba0e6957439c0648b2cc1130ed90906b12576cb2d38e4cc4097"
+  },
+  "rights": "The captures show the open-source application UI and its shipped speech model catalogue.",
+  "provenance": "Native Android screenshots from the 0.27.0 release qualification on a Pixel 6a.",
+  "capture_relationship": "This descriptor records the two installed-app states reached by the original qualification script after downloading Granite and switching models."
+}

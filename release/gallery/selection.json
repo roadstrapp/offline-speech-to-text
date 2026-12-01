@@ -1,0 +1,17 @@
+{
+  "release": "0.27.0",
+  "images": [
+    {
+      "screen": "home-ready",
+      "image": "images/granite-home.png",
+      "caption": "Use Granite Speech 5 for voice input.",
+      "sha256": "554609bdc4f65a2415868859abbeb294108c8bd97b31ad3b2c2ea6e49e3cb0fb"
+    },
+    {
+      "screen": "installed-models",
+      "image": "images/granite-installed-models.png",
+      "caption": "Switch between downloaded speech models.",
+      "sha256": "a97bfb60cacd40b6bdc354e4b6d5ffb38677871656b7e0ddd5ed49925931aa19"
+    }
+  ]
+}
