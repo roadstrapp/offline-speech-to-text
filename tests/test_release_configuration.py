@@ -640,7 +640,7 @@ class ReleaseConfigurationTest(unittest.TestCase):
         self.assertNotIn("trailing_silence_samples", capture)
         self.assertNotIn("Command::Chunk", background)
         self.assertNotIn("active_chunk_plan", voice + recognizer + engine)
-        self.assertIn("let transcript = self.run(samples, &job.run_ext)?", engine)
+        self.assertIn("let transcript = self.run(samples, &job.run_ext, &job.vocabulary)?", engine)
         self.assertIn("job.output_language = job.output_language.combine(self.output_language(transcript.language.as_deref()))", engine)
         self.assertIn("if let Some(max_window_samples) = self.bounded_window_samples", engine)
         self.assertIn("crate::long_audio::stitch", engine)
