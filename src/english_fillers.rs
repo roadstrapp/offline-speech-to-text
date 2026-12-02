@@ -88,9 +88,8 @@ fn remove_with_protected(text: &str, protected: &[Range<usize>]) -> String {
     let mut copied: Vec<Range<usize>> = Vec::new();
     let mut copy_from = 0;
     let mut has_prefix_content = false;
-    // Output offset and source offset of the word following a capitalized filler that began a
-    // sentence; that word inherits the sentence case once the filler disappears.
-    let mut recapitalize: Vec<(usize, usize)> = Vec::new();
+    // Each pending sentence start refers to the source, even when a later filler trims output.
+    let mut recapitalize = Vec::new();
     let guard = ProtectedText::new(text, protected);
 
     for (start, character) in text.char_indices() {
@@ -188,24 +187,30 @@ fn remove_with_protected(text: &str, protected: &[Range<usize>]) -> String {
             // Move that source pointer past the entire removed chain before checking protection.
             advance_capitalization(&mut recapitalize, text, remove_start..end);
             if starts_sentence {
-                recapitalize.push((output.len(), end));
+                recapitalize.push(end);
             }
             copy_from = end;
         }
     }
     output.push_str(&text[copy_from..]);
-    for (offset, source) in recapitalize.into_iter().rev() {
-        // The recognizer capitalizes a filler at the beginning of a sentence. Preserve that
-        // sentence case when the filler itself disappears.
-        let Some((relative, first)) = output
-            .get(offset..)
-            .and_then(|rest| rest.char_indices().find(|(_, next)| !next.is_whitespace()))
-        else {
+    copied.push(copy_from..text.len());
+
+    // Both the targets and copied spans are in source order. Walk them backward
+    // so capitalization that changes byte length cannot shift an earlier target.
+    let mut spans = copied.into_iter().rev().peekable();
+    let mut span_end = output.len();
+    for source in recapitalize.into_iter().rev() {
+        let source = capitalization_target(text, source);
+        while let Some(range) = spans.peek().filter(|range| source < range.start) {
+            span_end -= range.len();
+            spans.next();
+        }
+        let Some(range) = spans.peek().filter(|range| range.contains(&source)) else {
             continue;
         };
-        let source = capitalization_target(text, source);
+        let at = span_end - (range.end - source);
+        let first = output[at..].chars().next().expect("copied character");
         if first.is_lowercase() && guard.allows(source, source + first.len_utf8()) {
-            let at = offset + relative;
             let uppercase = first.to_uppercase().collect::<String>();
             output.replace_range(at..at + first.len_utf8(), &uppercase);
         }
@@ -310,16 +315,16 @@ fn capitalization_target(text: &str, source: usize) -> usize {
         .map_or(text.len(), |offset| source + offset)
 }
 
-fn advance_capitalization(recapitalize: &mut [(usize, usize)], text: &str, removed: Range<usize>) {
-    for (_, source) in recapitalize {
+fn advance_capitalization(recapitalize: &mut [usize], text: &str, removed: Range<usize>) {
+    for source in recapitalize {
         if *source < removed.end && removed.contains(&capitalization_target(text, *source)) {
             *source = removed.end;
         }
     }
 }
 
-fn cancel_capitalization(recapitalize: &mut Vec<(usize, usize)>, text: &str, filler: usize) {
-    recapitalize.retain(|&(_, source)| {
+fn cancel_capitalization(recapitalize: &mut Vec<usize>, text: &str, filler: usize) {
+    recapitalize.retain(|&source| {
         source > filler || capitalization_target(text, source) != filler
     });
 }

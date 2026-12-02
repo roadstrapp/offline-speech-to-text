@@ -45,16 +45,16 @@ final class PersonalCorrections {
     static final class Rule {
         final String heard;
         final String written;
-        final boolean changesNumber;
+        final boolean inactive;
 
         Rule(String heard, String written) {
             this(heard, written, false);
         }
 
-        private Rule(String heard, String written, boolean changesNumber) {
+        private Rule(String heard, String written, boolean inactive) {
             this.heard = heard;
             this.written = written;
-            this.changesNumber = changesNumber;
+            this.inactive = inactive;
         }
     }
 
@@ -87,7 +87,7 @@ final class PersonalCorrections {
         Set<String> inactiveTargets = new HashSet<>();
         for (Rule rule : rules) {
             byWritten.computeIfAbsent(rule.written, ignored -> new ArrayList<>()).add(rule.heard);
-            if (rule.changesNumber) inactiveTargets.add(rule.written);
+            if (rule.inactive) inactiveTargets.add(rule.written);
         }
         List<Group> groups = new ArrayList<>(byWritten.size());
         byWritten.forEach((written, heard) ->
@@ -153,7 +153,7 @@ final class PersonalCorrections {
     }
 
     private static Parsed fromPairs(List<Rule> pairs, boolean readingStoredRules,
-            Map<String, String> storedNumberMismatches) throws InvalidCorrectionsException {
+            Map<String, String> storedInactiveRules) throws InvalidCorrectionsException {
         List<Rule> rules = new ArrayList<>();
         Set<String> sources = new HashSet<>();
         List<Rule> input = pairs == null ? Collections.emptyList() : pairs;
@@ -166,8 +166,6 @@ final class PersonalCorrections {
             }
             String heard = DictionaryText.normalize(pair.heard);
             String written = DictionaryText.normalize(pair.written);
-            // Older editors could save nonbreaking-space sides. Keep them
-            // editable; native validation rejects whitespace-only rules.
             if (heard.isEmpty() || written.isEmpty()) {
                 throw new InvalidCorrectionsException(Problem.EMPTY_SIDE);
             }
@@ -185,12 +183,14 @@ final class PersonalCorrections {
             if (!sources.add(sourceKey)) {
                 throw new InvalidCorrectionsException(Problem.AMBIGUOUS_SOURCE);
             }
-            boolean changesNumber = !numbers(heard).equals(numbers(written));
-            if (changesNumber && !readingStoredRules
-                    && !written.equals(storedNumberMismatches.get(heard))) {
-                throw new InvalidCorrectionsException(Problem.NUMBER_MISMATCH);
+            Problem inactiveReason = isBlankSide(heard) || isBlankSide(written)
+                    ? Problem.EMPTY_SIDE
+                    : !numbers(heard).equals(numbers(written)) ? Problem.NUMBER_MISMATCH : null;
+            if (inactiveReason != null && !readingStoredRules
+                    && !written.equals(storedInactiveRules.get(heard))) {
+                throw new InvalidCorrectionsException(inactiveReason);
             }
-            rules.add(new Rule(heard, written, changesNumber));
+            rules.add(new Rule(heard, written, inactiveReason != null));
         }
 
         StringBuilder stored = new StringBuilder();
@@ -226,13 +226,20 @@ final class PersonalCorrections {
         try {
             parsed = fromPairs(pairs);
         } catch (InvalidCorrectionsException failure) {
-            if (failure.problem != Problem.NUMBER_MISMATCH) throw failure;
-            // Only unchanged inactive rows from the current file qualify.
-            Map<String, String> storedNumberMismatches = new LinkedHashMap<>();
-            for (Rule rule : read(filesDir).rules) {
-                if (rule.changesNumber) storedNumberMismatches.put(rule.heard, rule.written);
+            if (failure.problem != Problem.NUMBER_MISMATCH && failure.problem != Problem.EMPTY_SIDE) {
+                throw failure;
             }
-            parsed = fromPairs(pairs, false, storedNumberMismatches);
+            // Only unchanged inactive rows from the current file qualify.
+            Map<String, String> storedInactiveRules = new LinkedHashMap<>();
+            try {
+                for (Rule rule : read(filesDir).rules) {
+                    if (rule.inactive) storedInactiveRules.put(rule.heard, rule.written);
+                }
+            } catch (InvalidCorrectionsException | CharacterCodingException ignored) {
+                throw failure;
+            }
+            if (storedInactiveRules.isEmpty()) throw failure;
+            parsed = fromPairs(pairs, false, storedInactiveRules);
         }
         DictionaryFiles.write(filesDir, FILE_NAME, parsed.storedText);
         return parsed;
@@ -275,6 +282,14 @@ final class PersonalCorrections {
             }
         }
         return false;
+    }
+
+    private static boolean isBlankSide(String value) {
+        // Normalization has already collapsed other spaces and controls are rejected.
+        for (int index = 0; index < value.length(); index++) {
+            if (!Character.isSpaceChar(value.charAt(index))) return false;
+        }
+        return true;
     }
 
     private static String numbers(String value) {

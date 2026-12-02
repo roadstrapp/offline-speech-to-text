@@ -110,7 +110,7 @@ public final class CustomTermsActivity extends AppCompatActivity {
             try {
                 if (checked && (correctionsLoadFailed
                         || PersonalCorrections.read(getFilesDir()).rules.stream()
-                                .noneMatch(rule -> !rule.changesNumber))) {
+                                .noneMatch(rule -> !rule.inactive))) {
                     setCorrectionsSwitch(false);
                     snackbar(getString(correctionsLoadFailed
                             ? R.string.dictionary_corrections_unreadable
@@ -492,7 +492,7 @@ public final class CustomTermsActivity extends AppCompatActivity {
     private void updateCorrectionsValidation() {
         correctionsLoadError.setText(correctionsLoadFailed
                 ? R.string.dictionary_corrections_unreadable
-                : R.string.dictionary_corrections_number_warning);
+                : R.string.dictionary_corrections_inactive_warning);
         boolean hasInactiveRules = correctionGroups.stream().anyMatch(group -> group.hasInactiveRules);
         correctionsLoadError.setVisibility(correctionsLoadFailed || hasInactiveRules
                 ? View.VISIBLE : View.GONE);

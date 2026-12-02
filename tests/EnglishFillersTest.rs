@@ -70,6 +70,8 @@ fn filler_chains_leave_dictionary_and_caller_spellings_intact() {
     let finish = |raw: &str| transcript_cleanup::finish(raw.to_owned(), OutputLanguage::English, None, Some(&rules));
     assert_eq!(finish("Ready!Uh um um. brand works."), "Ready! iOS works.");
     assert_eq!(finish("Ready. Uh (uh) brand works."), "Ready. iOS works.");
+    assert_eq!(finish("Ready. Uh uh? brand works."), "Ready.? iOS works.");
+    assert_eq!(finish("Um.\r\nUh Um. . brand works."), ". iOS works.");
     assert_eq!(finish("status Um. brand works."), "Ready. iOS works.");
     let terms = vec!["iOS".to_owned()];
     assert_eq!(transcript_cleanup::finish("Ready. Um. IOS works.".to_owned(), OutputLanguage::English, Some(&terms), None), "Ready. iOS works.");

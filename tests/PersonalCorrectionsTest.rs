@@ -68,16 +68,22 @@ fn invalid_or_disabled_files_fail_closed() {
     let loaded = personal_corrections::load(&root).unwrap();
     assert_eq!(personal_corrections::apply("ipf", &loaded), "IPF");
     let rule_file = root.join(personal_corrections::FILE_NAME);
-    std::fs::write(&rule_file, "roughly ½ => Roughly Half\nipf => IPF\n").unwrap();
+    std::fs::write(
+        &rule_file,
+        "roughly ½ => Roughly Half\n\u{a0} => Nonbreaking Source\n\
+         nonbreaking target => \u{2007}\u{202f}\nipf => IPF\n",
+    )
+    .unwrap();
     let loaded = personal_corrections::load(&root).unwrap();
     assert_eq!(
-        personal_corrections::apply("roughly ½ and ipf", &loaded),
-        "roughly ½ and IPF"
+        personal_corrections::apply("roughly ½ and ipf and nonbreaking target", &loaded),
+        "roughly ½ and IPF and nonbreaking target"
     );
     for rejected in [
         "bad data\nipf => IPF\n",
-        "\u{a0} => Nonbreaking Source\nipf => IPF\n",
-        "nonbreaking target => \u{2007}\u{202f}\nipf => IPF\n",
+        "nonbreaking target => \u{2007}\u{202f}\n",
+        "nonbreaking target => \u{2007}\u{202f}\nNONBREAKING TARGET => Another\nipf => IPF\n",
+        "empty side => \nipf => IPF\n",
         "roughly ½ => Roughly Half\nROUGHLY ½ => Roughly ½\nipf => IPF\n",
         "roughly ½ => \"Roughly Half\"\nipf => IPF\n",
         "roughly ½ => Roughly Half\n",

@@ -113,8 +113,8 @@ final class CallerAudioProviderDeviceTest {
             Matcher match = phrase.matcher(baseline);
             if (!match.find()) throw new AssertionError("caller benchmark lacks its fixture phrase");
 
-            // This fraction replacement was accepted by older app versions.
-            String legacy = "roughly ½ => roughly half\n";
+            // These legacy rows must not disable the valid correction.
+            String legacy = "roughly ½ => roughly half\nblank target => \u00A0\n";
             DictionaryFiles.write(directory, PersonalCorrections.FILE_NAME, legacy);
             PersonalCorrections.Parsed saved = PersonalCorrections.writePairs(directory,
                     PersonalCorrections.editGroup(PersonalCorrections.read(directory).rules,

@@ -1042,12 +1042,13 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
     private void checkInactiveCorrectionSave(File files, java.lang.reflect.Field dialogField)
             throws Exception {
         PersonalCorrections.setEnabled(files, false);
-        DictionaryFiles.write(files, PersonalCorrections.FILE_NAME, "roughly ½ => Roughly Half\n");
+        String legacy = "roughly ½ => Roughly Half\nblank target => \u00A0\n";
+        DictionaryFiles.write(files, PersonalCorrections.FILE_NAME, legacy);
         launchCorrections();
         runSafelyOnMainSync(() -> {
             android.widget.TextView warning = current.findViewById(R.id.personal_corrections_load_error);
             check(warning.isShown() && warning.getText().toString().equals(
-                    current.getString(R.string.dictionary_corrections_number_warning)),
+                    current.getString(R.string.dictionary_corrections_inactive_warning)),
                     "the legacy rule needs an actionable warning");
             current.findViewById(R.id.personal_corrections_add).performClick();
         });
@@ -1073,8 +1074,22 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         });
         check(PersonalCorrections.isEnabled(files), "Turn on did not persist opt-in");
         check(PersonalCorrections.read(files).storedText.equals(
-                "roughly ½ => Roughly Half\ncedar field => CedarField\n"),
+                legacy + "cedar field => CedarField\n"),
                 "Turn on changed the saved rules");
+        runSafelyOnMainSync(() ->
+                current.findViewById(R.id.personal_corrections_add).performClick());
+        androidx.appcompat.app.AlertDialog blank =
+                (androidx.appcompat.app.AlertDialog) dialogField.get(current);
+        runSafelyOnMainSync(() -> {
+            ((android.widget.EditText) blank.findViewById(R.id.personal_correction_original))
+                    .setText("new blank target");
+            ((android.widget.EditText) blank.findViewById(R.id.personal_correction_replacement))
+                    .setText("\u00A0");
+            blank.findViewById(android.R.id.button1).performClick();
+            check(blank.isShowing(), "a new blank replacement was accepted");
+        });
+        check(PersonalCorrections.read(files).storedText.equals(
+                legacy + "cedar field => CedarField\n"), "invalid save changed the file");
     }
 
     private void checkShortCorrectionWindow(File files, java.lang.reflect.Field dialogField)

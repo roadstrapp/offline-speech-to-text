@@ -22,6 +22,6 @@
     <string name="dictionary_corrections_unreadable">Saved corrections could not be read. Clear them to start again.</string>
     <string name="dictionary_corrections_saved_off">Saved. Exact corrections are off.</string>
     <string name="dictionary_corrections_turn_on">Turn on</string>
-    <string name="dictionary_corrections_number_warning">Some corrections are inactive because they change numeric characters. Edit or remove those corrections.</string>
+    <string name="dictionary_corrections_inactive_warning">Some corrections are inactive. Both fields need text, and numeric characters must stay the same. Edit or remove those corrections.</string>
     <string name="dictionary_correction_inactive_group">Contains inactive rules · %1$s</string>
 </resources>

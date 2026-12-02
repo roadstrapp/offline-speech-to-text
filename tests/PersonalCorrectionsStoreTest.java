@@ -154,7 +154,22 @@ public final class PersonalCorrectionsStoreTest {
         String legacy = "\u00A0 => Nonbreaking Source\nnonbreaking target => \u2007\u202F\n";
         try {
             Files.writeString(file, legacy + "cedar field => CedarField\n");
+            PersonalCorrections.setEnabled(root.toFile(), true);
             var stored = PersonalCorrections.read(root.toFile());
+            assertEquals(true, stored.rules.get(0).inactive, "blank heard form is inactive");
+            assertEquals(true, stored.rules.get(1).inactive, "blank replacement is inactive");
+            assertProblem(PersonalCorrections.Problem.EMPTY_SIDE, "new blank => \u00A0\n");
+            assertProblem(PersonalCorrections.Problem.EMPTY_SIDE, "\u202F => New Blank\n");
+            try {
+                PersonalCorrections.writePairs(root.toFile(), List.of(
+                        new PersonalCorrections.Rule("new blank", "\u00A0")));
+                throw new AssertionError("an edit introduced a new blank side");
+            } catch (PersonalCorrections.InvalidCorrectionsException error) {
+                assertEquals(PersonalCorrections.Problem.EMPTY_SIDE, error.problem,
+                        "reject a new blank side when legacy rows exist");
+            }
+            assertEquals(legacy + "cedar field => CedarField\n", Files.readString(file),
+                    "failed edit did not write");
             assertEquals(3, PersonalCorrections.groups(stored.rules).size(),
                     "the editor can show both legacy groups and the valid one");
 
@@ -170,7 +185,9 @@ public final class PersonalCorrectionsStoreTest {
             assertEquals("nonbreaking target => Nonbreaking Target\ncedar grove => CedarGrove\n",
                     PersonalCorrections.read(root.toFile()).storedText,
                     "an individual edit and removal repair the file");
+            assertEquals(true, PersonalCorrections.isEnabled(root.toFile()), "repair keeps opt-in");
         } finally {
+            PersonalCorrections.setEnabled(root.toFile(), false);
             Files.deleteIfExists(file);
             Files.delete(root);
         }
@@ -208,7 +225,7 @@ public final class PersonalCorrectionsStoreTest {
 
             var repaired = PersonalCorrections.writePairs(root.toFile(), PersonalCorrections.editGroup(
                     edited.rules, "Roughly Half", "roughly ½", "Roughly ½"));
-            assertEquals(false, repaired.rules.get(0).changesNumber, "repaired rule is active");
+            assertEquals(false, repaired.rules.get(0).inactive, "repaired rule is active");
             assertEquals(true, PersonalCorrections.isEnabled(root.toFile()), "repair keeps opt-in");
             PersonalCorrections.setEnabled(root.toFile(), false);
             PersonalCorrections.writePairs(root.toFile(), List.of(repaired.rules.get(1)));

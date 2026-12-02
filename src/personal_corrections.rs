@@ -50,7 +50,7 @@ pub(crate) fn parse(raw: &str) -> Result<Vec<Rule>, ()> {
     parse_rows(raw, false)
 }
 
-fn parse_rows(raw: &str, allow_legacy_numbers: bool) -> Result<Vec<Rule>, ()> {
+fn parse_rows(raw: &str, allow_inactive: bool) -> Result<Vec<Rule>, ()> {
     if raw.len() as u64 > MAX_FILE_BYTES {
         return Err(());
     }
@@ -70,8 +70,8 @@ fn parse_rows(raw: &str, allow_legacy_numbers: bool) -> Result<Vec<Rule>, ()> {
         let heard = normalize(pieces.next().ok_or(())?);
         let written = normalize(pieces.next().ok_or(())?);
         if pieces.next().is_some()
-            || heard.chars().all(char::is_whitespace)
-            || written.chars().all(char::is_whitespace)
+            || heard.is_empty()
+            || written.is_empty()
             || heard.chars().count() > MAX_SIDE_CHARS
             || written.chars().count() > MAX_SIDE_CHARS
             || contains_unsafe_character(&heard)
@@ -84,6 +84,14 @@ fn parse_rows(raw: &str, allow_legacy_numbers: bool) -> Result<Vec<Rule>, ()> {
         if !seen.insert(heard_folded.clone()) || seen.len() > MAX_RULES {
             return Err(());
         }
+        // An older editor could save a nonbreaking-space-only side. Leave
+        // that row editable while applying the other saved corrections.
+        if heard.chars().all(char::is_whitespace) || written.chars().all(char::is_whitespace) {
+            if allow_inactive {
+                continue;
+            }
+            return Err(());
+        }
         let legacy_source = if heard.chars().any(nonbreaking_space) {
             let source = legacy_space_form(&heard);
             let source_char_count = source.chars().count();
@@ -93,10 +101,9 @@ fn parse_rows(raw: &str, allow_legacy_numbers: bool) -> Result<Vec<Rule>, ()> {
         } else {
             None
         };
-        // Check every source, including ignored rows, for ambiguous keys and
-        // count them against the file limit.
+        // Old numeric mismatches remain in the alias collision count.
         if digits(&heard) != digits(&written) {
-            if allow_legacy_numbers {
+            if allow_inactive {
                 continue;
             }
             return Err(());
