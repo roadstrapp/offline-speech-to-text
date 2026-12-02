@@ -1,0 +1,5 @@
+Fixes cases where removing a spoken hesitation added a second period.
+
+Saving a correction while exact corrections are off now offers to turn them on. Older rules that change numeric characters no longer stop other corrections from working.
+
+The corrections list no longer shows the capacity counter.
