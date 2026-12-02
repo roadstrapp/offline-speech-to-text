@@ -36,6 +36,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
     private boolean captureCapability;
     private boolean qualifySetup;
     private boolean callerAudioOnly;
+    private boolean callerAudioCorrections;
     private boolean fileApi;
     private boolean fileAdmission;
     private boolean imeContinuity;
@@ -87,6 +88,8 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             callerAudioPauseSeconds = pause == null ? 0 : Integer.parseInt(pause);
         }
         callerAudioOnly = arguments != null && "true".equals(arguments.getString("caller_audio_only"));
+        callerAudioCorrections = arguments != null
+                && "true".equals(arguments.getString("caller_audio_corrections"));
         qualifySetup = arguments != null && "true".equals(arguments.getString("qualify_setup"));
         captureCapability = arguments != null && "true".equals(arguments.getString("capture_capability"));
         lengthSweep = arguments != null && "true".equals(arguments.getString("length_sweep"));
@@ -130,6 +133,17 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             Bundle result = new Bundle(); int code = Activity.RESULT_OK;
             try { CallerAudioProviderDeviceTest.runBiasingWords(this); result.putBoolean("biasing_words", true); }
             catch (Throwable error) { code = Activity.RESULT_CANCELED; result.putString("failure", error.toString()); }
+            finish(code, result); return;
+        }
+        if (callerAudioCorrections) {
+            Bundle result = new Bundle(); int code = Activity.RESULT_OK;
+            try {
+                CallerAudioProviderDeviceTest.runExactCorrections(this);
+                result.putBoolean("caller_audio_corrections", true);
+            } catch (Throwable error) {
+                code = Activity.RESULT_CANCELED;
+                result.putString("failure", error.toString());
+            }
             finish(code, result); return;
         }
         if (callerAudioOnly) {
@@ -974,6 +988,8 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             checkShortCorrectionWindow(files, dialogField);
             result.putBoolean("short_corrections_window", true);
             closeCurrent();
+            checkInactiveCorrectionSave(files, dialogField);
+            closeCurrent();
             StringBuilder full = new StringBuilder();
             for (int index = 0; index < PersonalCorrections.MAX_RULES; index++) {
                 StringBuilder key = new StringBuilder();
@@ -1021,6 +1037,44 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             }
         }
         finish(code, result);
+    }
+
+    private void checkInactiveCorrectionSave(File files, java.lang.reflect.Field dialogField)
+            throws Exception {
+        PersonalCorrections.setEnabled(files, false);
+        DictionaryFiles.write(files, PersonalCorrections.FILE_NAME, "roughly ½ => Roughly Half\n");
+        launchCorrections();
+        runSafelyOnMainSync(() -> {
+            android.widget.TextView warning = current.findViewById(R.id.personal_corrections_load_error);
+            check(warning.isShown() && warning.getText().toString().equals(
+                    current.getString(R.string.dictionary_corrections_number_warning)),
+                    "the legacy rule needs an actionable warning");
+            current.findViewById(R.id.personal_corrections_add).performClick();
+        });
+        androidx.appcompat.app.AlertDialog edit = (androidx.appcompat.app.AlertDialog) dialogField.get(current);
+        runSafelyOnMainSync(() -> {
+            ((android.widget.EditText) edit.findViewById(R.id.personal_correction_original))
+                    .setText("cedar field");
+            ((android.widget.EditText) edit.findViewById(R.id.personal_correction_replacement))
+                    .setText("CedarField");
+            edit.findViewById(android.R.id.button1).performClick();
+            check(!edit.isShowing(), "valid correction could not save beside the legacy rule");
+        });
+        check(!PersonalCorrections.isEnabled(files), "saving enabled exact corrections unexpectedly");
+        waitForIdleSync();
+        runSafelyOnMainSync(() -> {
+            android.widget.TextView message = current.findViewById(
+                    com.google.android.material.R.id.snackbar_text);
+            check(message != null && message.getText().toString().equals(
+                    current.getString(R.string.dictionary_corrections_saved_off)),
+                    "saving while off needs visible guidance");
+            View action = current.findViewById(com.google.android.material.R.id.snackbar_action);
+            check(action != null && action.performClick(), "saved-off message lacks its Turn on action");
+        });
+        check(PersonalCorrections.isEnabled(files), "Turn on did not persist opt-in");
+        check(PersonalCorrections.read(files).storedText.equals(
+                "roughly ½ => Roughly Half\ncedar field => CedarField\n"),
+                "Turn on changed the saved rules");
     }
 
     private void checkShortCorrectionWindow(File files, java.lang.reflect.Field dialogField)

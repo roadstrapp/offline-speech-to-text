@@ -51,6 +51,7 @@ fn invalid_or_disabled_files_fail_closed() {
     assert!(personal_corrections::parse("nip 46 => NIP 47\n").is_err());
     assert!(personal_corrections::parse("marmot => \"Marmot\"\n").is_err());
     assert!(personal_corrections::parse("marmot\n").is_err());
+    assert!(personal_corrections::parse("cedar => \u{a0}\u{202f}\n").is_err());
 
     let root = std::env::temp_dir().join(format!(
         "ostt-personal-corrections-{}-{}",
@@ -66,9 +67,69 @@ fn invalid_or_disabled_files_fail_closed() {
     std::fs::write(root.join(personal_corrections::ENABLED_FILE_NAME), "1\n").unwrap();
     let loaded = personal_corrections::load(&root).unwrap();
     assert_eq!(personal_corrections::apply("ipf", &loaded), "IPF");
-    std::fs::write(root.join(personal_corrections::FILE_NAME), "bad data\n").unwrap();
-    assert_eq!(personal_corrections::load(&root), None);
+    let rule_file = root.join(personal_corrections::FILE_NAME);
+    std::fs::write(&rule_file, "roughly ½ => Roughly Half\nipf => IPF\n").unwrap();
+    let loaded = personal_corrections::load(&root).unwrap();
+    assert_eq!(
+        personal_corrections::apply("roughly ½ and ipf", &loaded),
+        "roughly ½ and IPF"
+    );
+    for rejected in [
+        "bad data\nipf => IPF\n",
+        "roughly ½ => Roughly Half\nROUGHLY ½ => Roughly ½\nipf => IPF\n",
+        "roughly ½ => \"Roughly Half\"\nipf => IPF\n",
+        "roughly ½ => Roughly Half\n",
+    ] {
+        std::fs::write(&rule_file, rejected).unwrap();
+        assert_eq!(personal_corrections::load(&root), None);
+    }
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn nonbreaking_spaces_preserve_distinct_stored_forms() {
+    let rules = personal_corrections::parse(
+        "cedar field => CedarField\ncedar\u{a0}field => Cedar\u{a0}Field\n\
+         cedar\u{2007}field => Cedar\u{2007}Field\ncedar\u{202f}field => Cedar\u{202f}Field\n",
+    )
+    .unwrap();
+    assert_eq!(
+        personal_corrections::apply(
+            "cedar field, cedar\u{a0}field, cedar\u{2007}field, cedar\u{202f}field",
+            &rules
+        ),
+        "CedarField, Cedar\u{a0}Field, Cedar\u{2007}Field, Cedar\u{202f}Field"
+    );
+}
+
+#[test]
+fn unambiguous_nonbreaking_forms_keep_historical_ordinary_space_behavior() {
+    let rules = personal_corrections::parse(
+        "cedar\u{a0}field => Cedar\u{a0}Field\nriver view => River\u{202f}View\n",
+    )
+    .unwrap();
+    assert_eq!(
+        personal_corrections::apply(
+            "cedar field, cedar\u{a0}field and river view",
+            &rules
+        ),
+        "Cedar Field, Cedar\u{a0}Field and River View"
+    );
+}
+
+#[test]
+fn conflicting_legacy_aliases_leave_the_ordinary_space_form_unmatched() {
+    let rules = personal_corrections::parse(
+        "cedar\u{a0}field => CedarField\ncedar\u{202f}field => CedarGrove\nriver view => RiverView\n",
+    )
+    .unwrap();
+    assert_eq!(
+        personal_corrections::apply(
+            "cedar field, cedar\u{a0}field, cedar\u{202f}field and river view",
+            &rules
+        ),
+        "cedar field, CedarField, CedarGrove and RiverView"
+    );
 }
 
 #[test]

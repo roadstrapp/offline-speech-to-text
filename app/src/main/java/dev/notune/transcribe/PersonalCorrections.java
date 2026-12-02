@@ -45,20 +45,28 @@ final class PersonalCorrections {
     static final class Rule {
         final String heard;
         final String written;
+        final boolean changesNumber;
 
         Rule(String heard, String written) {
+            this(heard, written, false);
+        }
+
+        private Rule(String heard, String written, boolean changesNumber) {
             this.heard = heard;
             this.written = written;
+            this.changesNumber = changesNumber;
         }
     }
 
     static final class Group {
         final String written;
         final List<String> heard;
+        final boolean hasInactiveRules;
 
-        Group(String written, List<String> heard) {
+        Group(String written, List<String> heard, boolean hasInactiveRules) {
             this.written = written;
             this.heard = Collections.unmodifiableList(heard);
+            this.hasInactiveRules = hasInactiveRules;
         }
     }
 
@@ -76,11 +84,14 @@ final class PersonalCorrections {
 
     static List<Group> groups(List<Rule> rules) {
         Map<String, List<String>> byWritten = new LinkedHashMap<>();
+        Set<String> inactiveTargets = new HashSet<>();
         for (Rule rule : rules) {
             byWritten.computeIfAbsent(rule.written, ignored -> new ArrayList<>()).add(rule.heard);
+            if (rule.changesNumber) inactiveTargets.add(rule.written);
         }
         List<Group> groups = new ArrayList<>(byWritten.size());
-        byWritten.forEach((written, heard) -> groups.add(new Group(written, heard)));
+        byWritten.forEach((written, heard) ->
+                groups.add(new Group(written, heard, inactiveTargets.contains(written))));
         return groups;
     }
 
@@ -109,6 +120,11 @@ final class PersonalCorrections {
     }
 
     static Parsed parse(String raw) throws InvalidCorrectionsException {
+        return parse(raw, false);
+    }
+
+    private static Parsed parse(String raw, boolean readingStoredRules)
+            throws InvalidCorrectionsException {
         String input = raw == null ? "" : raw;
         List<Rule> pairs = new ArrayList<>();
         for (String line : input.split("\\r\\n|\\n|\\r", -1)) {
@@ -128,11 +144,16 @@ final class PersonalCorrections {
                     trimmed.substring(0, separator),
                     trimmed.substring(separator + 2)));
         }
-        return fromPairs(pairs);
+        return fromPairs(pairs, readingStoredRules, Collections.emptyMap());
     }
 
     /** Validates UI-owned pairs without exposing the on-disk separator to users. */
     static Parsed fromPairs(List<Rule> pairs) throws InvalidCorrectionsException {
+        return fromPairs(pairs, false, Collections.emptyMap());
+    }
+
+    private static Parsed fromPairs(List<Rule> pairs, boolean readingStoredRules,
+            Map<String, String> storedNumberMismatches) throws InvalidCorrectionsException {
         List<Rule> rules = new ArrayList<>();
         Set<String> sources = new HashSet<>();
         List<Rule> input = pairs == null ? Collections.emptyList() : pairs;
@@ -145,7 +166,7 @@ final class PersonalCorrections {
             }
             String heard = DictionaryText.normalize(pair.heard);
             String written = DictionaryText.normalize(pair.written);
-            if (heard.isEmpty() || written.isEmpty()) {
+            if (isBlank(heard) || isBlank(written)) {
                 throw new InvalidCorrectionsException(Problem.EMPTY_SIDE);
             }
             if (heard.contains("=>") || written.contains("=>")) {
@@ -162,10 +183,12 @@ final class PersonalCorrections {
             if (!sources.add(sourceKey)) {
                 throw new InvalidCorrectionsException(Problem.AMBIGUOUS_SOURCE);
             }
-            if (!digits(heard).equals(digits(written))) {
+            boolean changesNumber = !numbers(heard).equals(numbers(written));
+            if (changesNumber && !readingStoredRules
+                    && !written.equals(storedNumberMismatches.get(heard))) {
                 throw new InvalidCorrectionsException(Problem.NUMBER_MISMATCH);
             }
-            rules.add(new Rule(heard, written));
+            rules.add(new Rule(heard, written, changesNumber));
         }
 
         StringBuilder stored = new StringBuilder();
@@ -185,7 +208,7 @@ final class PersonalCorrections {
         if (file.length() > MAX_FILE_BYTES) {
             throw new InvalidCorrectionsException(Problem.FILE_TOO_LARGE);
         }
-        return parse(DictionaryFiles.read(file, MAX_FILE_BYTES));
+        return parse(DictionaryFiles.read(file, MAX_FILE_BYTES), true);
     }
 
     static Parsed write(File filesDir, String raw)
@@ -197,7 +220,18 @@ final class PersonalCorrections {
 
     static Parsed writePairs(File filesDir, List<Rule> pairs)
             throws IOException, InvalidCorrectionsException {
-        Parsed parsed = fromPairs(pairs);
+        Parsed parsed;
+        try {
+            parsed = fromPairs(pairs);
+        } catch (InvalidCorrectionsException failure) {
+            if (failure.problem != Problem.NUMBER_MISMATCH) throw failure;
+            // Only unchanged inactive rows from the current file qualify.
+            Map<String, String> storedNumberMismatches = new LinkedHashMap<>();
+            for (Rule rule : read(filesDir).rules) {
+                if (rule.changesNumber) storedNumberMismatches.put(rule.heard, rule.written);
+            }
+            parsed = fromPairs(pairs, false, storedNumberMismatches);
+        }
         DictionaryFiles.write(filesDir, FILE_NAME, parsed.storedText);
         return parsed;
     }
@@ -227,6 +261,15 @@ final class PersonalCorrections {
         }
     }
 
+    private static boolean isBlank(String value) {
+        for (int offset = 0; offset < value.length();) {
+            int codePoint = value.codePointAt(offset);
+            if (!Character.isSpaceChar(codePoint)) return false;
+            offset += Character.charCount(codePoint);
+        }
+        return true;
+    }
+
     private static boolean containsUnsafeCharacter(String value) {
         for (int offset = 0; offset < value.length();) {
             int codePoint = value.codePointAt(offset);
@@ -241,12 +284,16 @@ final class PersonalCorrections {
         return false;
     }
 
-    private static String digits(String value) {
+    private static String numbers(String value) {
         StringBuilder result = new StringBuilder();
         for (int offset = 0; offset < value.length();) {
             int codePoint = value.codePointAt(offset);
             offset += Character.charCount(codePoint);
-            if (Character.isDigit(codePoint)) result.appendCodePoint(codePoint);
+            int category = Character.getType(codePoint);
+            if (category == Character.DECIMAL_DIGIT_NUMBER
+                    || category == Character.LETTER_NUMBER || category == Character.OTHER_NUMBER) {
+                result.appendCodePoint(codePoint);
+            }
         }
         return result.toString();
     }

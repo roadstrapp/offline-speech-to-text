@@ -3,11 +3,12 @@
 //! Recognition hints are backend-specific. These rules are deliberately
 //! post-processing instead: Parakeet and other models get the same explicit,
 //! opt-in behavior without pretending that the runtime supports hotwords.
-//! Invalid data is ignored as a whole and rule content is never logged.
+//! Malformed or ambiguous files are ignored. Legacy rows that change a number
+//! are skipped so unrelated valid rows still work. Rule content is never logged.
 
 use crate::transcript_guard::{left_boundary, match_folded, right_boundary, ProtectedText};
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::Path;
 
@@ -41,20 +42,27 @@ pub(crate) fn load(files_dir: &Path) -> Option<Vec<Rule>> {
         .take(MAX_FILE_BYTES + 1)
         .read_to_string(&mut raw)
         .ok()?;
-    parse(&raw).ok().filter(|rules| !rules.is_empty())
+    parse_rows(&raw, true).ok().filter(|rules| !rules.is_empty())
 }
 
+#[cfg(test)]
 pub(crate) fn parse(raw: &str) -> Result<Vec<Rule>, ()> {
+    parse_rows(raw, false)
+}
+
+fn parse_rows(raw: &str, allow_legacy_numbers: bool) -> Result<Vec<Rule>, ()> {
     if raw.len() as u64 > MAX_FILE_BYTES {
         return Err(());
     }
     let mut rules = Vec::new();
     let mut seen = HashSet::new();
+    let mut legacy_sources = HashMap::<String, usize>::new();
+    let mut legacy_rules = Vec::new();
     for line in raw.lines() {
         if contains_unsafe_character(line) {
             return Err(());
         }
-        let trimmed = line.trim();
+        let trimmed = line.trim_matches(dictionary_space);
         if trimmed.is_empty() {
             continue;
         }
@@ -62,30 +70,65 @@ pub(crate) fn parse(raw: &str) -> Result<Vec<Rule>, ()> {
         let heard = normalize(pieces.next().ok_or(())?);
         let written = normalize(pieces.next().ok_or(())?);
         if pieces.next().is_some()
-            || heard.is_empty()
-            || written.is_empty()
+            || heard.chars().all(char::is_whitespace)
+            || written.chars().all(char::is_whitespace)
             || heard.chars().count() > MAX_SIDE_CHARS
             || written.chars().count() > MAX_SIDE_CHARS
             || contains_unsafe_character(&heard)
             || contains_unsafe_character(&written)
-            || digits(&heard) != digits(&written)
         {
             return Err(());
         }
         let heard_char_count = heard.chars().count();
         let heard_folded = heard.to_lowercase();
-        if !seen.insert(heard_folded.clone()) {
+        if !seen.insert(heard_folded.clone()) || seen.len() > MAX_RULES {
             return Err(());
+        }
+        let legacy_source = if heard.chars().any(nonbreaking_space) {
+            let source = legacy_space_form(&heard);
+            let source_char_count = source.chars().count();
+            let source_folded = source.to_lowercase();
+            *legacy_sources.entry(source_folded.clone()).or_default() += 1;
+            Some((source_folded, source_char_count))
+        } else {
+            None
+        };
+        // Check every source, including ignored rows, for ambiguous keys and
+        // count them against the file limit.
+        if digits(&heard) != digits(&written) {
+            if allow_legacy_numbers {
+                continue;
+            }
+            return Err(());
+        }
+        if let Some((source, char_count)) = legacy_source {
+            legacy_rules.push(Rule {
+                heard_folded: source,
+                heard_char_count: char_count,
+                written: legacy_space_form(&written),
+            });
         }
         rules.push(Rule {
             heard_folded,
             heard_char_count,
             written,
         });
-        if rules.len() > MAX_RULES {
-            return Err(());
+    }
+    // Keep the historical output for a singleton ordinary-space source.
+    // A source involved in a legacy collision now uses its literal pair.
+    for rule in &mut rules {
+        if rule.written.chars().any(nonbreaking_space)
+            && !rule.heard_folded.chars().any(nonbreaking_space)
+            && !legacy_sources.contains_key(&rule.heard_folded)
+        {
+            rule.written = legacy_space_form(&rule.written);
         }
     }
+    // A single saved nonbreaking form used to match the ordinary-space
+    // spelling. Keep that alias only when no other saved form claims it.
+    rules.extend(legacy_rules.into_iter().filter(|rule| {
+        !seen.contains(&rule.heard_folded) && legacy_sources.get(&rule.heard_folded) == Some(&1)
+    }));
     // Longest exact source wins when rules overlap. The stable tie break keeps
     // the user's file order for sources with the same character length.
     rules.sort_by_key(|rule| std::cmp::Reverse(rule.heard_char_count));
@@ -259,6 +302,20 @@ fn apply_recording(text: &str, rules: &[Rule]) -> (String, Vec<std::ops::Range<u
 }
 
 fn normalize(value: &str) -> String {
+    value.split(dictionary_space).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+fn dictionary_space(character: char) -> bool {
+    // The Java editor deliberately preserves these nonbreaking spaces in
+    // dictionary entries. Distinct saved forms must stay distinct here.
+    character.is_whitespace() && !nonbreaking_space(character)
+}
+
+fn nonbreaking_space(character: char) -> bool {
+    matches!(character, '\u{00a0}' | '\u{2007}' | '\u{202f}')
+}
+
+fn legacy_space_form(value: &str) -> String {
     value.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 

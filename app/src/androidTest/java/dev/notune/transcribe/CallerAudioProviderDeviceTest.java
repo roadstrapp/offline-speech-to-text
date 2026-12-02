@@ -10,9 +10,13 @@ import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -82,6 +86,78 @@ final class CallerAudioProviderDeviceTest {
         } finally {
             fixture.runOnMainSync(() -> recognizer[0].destroy());
             fixture.waitForIdleSync();
+        }
+    }
+
+    /** A public benchmark through EXTRA_AUDIO_SOURCE with actual dictionary files. */
+    static void runExactCorrections(Instrumentation fixture) throws Exception {
+        File directory = fixture.getTargetContext().getFilesDir();
+        File rules = new File(directory, PersonalCorrections.FILE_NAME);
+        File marker = new File(directory, PersonalCorrections.ENABLED_FILE_NAME);
+        if (!fixture.getTargetContext().getPackageName().equals("app.offlinespeechtotext.validation")
+                || rules.exists() || marker.exists()) {
+            throw new AssertionError("caller-correction fixture requires an empty validation dictionary");
+        }
+
+        byte[] pcm = benchmarkPcm(fixture);
+        String heard = "your country";
+        String written = "CedarField";
+        String updated = "CedarGrove";
+        Pattern phrase = Pattern.compile("\\b" + heard + "\\b", Pattern.CASE_INSENSITIVE);
+        SpeechRecognizer[] recognizer = new SpeechRecognizer[1];
+        try {
+            fixture.runOnMainSync(() -> recognizer[0] = SpeechRecognizer.createSpeechRecognizer(
+                    fixture.getTargetContext(), new ComponentName(fixture.getTargetContext(),
+                            VoiceRecognitionService.class)));
+            String baseline = recognize(fixture, recognizer[0], pcm, false, 0);
+            Matcher match = phrase.matcher(baseline);
+            if (!match.find()) throw new AssertionError("caller benchmark lacks its fixture phrase");
+
+            // This fraction replacement was accepted by older app versions.
+            String legacy = "roughly ½ => roughly half\n";
+            DictionaryFiles.write(directory, PersonalCorrections.FILE_NAME, legacy);
+            PersonalCorrections.Parsed saved = PersonalCorrections.writePairs(directory,
+                    PersonalCorrections.editGroup(PersonalCorrections.read(directory).rules,
+                            null, heard, written));
+            if (!saved.storedText.startsWith(legacy)) {
+                throw new AssertionError("initial save dropped the legacy fixture row");
+            }
+            if (PersonalCorrections.isEnabled(directory)
+                    || !baseline.equals(recognize(fixture, recognizer[0], pcm, false, 0))) {
+                throw new AssertionError("saving a rule without opt-in changed caller audio");
+            }
+
+            PersonalCorrections.setEnabled(directory, true);
+            if (!match.replaceAll(written).equals(recognize(fixture, recognizer[0], pcm, false, 0))) {
+                throw new AssertionError("enabled exact correction did not reach caller audio");
+            }
+
+            PersonalCorrections.Parsed edited = PersonalCorrections.writePairs(directory,
+                    PersonalCorrections.editGroup(saved.rules, written, heard, updated));
+            if (!edited.storedText.startsWith(legacy)) {
+                throw new AssertionError("editing dropped the legacy fixture row");
+            }
+            if (!match.replaceAll(updated).equals(recognize(fixture, recognizer[0], pcm, true, 0))) {
+                throw new AssertionError("caller Stop request missed the edited correction");
+            }
+
+            PersonalCorrections.setEnabled(directory, false);
+            if (!baseline.equals(recognize(fixture, recognizer[0], pcm, false, 0))) {
+                throw new AssertionError("a later caller request retained disabled corrections");
+            }
+        } finally {
+            try {
+                if (recognizer[0] != null) {
+                    fixture.runOnMainSync(() -> recognizer[0].destroy());
+                    fixture.waitForIdleSync();
+                }
+            } finally {
+                try {
+                    Files.deleteIfExists(marker.toPath());
+                } finally {
+                    Files.deleteIfExists(rules.toPath());
+                }
+            }
         }
     }
 

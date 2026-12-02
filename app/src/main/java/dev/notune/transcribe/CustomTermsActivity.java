@@ -41,7 +41,7 @@ public final class CustomTermsActivity extends AppCompatActivity {
     private TextView countText;
     private Button saveButton;
     private boolean whisperPromptActive;
-    private View correctionsLoadError;
+    private TextView correctionsLoadError;
     private Button correctionsAddButton;
     private MaterialSwitch correctionsEnabledSwitch;
     private ListView correctionsList;
@@ -108,16 +108,14 @@ public final class CustomTermsActivity extends AppCompatActivity {
         correctionsEnabledSwitch.setOnCheckedChangeListener((button, checked) -> {
             if (updatingCorrectionsSwitch) return;
             try {
-                if (checked) {
-                    if (correctionsLoadFailed || correctionRules.isEmpty()) {
-                        setCorrectionsSwitch(false);
-                        snackbar(getString(correctionsLoadFailed
-                                ? R.string.dictionary_corrections_unreadable
-                                : R.string.personal_corrections_enable_empty));
-                        return;
-                    }
-                    // Enabling already-saved pairs never rewrites their source file.
-                    PersonalCorrections.read(getFilesDir());
+                if (checked && (correctionsLoadFailed
+                        || PersonalCorrections.read(getFilesDir()).rules.stream()
+                                .noneMatch(rule -> !rule.changesNumber))) {
+                    setCorrectionsSwitch(false);
+                    snackbar(getString(correctionsLoadFailed
+                            ? R.string.dictionary_corrections_unreadable
+                            : R.string.personal_corrections_enable_empty));
+                    return;
                 }
                 PersonalCorrections.setEnabled(getFilesDir(), checked);
                 snackbar(getString(checked
@@ -327,9 +325,11 @@ public final class CustomTermsActivity extends AppCompatActivity {
                     R.layout.item_personal_correction, parent, false) : convertView;
             Button edit = row.findViewById(R.id.personal_correction_edit);
             int count = group.heard.size();
-            edit.setText(count == 1
+            String label = count == 1
                     ? getString(R.string.dictionary_correction_item, group.heard.get(0), group.written)
-                    : getString(R.string.dictionary_correction_group, group.written, count));
+                    : getString(R.string.dictionary_correction_group, group.written, count);
+            edit.setText(group.hasInactiveRules
+                    ? getString(R.string.dictionary_correction_inactive_group, label) : label);
             edit.setOnClickListener(view -> showCorrectionEditor(
                     position, String.join("\n", group.heard), group.written));
             ImageButton delete = row.findViewById(R.id.personal_correction_delete);
@@ -422,7 +422,15 @@ public final class CustomTermsActivity extends AppCompatActivity {
                         getFilesDir(), next);
                 setCorrectionRows(parsed.rules);
                 correctionDialog.dismiss();
-                snackbar(getString(R.string.personal_corrections_saved, parsed.rules.size()));
+                if (correctionsEnabledSwitch.isChecked()) {
+                    snackbar(getString(R.string.personal_corrections_saved, parsed.rules.size()));
+                } else {
+                    Snackbar.make(findViewById(android.R.id.content),
+                                    R.string.dictionary_corrections_saved_off, Snackbar.LENGTH_LONG)
+                            .setAction(R.string.dictionary_corrections_turn_on,
+                                    ignored -> correctionsEnabledSwitch.setChecked(true))
+                            .show();
+                }
             } catch (PersonalCorrections.InvalidCorrectionsException error) {
                 String message = correctionsProblemMessage(error.problem);
                 heardLayout.setError(message);
@@ -482,7 +490,12 @@ public final class CustomTermsActivity extends AppCompatActivity {
     }
 
     private void updateCorrectionsValidation() {
-        correctionsLoadError.setVisibility(correctionsLoadFailed ? View.VISIBLE : View.GONE);
+        correctionsLoadError.setText(correctionsLoadFailed
+                ? R.string.dictionary_corrections_unreadable
+                : R.string.dictionary_corrections_number_warning);
+        boolean hasInactiveRules = correctionGroups.stream().anyMatch(group -> group.hasInactiveRules);
+        correctionsLoadError.setVisibility(correctionsLoadFailed || hasInactiveRules
+                ? View.VISIBLE : View.GONE);
         correctionsEnabledSwitch.setEnabled(!correctionsLoadFailed);
         correctionsAddButton.setEnabled(
                 !correctionsLoadFailed && correctionRules.size() < PersonalCorrections.MAX_RULES);

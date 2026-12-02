@@ -311,7 +311,7 @@
     <string name="personal_corrections_error_length">Each side must be at most %1$d characters.</string>
     <string name="personal_corrections_error_unsafe">Quotes and control characters are not allowed in correction rules.</string>
     <string name="personal_corrections_error_duplicate">Each heard phrase can appear only once.</string>
-    <string name="personal_corrections_error_number">A correction must keep the same digits in the same order.</string>
+    <string name="personal_corrections_error_number">A correction must keep the same numeric characters in the same order.</string>
     <string name="personal_corrections_privacy">Stored only in this app and snapshotted once per transcription. Rules and corrected text are never added to diagnostic logs.</string>
 
     <string name="section_benchmark">Benchmark</string>
