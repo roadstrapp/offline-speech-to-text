@@ -22,6 +22,8 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Sound-alike Preferred-words probes through the real storage path (CustomTerms, the
@@ -64,16 +66,23 @@ final class SoundAlikeDeviceTest {
         directory = new File(test.getTargetContext().getCacheDir(), "diagnostics");
     }
 
-    static void runProbe(Instrumentation test) { run(test, true); }
+    static void runProbe(Instrumentation test) { run(test, "probe"); }
 
-    static void runTiming(Instrumentation test) { run(test, false); }
+    static void runTiming(Instrumentation test) { run(test, "timing"); }
 
-    private static void run(Instrumentation test, boolean probe) {
+    static void runCorrections(Instrumentation test) { run(test, "corrections"); }
+
+    private static void run(Instrumentation test, String mode) {
         SoundAlikeDeviceTest fixture = new SoundAlikeDeviceTest(test);
         int code = Activity.RESULT_OK;
         try {
             fixture.open();
-            if (probe) fixture.probe(); else fixture.timing();
+            switch (mode) {
+                case "probe": fixture.probe(); break;
+                case "timing": fixture.timing(); break;
+                case "corrections": fixture.corrections(); break;
+                default: throw new AssertionError(mode);
+            }
             fixture.report.putString("status", "PASS");
         } catch (Throwable error) {
             code = Activity.RESULT_CANCELED;
@@ -140,6 +149,60 @@ final class SoundAlikeDeviceTest {
             long[] sorted = runs[i].clone();
             Arrays.sort(sorted);
             report.putString(prefix + "_median_ms", String.valueOf((sorted[TIMING_RUNS / 2 - 1] + sorted[TIMING_RUNS / 2]) / 2.0));
+        }
+    }
+
+    private void corrections() throws Exception {
+        File rules = new File(filesDir, PersonalCorrections.FILE_NAME);
+        if (!test.getTargetContext().getPackageName().equals("app.offlinespeechtotext.validation")
+                || rules.exists() || PersonalCorrections.isEnabled(filesDir)) {
+            throw new AssertionError("corrections require an empty isolated validation dictionary");
+        }
+        try {
+            setLanguage("en");
+            File[] clips = {copyTestAsset(CLIPS[0][1]), copyTestAsset(CLIPS[1][1])};
+            String[] sources = {"on the server", "about the"};
+            String[] raw = new String[clips.length];
+            String[] expected = new String[clips.length];
+            String written = "Cobalt Field";
+            StringBuilder rows = new StringBuilder();
+            for (int i = 0; i < clips.length; i++) {
+                raw[i] = transcribe(clips[i], Collections.emptyList());
+                Matcher match = Pattern.compile("\\b" + Pattern.quote(sources[i]) + "\\b",
+                        Pattern.CASE_INSENSITIVE).matcher(raw[i]);
+                if (!match.find()) throw new AssertionError("missing fixture phrase " + sources[i]);
+                expected[i] = match.replaceAll(written);
+                rows.append(sources[i]).append(" => ").append(written).append('\n');
+            }
+            PersonalCorrections.write(filesDir, rows.toString());
+            PersonalCorrections.setEnabled(filesDir, true);
+            assertCorrectionOutputs(clips, expected, "small dictionary");
+            for (int index = 2; index < PersonalCorrections.MAX_RULES; index++) {
+                rows.append('z');
+                for (int key = index, place = 0; place < 4; place++, key /= 26) {
+                    rows.append((char) ('a' + key % 26));
+                }
+                rows.append(" => X\n");
+            }
+            PersonalCorrections.Parsed full = PersonalCorrections.write(filesDir, rows.toString());
+            if (full.rules.size() != PersonalCorrections.MAX_RULES) {
+                throw new AssertionError("full correction dictionary did not save");
+            }
+            assertCorrectionOutputs(clips, expected, "full dictionary");
+            PersonalCorrections.setEnabled(filesDir, false);
+            assertCorrectionOutputs(clips, raw, "corrections disabled");
+            report.putString("corrections_audio", "two aliases, full dictionary, disabled");
+        } finally {
+            PersonalCorrections.setEnabled(filesDir, false);
+            Files.deleteIfExists(rules.toPath());
+        }
+    }
+
+    private void assertCorrectionOutputs(File[] clips, String[] expected, String stage) throws Exception {
+        for (int i = 0; i < clips.length; i++) {
+            if (!expected[i].equals(transcribe(clips[i], Collections.emptyList()))) {
+                throw new AssertionError(stage + " changed unexpected text on clip " + i);
+            }
         }
     }
 

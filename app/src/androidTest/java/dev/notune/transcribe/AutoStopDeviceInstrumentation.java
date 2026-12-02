@@ -28,6 +28,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
     private boolean donationUi;
     private boolean redesignUi;
     private boolean correctionGroups;
+    private boolean correctionsAudio;
     private boolean seedUiUpgrade;
     private boolean captureCapability;
     private boolean qualifySetup;
@@ -60,6 +61,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         donationUi = arguments != null && "true".equals(arguments.getString("donation_ui"));
         redesignUi = arguments != null && "true".equals(arguments.getString("redesign_ui"));
         correctionGroups = arguments != null && "true".equals(arguments.getString("correction_groups"));
+        correctionsAudio = arguments != null && "true".equals(arguments.getString("corrections_audio"));
         seedUiUpgrade = arguments != null && "true".equals(arguments.getString("seed_ui_upgrade"));
         bluetoothMic = arguments != null && "true".equals(arguments.getString("bluetooth_mic"));
         installedModelsUi = arguments != null && "true".equals(arguments.getString("installed_models_ui"));
@@ -148,6 +150,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         if (seedUiUpgrade) { seedUiUpgrade(); return; }
         if (redesignUi) { testRedesignUi(); return; }
         if (correctionGroups) { testCorrectionGroups(); return; }
+        if (correctionsAudio) { SoundAlikeDeviceTest.runCorrections(this); return; }
         Bundle result = new Bundle();
         result.putBoolean("caller_audio_ran", false);
         File directory = getTargetContext().getFilesDir();
