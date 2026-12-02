@@ -1,17 +1,23 @@
 {
-  "release": "0.27.0",
+  "release": "0.28.0",
   "images": [
     {
       "screen": "home-ready",
       "image": "images/granite-home.png",
-      "caption": "Use Granite Speech 5 for voice input.",
-      "sha256": "554609bdc4f65a2415868859abbeb294108c8bd97b31ad3b2c2ea6e49e3cb0fb"
+      "caption": "Dictate on your phone with Granite Speech 5.",
+      "sha256": "ff64dfaeb72d88276e8cec69f6e24d9268fabda89f84513d978a44653583a060"
     },
     {
-      "screen": "installed-models",
-      "image": "images/granite-installed-models.png",
-      "caption": "Switch between downloaded speech models.",
-      "sha256": "a97bfb60cacd40b6bdc354e4b6d5ffb38677871656b7e0ddd5ed49925931aa19"
+      "screen": "personal-corrections",
+      "image": "images/corrections-list.png",
+      "caption": "Group recurring mishearings under one correct spelling.",
+      "sha256": "20b1b7b91b39f76e70249ef101ee01e725907ad319adcebfca746712b33ef861"
+    },
+    {
+      "screen": "personal-correction-editor",
+      "image": "images/correction-editor.png",
+      "caption": "Put each mishearing on its own line.",
+      "sha256": "522dba352d39244da205917038996a739446e3549df204125207fcde36578160"
     }
   ]
 }

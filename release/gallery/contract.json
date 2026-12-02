@@ -278,10 +278,21 @@
     },
     {
       "id": "personal-corrections",
-      "purpose": "Personal corrections — Dictionary → corrections tab",
-      "navigation": "Dictionary → corrections tab",
-      "state": "Original heard/replacement pair and explicit save",
-      "expected": "Original heard/replacement pair and explicit save",
+      "purpose": "Group misheard phrases by the spelling they should become.",
+      "navigation": "Open Dictionary and select Corrections.",
+      "state": "Exact corrections are enabled and two replacement groups are saved.",
+      "expected": "The list shows each replacement and its number of heard forms.",
+      "capture_role": "Support",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/CustomTermsActivity.java"
+      ]
+    },
+    {
+      "id": "personal-correction-editor",
+      "purpose": "Enter the mishearings and spelling for one replacement group.",
+      "navigation": "Select a saved group or tap Add correction.",
+      "state": "The Cobalt Field correction is open with three heard forms.",
+      "expected": "Each heard form appears on its own line above the shared spelling.",
       "capture_role": "Support",
       "sources": [
         "app/src/main/java/dev/notune/transcribe/CustomTermsActivity.java"
