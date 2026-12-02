@@ -166,7 +166,9 @@ final class PersonalCorrections {
             }
             String heard = DictionaryText.normalize(pair.heard);
             String written = DictionaryText.normalize(pair.written);
-            if (isBlank(heard) || isBlank(written)) {
+            // Older editors could save nonbreaking-space sides. Keep them
+            // editable; native validation rejects whitespace-only rules.
+            if (heard.isEmpty() || written.isEmpty()) {
                 throw new InvalidCorrectionsException(Problem.EMPTY_SIDE);
             }
             if (heard.contains("=>") || written.contains("=>")) {
@@ -259,15 +261,6 @@ final class PersonalCorrections {
         } else {
             Files.deleteIfExists(new File(filesDir, ENABLED_FILE_NAME).toPath());
         }
-    }
-
-    private static boolean isBlank(String value) {
-        for (int offset = 0; offset < value.length();) {
-            int codePoint = value.codePointAt(offset);
-            if (!Character.isSpaceChar(codePoint)) return false;
-            offset += Character.charCount(codePoint);
-        }
-        return true;
     }
 
     private static boolean containsUnsafeCharacter(String value) {

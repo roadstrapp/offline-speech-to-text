@@ -15,6 +15,7 @@ public final class PersonalCorrectionsStoreTest {
         writesAndOptInAreAtomicAndClearable();
         malformedUtf8IsRejectedWithoutChangingRules();
         legacyRowsCanBeEditedAsOneGroup();
+        legacyNonbreakingOnlySidesCanBeEditedOrRemoved();
         legacyNumberMismatchesCanBeRepairedWithoutLosingOtherRules();
         limitsCountEveryAliasAndBoundFileSize();
     }
@@ -68,7 +69,7 @@ public final class PersonalCorrectionsStoreTest {
         assertEquals("marmot protocol => Marmot Protocol\néclair => Éclair\n",
                 parsed.storedText, "pair UI keeps canonical compatible storage");
         assertPairProblem(PersonalCorrections.Problem.EMPTY_SIDE, "marmot", "");
-        assertPairProblem(PersonalCorrections.Problem.EMPTY_SIDE, "cedar", "\u00A0\u202F");
+        assertPairProblem(PersonalCorrections.Problem.EMPTY_SIDE, "cedar", " \u2003 ");
         assertPairProblem(PersonalCorrections.Problem.MISSING_SEPARATOR, "a => b", "c");
     }
 
@@ -145,6 +146,34 @@ public final class PersonalCorrectionsStoreTest {
                     .append(repeat("鳥", 70)).append(index).append('\n');
         }
         assertProblem(PersonalCorrections.Problem.FILE_TOO_LARGE, oversized.toString());
+    }
+
+    private static void legacyNonbreakingOnlySidesCanBeEditedOrRemoved() throws Exception {
+        Path root = Files.createTempDirectory("ostt-legacy-nonbreaking-correction");
+        Path file = root.resolve(PersonalCorrections.FILE_NAME);
+        String legacy = "\u00A0 => Nonbreaking Source\nnonbreaking target => \u2007\u202F\n";
+        try {
+            Files.writeString(file, legacy + "cedar field => CedarField\n");
+            var stored = PersonalCorrections.read(root.toFile());
+            assertEquals(3, PersonalCorrections.groups(stored.rules).size(),
+                    "the editor can show both legacy groups and the valid one");
+
+            var edited = PersonalCorrections.writePairs(root.toFile(), PersonalCorrections.editGroup(
+                    stored.rules, "CedarField", "cedar grove", "CedarGrove"));
+            assertEquals(legacy + "cedar grove => CedarGrove\n", Files.readString(file),
+                    "editing another group leaves the legacy sides intact");
+
+            var repaired = PersonalCorrections.editGroup(edited.rules, "\u2007\u202F",
+                    "nonbreaking target", "Nonbreaking Target");
+            repaired.removeIf(rule -> rule.written.equals("Nonbreaking Source"));
+            PersonalCorrections.writePairs(root.toFile(), repaired);
+            assertEquals("nonbreaking target => Nonbreaking Target\ncedar grove => CedarGrove\n",
+                    PersonalCorrections.read(root.toFile()).storedText,
+                    "an individual edit and removal repair the file");
+        } finally {
+            Files.deleteIfExists(file);
+            Files.delete(root);
+        }
     }
 
     private static void legacyNumberMismatchesCanBeRepairedWithoutLosingOtherRules()

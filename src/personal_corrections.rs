@@ -57,7 +57,7 @@ fn parse_rows(raw: &str, allow_legacy_numbers: bool) -> Result<Vec<Rule>, ()> {
     let mut rules = Vec::new();
     let mut seen = HashSet::new();
     let mut legacy_sources = HashMap::<String, usize>::new();
-    let mut legacy_rules = Vec::new();
+    let mut legacy_indices = Vec::new();
     for line in raw.lines() {
         if contains_unsafe_character(line) {
             return Err(());
@@ -102,7 +102,8 @@ fn parse_rows(raw: &str, allow_legacy_numbers: bool) -> Result<Vec<Rule>, ()> {
             return Err(());
         }
         if let Some((source, char_count)) = legacy_source {
-            legacy_rules.push(Rule {
+            legacy_indices.push(rules.len());
+            rules.push(Rule {
                 heard_folded: source,
                 heard_char_count: char_count,
                 written: legacy_space_form(&written),
@@ -124,11 +125,19 @@ fn parse_rows(raw: &str, allow_legacy_numbers: bool) -> Result<Vec<Rule>, ()> {
             rule.written = legacy_space_form(&rule.written);
         }
     }
-    // A single saved nonbreaking form used to match the ordinary-space
-    // spelling. Keep that alias only when no other saved form claims it.
-    rules.extend(legacy_rules.into_iter().filter(|rule| {
-        !seen.contains(&rule.heard_folded) && legacy_sources.get(&rule.heard_folded) == Some(&1)
-    }));
+    // Keep an ordinary-space alias only if no other saved form claims it.
+    // Retaining aliases in place keeps their original file order.
+    if !legacy_indices.is_empty() {
+        let mut aliases = legacy_indices.into_iter().peekable();
+        let mut index = 0;
+        rules.retain(|rule| {
+            let is_alias = aliases.next_if_eq(&index).is_some();
+            index += 1;
+            !is_alias
+                || (!seen.contains(&rule.heard_folded)
+                    && legacy_sources.get(&rule.heard_folded) == Some(&1))
+        });
+    }
     // Longest exact source wins when rules overlap. The stable tie break keeps
     // the user's file order for sources with the same character length.
     rules.sort_by_key(|rule| std::cmp::Reverse(rule.heard_char_count));

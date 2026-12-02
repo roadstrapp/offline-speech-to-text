@@ -76,6 +76,8 @@ fn invalid_or_disabled_files_fail_closed() {
     );
     for rejected in [
         "bad data\nipf => IPF\n",
+        "\u{a0} => Nonbreaking Source\nipf => IPF\n",
+        "nonbreaking target => \u{2007}\u{202f}\nipf => IPF\n",
         "roughly ½ => Roughly Half\nROUGHLY ½ => Roughly ½\nipf => IPF\n",
         "roughly ½ => \"Roughly Half\"\nipf => IPF\n",
         "roughly ½ => Roughly Half\n",
@@ -115,6 +117,25 @@ fn unambiguous_nonbreaking_forms_keep_historical_ordinary_space_behavior() {
         ),
         "Cedar Field, Cedar\u{a0}Field and River View"
     );
+}
+
+#[test]
+fn legacy_nonbreaking_aliases_keep_file_order_when_equal_length_rules_overlap() {
+    let legacy = "A\u{a0}İ => First\n";
+    let ordinary = "a i => Second\n";
+    let input = "A i\u{307}";
+    for padding in [String::new(), numbered_rules(100)] {
+        let earlier_alias =
+            personal_corrections::parse(&format!("{legacy}{ordinary}{padding}")).unwrap();
+        assert_eq!(personal_corrections::apply(input, &earlier_alias), "First");
+
+        let later_alias =
+            personal_corrections::parse(&format!("{ordinary}{legacy}{padding}")).unwrap();
+        assert_eq!(
+            personal_corrections::apply(input, &later_alias),
+            "Second\u{307}"
+        );
+    }
 }
 
 #[test]
