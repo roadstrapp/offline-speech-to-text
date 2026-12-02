@@ -84,6 +84,8 @@ pub(crate) fn remove_fillers(text: &str) -> String {
 
 fn remove_with_protected(text: &str, protected: &[Range<usize>]) -> String {
     let mut output = String::with_capacity(text.len());
+    // The separator at the output tail may predate several removed fillers.
+    let mut copied: Vec<Range<usize>> = Vec::new();
     let mut copy_from = 0;
     let mut has_prefix_content = false;
     // Output offset and source offset of the word following a capitalized filler that began a
@@ -105,16 +107,49 @@ fn remove_with_protected(text: &str, protected: &[Range<usize>]) -> String {
             let paired_brackets = (text[..start].ends_with('(')
                 && text[start + 2..].starts_with(')'))
                 || (text[..start].ends_with('[') && text[start + 2..].starts_with(']'));
-            let preceding = &text[copy_from..if paired_brackets { start - 1 } else { start }];
+            let remove_start = if paired_brackets { start - 1 } else { start };
+            let preceding = &text[copy_from..remove_start];
             has_prefix_content |= preceding.chars().any(|part| !part.is_whitespace());
             output.push_str(preceding);
+            if !preceding.is_empty() {
+                copied.push(copy_from..remove_start);
+            }
+            let word_end = start + 2;
+            let after_period = text[word_end..]
+                .strip_prefix('.')
+                .filter(|rest| rest.chars().next().is_none_or(char::is_whitespace));
+            if let Some(rest) = after_period.filter(|_| !paired_brackets) {
+                let dot_end = word_end + 1;
+                if !guard.allows(start, dot_end) {
+                    cancel_capitalization(&mut recapitalize, text, start);
+                    copy_from = start;
+                    continue;
+                }
+                if has_prefix_content {
+                    // This dot blocked case transfer in the original scanner.
+                    cancel_capitalization(&mut recapitalize, text, start);
+                    if let Some(edit) =
+                        single_period_edit(&output, rest, dot_end).filter(|edit| {
+                            guard.allows(start, edit.resume.max(dot_end))
+                                && allows_tail_trim(&copied, edit.trim_left, &guard)
+                        })
+                    {
+                        output.truncate(output.len() - edit.trim_left);
+                        trim_copied_tail(&mut copied, edit.trim_left);
+                        copy_from = edit.resume;
+                    } else {
+                        copy_from = start;
+                    }
+                    continue;
+                }
+            }
             let starts_sentence = character == 'U'
                 && output
                     .trim_end_matches(is_inline_space)
                     .chars()
                     .next_back()
                     .is_none_or(|previous| matches!(previous, '.' | '!' | '?' | '…') || is_line_break(previous));
-            let mut end = start + 2;
+            let mut end = word_end;
             if paired_brackets {
                 end += 1;
             }
@@ -122,6 +157,7 @@ fn remove_with_protected(text: &str, protected: &[Range<usize>]) -> String {
                 end += 1;
             }
             let following = text[end..].chars().next();
+            let before_trim = output.len();
             if following.is_none() || following.is_some_and(is_tight_punctuation) {
                 trim_end_space(&mut output);
                 if following.is_some_and(is_tight_punctuation) && output.ends_with(',') {
@@ -130,6 +166,7 @@ fn remove_with_protected(text: &str, protected: &[Range<usize>]) -> String {
             } else if following.is_some_and(is_line_break) {
                 trim_end_inline_space(&mut output);
             }
+            trim_copied_tail(&mut copied, before_trim - output.len());
             if !has_prefix_content {
                 // A leading "Uh..." is a filler sentence, not leftover
                 // punctuation before the next word. Never return an empty
@@ -149,9 +186,7 @@ fn remove_with_protected(text: &str, protected: &[Range<usize>]) -> String {
             }
             // A preceding filler may have deferred capitalization onto this filler.
             // Move that source pointer past the entire removed chain before checking protection.
-            for (_, source) in &mut recapitalize {
-                if *source >= start && *source < end { *source = end; }
-            }
+            advance_capitalization(&mut recapitalize, text, remove_start..end);
             if starts_sentence {
                 recapitalize.push((output.len(), end));
             }
@@ -168,10 +203,7 @@ fn remove_with_protected(text: &str, protected: &[Range<usize>]) -> String {
         else {
             continue;
         };
-        let source = source
-            + text[source..]
-                .find(|next: char| !next.is_whitespace())
-                .unwrap_or(0);
+        let source = capitalization_target(text, source);
         if first.is_lowercase() && guard.allows(source, source + first.len_utf8()) {
             let at = offset + relative;
             let uppercase = first.to_uppercase().collect::<String>();
@@ -185,6 +217,111 @@ fn remove_with_protected(text: &str, protected: &[Range<usize>]) -> String {
         // string would be mistaken for failed recognition by some callers.
         text.to_string()
     }
+}
+
+struct PeriodEdit {
+    trim_left: usize,
+    resume: usize,
+}
+
+fn single_period_edit(output: &str, rest: &str, dot_end: usize) -> Option<PeriodEdit> {
+    let before = output.trim_end_matches(is_inline_space);
+    let previous = before.chars().next_back()?;
+    let after = rest.trim_start_matches(is_inline_space);
+    if is_line_break(previous) || after.starts_with(['.', '…']) {
+        return None;
+    }
+    let repeated_stop = matches!(previous, '?' | '!')
+        || before.strip_suffix('.').is_some_and(|prefix| {
+            !prefix.ends_with(char::is_whitespace)
+                && prefix.split_whitespace().next_back().is_some_and(|word| {
+                    // Leave initials, short abbreviations and dotted tokens alone.
+                    word.chars().count() >= 4
+                        && word.chars().all(char::is_alphabetic)
+                        && word.chars().skip(1).all(char::is_lowercase)
+                })
+        });
+    if repeated_stop {
+        let at_line_end = after.is_empty() || after.starts_with(is_line_break);
+        let use_left_separator = output.ends_with(is_inline_space);
+        return Some(PeriodEdit {
+            trim_left: if at_line_end {
+                output.len() - before.len()
+            } else {
+                0
+            },
+            resume: if at_line_end || use_left_separator {
+                dot_end + rest.len() - after.len()
+            } else {
+                dot_end
+            },
+        });
+    }
+    // A genuine stop can belong to the hesitation. Keep that dot when it can
+    // move to the preceding words without crossing a line or another mark.
+    let before = before
+        .strip_suffix(',')
+        .unwrap_or(before)
+        .trim_end_matches(is_inline_space);
+    let mut previous = before.chars().rev();
+    let last = previous.next()?;
+    if is_line_break(last)
+        || is_tight_punctuation(last)
+        || (matches!(last, '"' | '\'' | '”' | '’' | ')' | ']' | '}')
+            && previous.next().is_some_and(is_tight_punctuation))
+    {
+        return None;
+    }
+    Some(PeriodEdit {
+        trim_left: output.len() - before.len(),
+        resume: dot_end - 1,
+    })
+}
+
+fn allows_tail_trim(copied: &[Range<usize>], mut count: usize, guard: &ProtectedText) -> bool {
+    for range in copied.iter().rev() {
+        if count == 0 {
+            break;
+        }
+        let trimmed = count.min(range.len());
+        if !guard.allows(range.end - trimmed, range.end) {
+            return false;
+        }
+        count -= trimmed;
+    }
+    count == 0
+}
+
+fn trim_copied_tail(copied: &mut Vec<Range<usize>>, mut count: usize) {
+    while count != 0 {
+        let range = copied.last_mut().expect("copied output bytes");
+        let trimmed = count.min(range.len());
+        range.end -= trimmed;
+        count -= trimmed;
+        if range.start == range.end {
+            copied.pop();
+        }
+    }
+}
+
+fn capitalization_target(text: &str, source: usize) -> usize {
+    text[source..]
+        .find(|next: char| !next.is_whitespace())
+        .map_or(text.len(), |offset| source + offset)
+}
+
+fn advance_capitalization(recapitalize: &mut [(usize, usize)], text: &str, removed: Range<usize>) {
+    for (_, source) in recapitalize {
+        if *source < removed.end && removed.contains(&capitalization_target(text, *source)) {
+            *source = removed.end;
+        }
+    }
+}
+
+fn cancel_capitalization(recapitalize: &mut Vec<(usize, usize)>, text: &str, filler: usize) {
+    recapitalize.retain(|&(_, source)| {
+        source > filler || capitalization_target(text, source) != filler
+    });
 }
 
 fn is_standalone(text: &str, start: usize, end: usize) -> bool {

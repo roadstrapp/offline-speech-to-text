@@ -11,6 +11,72 @@ use transcript_cleanup::OutputLanguage;
 mod transcript_guard;
 
 #[test]
+fn filler_period_cleanup_keeps_sentence_boundaries_and_same_line_words() {
+    for (raw, expected) in [
+        ("It's ready. Um. We can go.", "It's ready. We can go."),
+        ("Done. Um. iOS works.", "Done. iOS works."),
+        ("Done. um. over", "Done. over"),
+        ("Ready? Um. Yes.", "Ready? Yes."),
+        ("Ready. Um.", "Ready."),
+        ("Ready. Um.   ", "Ready."),
+        ("Ready. Um. Uh. Next", "Ready. Next"),
+        ("Ready. Um. Uh.", "Ready."),
+        ("Ready!Uh um um. iOS works.", "Ready! iOS works."),
+        ("Ready. Uh (uh) um. iOS works.", "Ready. iOS works."),
+        ("I think uh. We can go.", "I think. We can go."),
+        ("I think uh um. We can go.", "I think. We can go."),
+        ("I, uh, uh. Okay", "I. Okay"),
+        ("I think um... yes.", "I think... yes."),
+        ("I think um? Yes.", "I think? Yes."),
+        ("Ready. Um. \nNext", "Ready.\nNext"),
+        ("Ready. Um. Uh. \r\nNext", "Ready.\r\nNext"),
+    ] {
+        assert_eq!(transcript_cleanup::finish(raw.to_owned(), OutputLanguage::English, None, None), expected, "{raw:?}");
+    }
+    for raw in [
+        "Ready.\nUm. Next", "I think\n  uh. Next", "Ready.\n, uh. Next",
+        "I thought... um. Then I stopped.", "Well… Um. Tell me.",
+        "Ready. Um. . . we can go.", "Ready. Um. … we can go.",
+        "Read J. Um. I went.", "See U.S. Um. We can go.", "NASA. Um. Okay.",
+        "Version 3.5. Um.", "See example.info.\tUm. We can go.",
+        "Read folder/ready. Um. We can go.", "Ready., Um. Next", "Note: um. Next",
+        "He said \"ready.\" Um. Next", "He said \"Um.\" and left.",
+    ] {
+        assert_eq!(transcript_cleanup::finish(raw.to_owned(), OutputLanguage::English, None, None), raw);
+    }
+}
+
+#[test]
+fn filler_period_cleanup_respects_protected_bytes_and_language() {
+    let raw = "Ready. Um. We can go.";
+    let filler = raw.find("Um.").unwrap();
+    for range in [filler + 2..filler + 3, filler + 3..filler + 4] {
+        assert_eq!(english_fillers::remove_with_protected_owned(raw.to_owned(), &[range]), raw);
+    }
+    let raw = "I think uh um. We can go.";
+    let space_after_think = raw.find(" uh").unwrap();
+    assert_eq!(english_fillers::remove_with_protected_owned(raw.to_owned(), &[space_after_think..space_after_think + 1]),
+        "I think um. We can go.");
+
+    let raw = "I think that you are ready. Um. They should go.";
+    let finish = |language| transcript_cleanup::finish(raw.to_owned(), language, None, None);
+    assert_eq!(finish(OutputLanguage::Unknown), "I think that you are ready. They should go.");
+    assert_eq!(finish(OutputLanguage::Other), raw);
+}
+
+#[test]
+fn filler_chains_leave_dictionary_and_caller_spellings_intact() {
+    let rules = personal_corrections::parse("brand => iOS\nstatus => Ready.\n").unwrap();
+    let finish = |raw: &str| transcript_cleanup::finish(raw.to_owned(), OutputLanguage::English, None, Some(&rules));
+    assert_eq!(finish("Ready!Uh um um. brand works."), "Ready! iOS works.");
+    assert_eq!(finish("Ready. Uh (uh) brand works."), "Ready. iOS works.");
+    assert_eq!(finish("status Um. brand works."), "Ready. iOS works.");
+    let terms = vec!["iOS".to_owned()];
+    assert_eq!(transcript_cleanup::finish("Ready. Um. IOS works.".to_owned(), OutputLanguage::English, Some(&terms), None), "Ready. iOS works.");
+    assert_eq!(transcript_cleanup::finish_request("Ready!Uh Um uh. IOS works.".to_owned(), OutputLanguage::English, None, None, &[], &terms), "Ready! iOS works.");
+}
+
+#[test]
 fn final_cleanup_preserves_explicit_intent_and_remaps_changed_offsets() {
     let rules =
         personal_corrections::parse("uh huh => acknowledgement\nintent => Um\nbrand => iOS\n")
