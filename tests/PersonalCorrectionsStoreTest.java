@@ -168,8 +168,18 @@ public final class PersonalCorrectionsStoreTest {
                 assertEquals(PersonalCorrections.Problem.EMPTY_SIDE, error.problem,
                         "reject a new blank side when legacy rows exist");
             }
+            try {
+                PersonalCorrections.writePairs(root.toFile(), PersonalCorrections.editGroup(
+                        stored.rules, "\u2007\u202F", "nonbreaking target", "\u00A0"));
+                throw new AssertionError("an edit replaced one blank side with another");
+            } catch (PersonalCorrections.InvalidCorrectionsException error) {
+                assertEquals(PersonalCorrections.Problem.EMPTY_SIDE, error.problem,
+                        "reject changes to an inactive blank side");
+            }
             assertEquals(legacy + "cedar field => CedarField\n", Files.readString(file),
                     "failed edit did not write");
+            assertEquals(true, PersonalCorrections.isEnabled(root.toFile()),
+                    "failed edit left opt-in intact");
             assertEquals(3, PersonalCorrections.groups(stored.rules).size(),
                     "the editor can show both legacy groups and the valid one");
 

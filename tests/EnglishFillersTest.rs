@@ -11,6 +11,23 @@ use transcript_cleanup::OutputLanguage;
 mod transcript_guard;
 
 #[test]
+fn recapitalization_preserves_offsets_across_unicode_case_changes() {
+    for (raw, expected) in [
+        ("Ready. Uh ﬁle. Uh ﬁle.", "Ready. FIle. FIle."),
+        ("Ready. Uh ɐbc. Uh ɐbc.", "Ready. Ɐbc. Ɐbc."),
+        ("Um Uh\nﬁle", "\nFIle"),
+    ] {
+        assert_eq!(english_fillers::remove_fillers(raw), expected);
+    }
+    let raw = "Um Uh\nﬁle";
+    let start = raw.find('ﬁ').unwrap();
+    assert_eq!(
+        english_fillers::remove_with_protected_owned(raw.to_owned(), &[start..raw.len()]),
+        "\nﬁle",
+    );
+}
+
+#[test]
 fn filler_period_cleanup_keeps_sentence_boundaries_and_same_line_words() {
     for (raw, expected) in [
         ("It's ready. Um. We can go.", "It's ready. We can go."),
