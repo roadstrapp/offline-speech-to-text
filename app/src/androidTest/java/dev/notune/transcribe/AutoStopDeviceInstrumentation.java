@@ -1126,12 +1126,17 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         check(!PersonalCorrections.isEnabled(files), "saving enabled exact corrections unexpectedly");
         waitForIdleSync();
         runSafelyOnMainSync(() -> {
-            android.widget.TextView message = current.findViewById(
-                    com.google.android.material.R.id.snackbar_text);
+            // The release target can strip Material's generated R classes.
+            android.content.res.Resources resources = current.getResources();
+            String resourcePackage = resources.getResourcePackageName(R.id.personal_corrections_add);
+            int messageId = resources.getIdentifier("snackbar_text", "id", resourcePackage);
+            int actionId = resources.getIdentifier("snackbar_action", "id", resourcePackage);
+            check(messageId != 0 && actionId != 0, "saved-off message resources are missing");
+            android.widget.TextView message = current.findViewById(messageId);
             check(message != null && message.getText().toString().equals(
                     current.getString(R.string.dictionary_corrections_saved_off)),
                     "saving while off needs visible guidance");
-            View action = current.findViewById(com.google.android.material.R.id.snackbar_action);
+            View action = current.findViewById(actionId);
             check(action != null && action.performClick(), "saved-off message lacks its Turn on action");
         });
         check(PersonalCorrections.isEnabled(files), "Turn on did not persist opt-in");
