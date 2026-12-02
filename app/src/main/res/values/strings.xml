@@ -297,7 +297,6 @@
     <string name="personal_corrections_replacement_hint">Replace with</string>
     <string name="personal_corrections_add">Add correction</string>
     <string name="personal_corrections_remove">Remove correction</string>
-    <string name="personal_corrections_count">%1$d/%2$d exact corrections</string>
     <string name="personal_corrections_saved">Saved %1$d exact corrections</string>
     <string name="personal_corrections_cleared">Exact corrections cleared</string>
     <string name="personal_corrections_enabled_notice">Exact corrections enabled</string>

@@ -857,6 +857,8 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             ownsCorrections = true;
             launchCorrections();
             runSafelyOnMainSync(() -> {
+                check(current.findViewById(R.id.personal_corrections_load_error).isShown(),
+                        "saved corrections failure has no recovery message");
                 check(!current.findViewById(R.id.personal_corrections_add).isEnabled(),
                         "invalid saved corrections permit replacement without confirmation");
                 ((CompoundButton) current.findViewById(R.id.personal_corrections_enabled)).setChecked(true);
@@ -866,7 +868,11 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             closeCurrent();
             Files.delete(corrections.toPath());
             launchCorrections();
-            runSafelyOnMainSync(() -> current.findViewById(R.id.personal_corrections_add).performClick());
+            runSafelyOnMainSync(() -> {
+                check(!current.findViewById(R.id.personal_corrections_load_error).isShown(),
+                        "an empty corrections list showed a load error");
+                current.findViewById(R.id.personal_corrections_add).performClick();
+            });
             java.lang.reflect.Field dialogField = CustomTermsActivity.class.getDeclaredField("correctionDialog");
             dialogField.setAccessible(true);
             androidx.appcompat.app.AlertDialog draft = (androidx.appcompat.app.AlertDialog) dialogField.get(current);
@@ -930,6 +936,8 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             launchCorrections();
             runSafelyOnMainSync(() -> {
                 ListView rows = current.findViewById(R.id.personal_corrections_rows);
+                check(!current.findViewById(R.id.personal_corrections_load_error).isShown(),
+                        "saved corrections showed a load error");
                 check(rows.getCount() - rows.getHeaderViewsCount() == 2,
                         "one row should represent the three aliases");
                 check(rows.getLastVisiblePosition() == rows.getCount() - 1,

@@ -41,7 +41,7 @@ public final class CustomTermsActivity extends AppCompatActivity {
     private TextView countText;
     private Button saveButton;
     private boolean whisperPromptActive;
-    private TextView correctionsCountText;
+    private View correctionsLoadError;
     private Button correctionsAddButton;
     private MaterialSwitch correctionsEnabledSwitch;
     private ListView correctionsList;
@@ -89,7 +89,7 @@ public final class CustomTermsActivity extends AppCompatActivity {
         correctionsList.addHeaderView(header, null, false);
         correctionRows = new CorrectionRows();
         correctionsList.setAdapter(correctionRows);
-        correctionsCountText = header.findViewById(R.id.personal_corrections_count);
+        correctionsLoadError = header.findViewById(R.id.personal_corrections_load_error);
         correctionsAddButton = header.findViewById(R.id.personal_corrections_add);
         correctionsEnabledSwitch = header.findViewById(R.id.personal_corrections_enabled);
         correctionsAddButton.setOnClickListener(view -> showCorrectionEditor(-1, "", ""));
@@ -482,16 +482,10 @@ public final class CustomTermsActivity extends AppCompatActivity {
     }
 
     private void updateCorrectionsValidation() {
+        correctionsLoadError.setVisibility(correctionsLoadFailed ? View.VISIBLE : View.GONE);
         correctionsEnabledSwitch.setEnabled(!correctionsLoadFailed);
-        if (correctionsLoadFailed) {
-            correctionsCountText.setText(R.string.dictionary_corrections_unreadable);
-            correctionsAddButton.setEnabled(false);
-            return;
-        }
-        correctionsCountText.setText(getString(R.string.personal_corrections_count,
-                correctionRules.size(), PersonalCorrections.MAX_RULES));
         correctionsAddButton.setEnabled(
-                correctionRules.size() < PersonalCorrections.MAX_RULES);
+                !correctionsLoadFailed && correctionRules.size() < PersonalCorrections.MAX_RULES);
     }
 
     private void updateSupport() {

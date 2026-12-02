@@ -12,5 +12,5 @@
         <com.google.android.material.button.MaterialButton ns0:id="@+id/personal_corrections_clear" style="@style/Widget.Material3.Button.TextButton" ns1:cornerRadius="4dp" ns0:layout_width="wrap_content" ns0:layout_height="wrap_content" ns0:layout_marginStart="8dp" ns0:minHeight="48dp" ns0:text="@string/custom_terms_clear" />
     </LinearLayout>
 
-    <TextView ns0:id="@+id/personal_corrections_count" ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:layout_marginTop="4dp" ns0:textAppearance="?attr/textAppearanceBodySmall" ns0:textColor="?attr/colorOnSurfaceVariant" />
+    <TextView ns0:id="@+id/personal_corrections_load_error" ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:layout_marginTop="4dp" ns0:text="@string/dictionary_corrections_unreadable" ns0:textAppearance="?attr/textAppearanceBodySmall" ns0:textColor="?attr/colorOnSurfaceVariant" ns0:visibility="gone" />
 </LinearLayout>
