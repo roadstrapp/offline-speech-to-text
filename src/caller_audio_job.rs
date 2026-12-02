@@ -72,19 +72,19 @@ const LIVE_HEAD_START_MS: u64 = 2_000;
 
 /// Where an early window may end: 200 ms into the latest pause that starts at or after
 /// `LIVE_MIN_WINDOW` within the first `limit` samples, if the audio before it is speech.
-pub(crate) fn live_cut(samples: &[f32], limit: usize) -> Option<usize> {
+fn live_cut(samples: &[f32], limit: usize, levels: &mut Vec<f32>) -> Option<usize> {
     let samples = &samples[..samples.len().min(limit)];
     if samples.len() < LIVE_MIN_WINDOW + LIVE_PAUSE_FRAMES * LIVE_FRAME {
         return None;
     }
-    let levels: Vec<f32> = samples
-        .chunks_exact(LIVE_FRAME)
-        .map(|frame| {
-            let energy = frame.iter().map(|x| x * x).sum::<f32>() / LIVE_FRAME as f32;
-            10.0 * (energy + 1e-10).log10()
-        })
-        .collect();
-    let mut sorted = levels.clone();
+    let frames = samples.len() / LIVE_FRAME;
+    let cached = levels.len().min(frames);
+    levels.extend(samples[cached * LIVE_FRAME..].chunks_exact(LIVE_FRAME).map(|frame| {
+        let energy = frame.iter().map(|x| x * x).sum::<f32>() / LIVE_FRAME as f32;
+        10.0 * (energy + 1e-10).log10()
+    }));
+    let levels = &levels[..frames];
+    let mut sorted = levels.to_vec();
     sorted.sort_by(|a, b| a.total_cmp(b));
     let floor = sorted[(sorted.len() - 1) / 10];
     // Near the loudest frames, so speech still counts when most of the window is a pause.
@@ -129,6 +129,8 @@ struct State {
     /// Buffer length at the last search that found no early cut; nothing to repeat
     /// until more audio arrives.
     searched: usize,
+    /// Energy of each complete frame from the current buffer start.
+    live_levels: Vec<f32>,
     ended: bool,
     stopped: bool,
     /// A caller Stop is draining: `STOP_DRAIN_EXTRA` applies.
@@ -223,16 +225,20 @@ impl State {
     /// only the model's bound ends one. Windows are taken when the decoder is free, so
     /// a model that cannot keep up simply gets longer windows.
     fn take_window(&mut self, limit: usize) -> Option<Vec<f32>> {
-        if !self.ended && self.live() && self.buffer.len() != self.searched {
-            if let Some(cut) = live_cut(self.buffer.samples(), limit) {
-                self.searched = 0;
-                return Some(self.buffer.take_at(cut, limit));
-            }
+        let cut = if !self.ended && self.live() && self.buffer.len() != self.searched {
             self.searched = self.buffer.len();
-        }
-        let window = self.buffer.take_ready(limit);
+            live_cut(self.buffer.samples(), limit, &mut self.live_levels)
+        } else {
+            None
+        };
+        let window = match cut {
+            Some(cut) => Some(self.buffer.take_at(cut, limit)),
+            None => self.buffer.take_ready(limit),
+        };
         if window.is_some() {
             self.searched = 0;
+            // Both cuts move the buffer start and can change the frame alignment.
+            self.live_levels.clear();
         }
         window
     }
@@ -526,6 +532,31 @@ mod tests {
         let (windows, _, cuts) = live(&audio, MINUTE);
         assert_eq!(windows.len(), 1);
         assert!(cuts[0] > 50 * 16_000 && cuts[0] <= MINUTE);
+    }
+
+    #[test]
+    fn pause_search_uses_the_new_buffer_start_after_each_cut() {
+        let limit = MINUTE - 7;
+        let overlap = crate::long_audio::overlap_samples(limit);
+        let mut audio = Vec::new();
+        talk(60_000, 0.002, &mut audio);
+        let hard_cut = crate::long_audio::complete_window(&audio, 0, limit).unwrap().end;
+        // The size cut puts the next window on a different 20 ms frame phase.
+        assert_ne!((hard_cut - overlap) % LIVE_FRAME, 0);
+
+        let first_pause = hard_cut - overlap + 15 * 16_000;
+        let second_pause = first_pause + LIVE_CUT_INTO_PAUSE - overlap + 15 * 16_000;
+        for pause in [first_pause, second_pause] {
+            audio.resize(pause, 0.2);
+            hush(900, 0.002, &mut audio);
+        }
+        talk(5_000, 0.002, &mut audio);
+
+        let (_, _, cuts) = live(&audio, limit);
+        assert_eq!(
+            cuts,
+            [hard_cut, first_pause + LIVE_CUT_INTO_PAUSE, second_pause + LIVE_CUT_INTO_PAUSE]
+        );
     }
 
     #[test]
