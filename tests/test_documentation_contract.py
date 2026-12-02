@@ -328,11 +328,21 @@ class DocumentationContractTest(unittest.TestCase):
             self.assertIn(code, guide)
         # The file session is attributed to the caller before any failure is delivered.
         body = self._method_body(
-            service, "startListeningFromFile(Intent intent, Callback callback, int rejection, NativeCallbacks target, String biasingWords)")
+            service, "private void startListeningFromFile(")
         self.assertLess(body.index("attributeSessionToCaller(callback)"), body.index("safeError(file, rejection)"))
         checks = self._method_body(
-            service, "fileRequestRejection(Intent intent, Callback callback, boolean hasCallerAudio)")
+            service, "private int fileRequestRejection(")
         self.assertIn("acceptRequest(", checks)
+        self.assertIn("outputRequested && output == null", checks)
+        # Admission and opening use the same parsed URIs. A rejected file cannot preempt a caller.
+        start = self._method_body(service, "protected void onStartListening(")
+        validation = start.index("fileRequestRejection(audio, output, outputRequested, callback, ambiguous)")
+        preemption = start.index("if (rejection == 0) preemptFinishedCallerJob(")
+        busy = start.index('refuseBusy("file",')
+        open_file = start.index("startListeningFromFile(audio, output, callback, rejection, target, biasingWords)")
+        self.assertLess(validation, preemption)
+        self.assertLess(preemption, busy)
+        self.assertLess(busy, open_file)
         # Provider calls stay off the recognition service's main thread.
         self.assertIn('new Thread(() -> request.open(audio, output)', body)
         # No interactive limit may end a file job.

@@ -124,16 +124,20 @@ public class VoiceRecognitionService extends RecognitionService {
         if (hasExtra(recognizerIntent, FileTranscriptionContract.EXTRA_AUDIO_URI)) {
             boolean ambiguous = callerAudio != null;
             closeQuietly(callerAudio);
+            Uri audio = uriExtra(recognizerIntent, FileTranscriptionContract.EXTRA_AUDIO_URI);
+            boolean outputRequested = hasExtra(recognizerIntent, FileTranscriptionContract.EXTRA_OUTPUT_URI);
+            Uri output = outputRequested
+                    ? uriExtra(recognizerIntent, FileTranscriptionContract.EXTRA_OUTPUT_URI) : null;
             // Check the request before it may take over a finished caller job,
             // so a request that will fail anyway never costs that job its result.
-            int rejection = fileRequestRejection(recognizerIntent, callback, ambiguous);
+            int rejection = fileRequestRejection(audio, output, outputRequested, callback, ambiguous);
             if (rejection == 0) preemptFinishedCallerJob(callingUid(callback));
             if (file.callback != null || caller.callback != null) {
                 refuseBusy("file", file.callback != null ? file : caller, callback);
                 return;
             }
             NativeCallbacks target = claim(file, callback);
-            startListeningFromFile(recognizerIntent, callback, rejection, target, biasingWords);
+            startListeningFromFile(audio, output, callback, rejection, target, biasingWords);
             return;
         }
         if (callerAudio != null) preemptFinishedCallerJob(callingUid(callback));
@@ -364,10 +368,8 @@ public class VoiceRecognitionService extends RecognitionService {
      * {@code stopListening} does not end a file request early; {@code cancel} discards it.
      */
     /** Returns the error a file request would fail with, or 0 when it can start. */
-    private int fileRequestRejection(Intent intent, Callback callback, boolean hasCallerAudio) {
-        Uri audio = uriExtra(intent, FileTranscriptionContract.EXTRA_AUDIO_URI);
-        boolean outputRequested = hasExtra(intent, FileTranscriptionContract.EXTRA_OUTPUT_URI);
-        Uri output = outputRequested ? uriExtra(intent, FileTranscriptionContract.EXTRA_OUTPUT_URI) : null;
+    private int fileRequestRejection(Uri audio, Uri output, boolean outputRequested,
+            Callback callback, boolean hasCallerAudio) {
         boolean callerIsSelf = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
                 && callback.getCallingUid() == Process.myUid();
         if (!FileTranscriptionContract.acceptRequest(
@@ -388,15 +390,13 @@ public class VoiceRecognitionService extends RecognitionService {
         return 0;
     }
 
-    private void startListeningFromFile(Intent intent, Callback callback, int rejection, NativeCallbacks target, String biasingWords) {
+    private void startListeningFromFile(Uri audio, Uri output, Callback callback, int rejection,
+            NativeCallbacks target, String biasingWords) {
         attributeSessionToCaller(callback);
         if (rejection != 0) {
             safeError(file, rejection);
             return;
         }
-        Uri audio = uriExtra(intent, FileTranscriptionContract.EXTRA_AUDIO_URI);
-        boolean outputRequested = hasExtra(intent, FileTranscriptionContract.EXTRA_OUTPUT_URI);
-        Uri output = outputRequested ? uriExtra(intent, FileTranscriptionContract.EXTRA_OUTPUT_URI) : null;
 
         FileRequest request = new FileRequest(target, biasingWords);
         fileRequest = request;
