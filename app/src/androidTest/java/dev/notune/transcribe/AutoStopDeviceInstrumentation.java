@@ -817,8 +817,10 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
     private void testRedesignUi() {
         Bundle result = new Bundle();
         int code = Activity.RESULT_OK;
-        File corrections = new File(getTargetContext().getFilesDir(), PersonalCorrections.FILE_NAME);
+        File files = getTargetContext().getFilesDir();
+        File corrections = new File(files, PersonalCorrections.FILE_NAME);
         boolean ownsCorrections = false;
+        Activity dictionaryLauncher = null;
         try {
             check(getTargetContext().getPackageName().equals("app.offlinespeechtotext.validation"),
                     "UI fixtures require isolated package");
@@ -865,12 +867,36 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             runSafelyOnMainSync(() -> importListener.get().onFailure(ModelImportTask.Failure.IMPORT_FAILED));
             waitForIdleSync();
             closeCurrent();
-            check(!corrections.exists(), "unexpected preexisting dictionary fixture");
+            check(!corrections.exists() && !PersonalCorrections.isEnabled(files),
+                    "unexpected preexisting dictionary fixture");
             byte[] invalid = new byte[]{(byte)0xff, (byte)0xfe};
             Files.write(corrections.toPath(), invalid);
             ownsCorrections = true;
-            launchCorrections();
+            PersonalCorrections.setEnabled(files, true);
+            launchMain();
+            Activity home = current;
+            dictionaryLauncher = home;
+            ActivityMonitor dictionaryMonitor = addMonitor(
+                    CustomTermsActivity.class.getName(), null, false);
+            try {
+                runSafelyOnMainSync(() -> {
+                    com.google.android.material.bottomnavigation.BottomNavigationView navigation =
+                            home.findViewById(R.id.main_navigation);
+                    navigation.setSelectedItemId(R.id.navigation_settings);
+                    navigation.setSelectedItemId(R.id.navigation_dictionary);
+                });
+                Activity dictionary = waitForMonitorWithTimeout(dictionaryMonitor, 8000);
+                check(dictionary != null, "Dictionary navigation did not open the editor");
+                current = dictionary;
+            } finally {
+                removeMonitor(dictionaryMonitor);
+            }
+            check(PersonalCorrections.isEnabled(files),
+                    "opening Preferred Words should defer corrections reconciliation");
             runSafelyOnMainSync(() -> {
+                check(current.findViewById(R.id.dictionary_preferred_section).isShown(),
+                        "Dictionary navigation did not open Preferred Words");
+                current.findViewById(R.id.dictionary_tab_corrections).performClick();
                 check(current.findViewById(R.id.personal_corrections_load_error).isShown(),
                         "saved corrections failure has no recovery message");
                 check(!current.findViewById(R.id.personal_corrections_add).isEnabled(),
@@ -879,12 +905,19 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             });
             check(java.util.Arrays.equals(invalid, Files.readAllBytes(corrections.toPath())),
                     "enable overwrote unreadable corrections");
+            check(!PersonalCorrections.isEnabled(files),
+                    "opening Corrections did not reconcile the invalid marker");
             closeCurrent();
-            Files.delete(corrections.toPath());
+            current = home;
+            dictionaryLauncher = null;
+            runSafelyOnMainSync(() -> check(home.findViewById(R.id.page_settings).isShown(),
+                    "closing Dictionary did not return to Settings"));
+            closeCurrent();
+            PersonalCorrections.write(files, "cedar field => CedarField\n");
             launchCorrections();
             runSafelyOnMainSync(() -> {
                 check(!current.findViewById(R.id.personal_corrections_load_error).isShown(),
-                        "an empty corrections list showed a load error");
+                        "a valid corrections list showed a load error");
                 current.findViewById(R.id.personal_corrections_add).performClick();
             });
             java.lang.reflect.Field dialogField = CustomTermsActivity.class.getDeclaredField("correctionDialog");
@@ -909,6 +942,9 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             androidx.appcompat.app.AlertDialog restoredDraft =
                     (androidx.appcompat.app.AlertDialog) dialogField.get(current);
             runSafelyOnMainSync(() -> {
+                ListView rows = current.findViewById(R.id.personal_corrections_rows);
+                check(rows.isShown() && rows.getCount() - rows.getHeaderViewsCount() == 1,
+                        "rotation lost the Corrections section or saved rules");
                 check(restoredDraft != null && restoredDraft.isShowing(), "rotation lost correction dialog");
                 check(((android.widget.EditText) restoredDraft.findViewById(R.id.personal_correction_original))
                         .getText().toString().equals(unsaved), "rotation lost the multiline draft");
@@ -925,8 +961,20 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             error.printStackTrace(new java.io.PrintWriter(trace));
             result.putString("failure_stack", trace.toString());
         } finally {
+            if (dictionaryLauncher != null && dictionaryLauncher != current) {
+                Activity launcher = dictionaryLauncher;
+                runSafelyOnMainSync(launcher::finish);
+            }
             closeCurrent();
-            try { if (ownsCorrections) Files.deleteIfExists(corrections.toPath()); }
+            try {
+                if (ownsCorrections) {
+                    try {
+                        PersonalCorrections.setEnabled(files, false);
+                    } finally {
+                        Files.deleteIfExists(corrections.toPath());
+                    }
+                }
+            }
             catch (Exception error) { code = Activity.RESULT_CANCELED; result.putString("cleanup_failure", error.toString()); }
         }
         finish(code, result);

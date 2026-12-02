@@ -1030,7 +1030,8 @@ class ReleaseConfigurationTest(unittest.TestCase):
 
     def test_custom_terms_are_bounded_private_with_model_gated_hints(self):
         manifest = (ROOT / "app/src/main/AndroidManifest.xml").read_text()
-        layout = (ROOT / "app/src/main/res/layout/activity_models.xml").read_text()
+        navigation = (ROOT / "app/src/main/res/menu/main_navigation.xml").read_text()
+        home = (ROOT / "app/src/main/java/dev/notune/transcribe/MainActivity.java").read_text()
         editor_layout = (ROOT / "app/src/main/res/layout/activity_custom_terms.xml").read_text()
         correction_row = (ROOT / "app/src/main/res/layout/item_personal_correction.xml").read_text()
         store = (ROOT / "app/src/main/java/dev/notune/transcribe/CustomTerms.java").read_text()
@@ -1042,7 +1043,9 @@ class ReleaseConfigurationTest(unittest.TestCase):
         native_corrections = (ROOT / "src/personal_corrections.rs").read_text()
         self.assertIn('android:name=".CustomTermsActivity"', manifest)
         self.assertIn('android:exported="false"', manifest)
-        self.assertIn('@+id/card_custom_terms', layout)
+        self.assertIn('@+id/navigation_dictionary', navigation)
+        self.assertIn('if (item.getItemId() == R.id.navigation_dictionary)', home)
+        self.assertIn('startActivity(new Intent(this, CustomTermsActivity.class))', home)
         self.assertIn('@+id/custom_terms_editor', editor_layout)
         self.assertIn('showSection(savedInstanceState == null ? 0', activity)
         self.assertIn('whisperPromptActive', activity)

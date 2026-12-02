@@ -55,6 +55,7 @@ public final class CustomTermsActivity extends AppCompatActivity {
     private TextInputEditText draftHeard;
     private TextInputEditText draftWritten;
     private int draftIndex = -1;
+    private boolean correctionsLoaded;
     private boolean correctionsLoadFailed;
 
     @Override
@@ -92,13 +93,13 @@ public final class CustomTermsActivity extends AppCompatActivity {
         correctionsLoadError = header.findViewById(R.id.personal_corrections_load_error);
         correctionsAddButton = header.findViewById(R.id.personal_corrections_add);
         correctionsEnabledSwitch = header.findViewById(R.id.personal_corrections_enabled);
+        correctionsEnabledSwitch.setSaveEnabled(false);
         correctionsAddButton.setOnClickListener(view -> showCorrectionEditor(-1, "", ""));
         header.findViewById(R.id.personal_corrections_clear)
                 .setOnClickListener(view -> confirmClearCorrections());
         header.findViewById(R.id.dictionary_corrections_info)
                 .setOnClickListener(view -> showSectionInfo());
         load();
-        loadCorrections();
         showSection(savedInstanceState == null ? 0 : savedInstanceState.getInt("dictionary_section", 0));
         if (savedInstanceState != null && savedInstanceState.getBoolean("dictionary_draft_open")) {
             showCorrectionEditor(savedInstanceState.getInt("dictionary_draft_index", -1),
@@ -174,17 +175,21 @@ public final class CustomTermsActivity extends AppCompatActivity {
             setCorrectionRows(Collections.emptyList());
         }
         try {
-            correctionsEnabledSwitch.setChecked(hasSavedRules
+            setCorrectionsSwitch(hasSavedRules
                     ? PersonalCorrections.isEnabled(getFilesDir())
                     : PersonalCorrections.reconcileEnabled(getFilesDir()));
         } catch (IOException error) {
-            correctionsEnabledSwitch.setChecked(false);
+            setCorrectionsSwitch(false);
         }
         updateCorrectionsValidation();
     }
 
     private void showSection(int selected) {
         section = selected == 1 ? 1 : 0;
+        if (section == 1 && !correctionsLoaded) {
+            loadCorrections();
+            correctionsLoaded = true;
+        }
         findViewById(R.id.dictionary_preferred_section).setVisibility(
                 section == 0 ? View.VISIBLE : View.GONE);
         findViewById(R.id.dictionary_info).setVisibility(
