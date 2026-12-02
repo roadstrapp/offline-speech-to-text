@@ -869,6 +869,15 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             closeCurrent();
             check(!corrections.exists() && !PersonalCorrections.isEnabled(files),
                     "unexpected preexisting dictionary fixture");
+            launchCorrections();
+            getUiAutomation().waitForIdle(300, 5000);
+            runSafelyOnMainSync(() -> {
+                check(current.findViewById(R.id.personal_corrections_add).isShown(),
+                        "empty dictionary did not show the correction controls");
+                check(!current.findViewById(R.id.personal_corrections_load_error).isShown(),
+                        "an empty corrections list showed a load error");
+            });
+            closeCurrent();
             byte[] invalid = new byte[]{(byte)0xff, (byte)0xfe};
             Files.write(corrections.toPath(), invalid);
             ownsCorrections = true;
@@ -897,6 +906,10 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                 check(current.findViewById(R.id.dictionary_preferred_section).isShown(),
                         "Dictionary navigation did not open Preferred Words");
                 current.findViewById(R.id.dictionary_tab_corrections).performClick();
+            });
+            // ListView attaches its registered header during layout after the tab click.
+            getUiAutomation().waitForIdle(300, 5000);
+            runSafelyOnMainSync(() -> {
                 check(current.findViewById(R.id.personal_corrections_load_error).isShown(),
                         "saved corrections failure has no recovery message");
                 check(!current.findViewById(R.id.personal_corrections_add).isEnabled(),
@@ -910,6 +923,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             closeCurrent();
             current = home;
             dictionaryLauncher = null;
+            getUiAutomation().waitForIdle(300, 5000);
             runSafelyOnMainSync(() -> check(home.findViewById(R.id.page_settings).isShown(),
                     "closing Dictionary did not return to Settings"));
             closeCurrent();
