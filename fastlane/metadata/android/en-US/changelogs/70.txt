@@ -1,5 +1,5 @@
-Fixes cases where removing a spoken hesitation added a second period.
+Fixes duplicate periods caused by removing a spoken hesitation.
 
-Saving a correction while exact corrections are off now offers to turn them on. Older rules that change numeric characters no longer stop other corrections from working.
+Saving while exact corrections are off now offers to turn them on. Rules with blank-looking fields or changed numbers are marked inactive so valid corrections still run. Removed the capacity counter.
 
-The corrections list no longer shows the capacity counter.
+Long recordings spend less time checking for pauses and joining overlapping text. Exact corrections load when you open their tab.
