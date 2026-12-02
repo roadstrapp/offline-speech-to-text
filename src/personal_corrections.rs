@@ -84,15 +84,8 @@ fn parse_rows(raw: &str, allow_inactive: bool) -> Result<Vec<Rule>, ()> {
         if !seen.insert(heard_folded.clone()) || seen.len() > MAX_RULES {
             return Err(());
         }
-        // An older editor could save a nonbreaking-space-only side. Leave
-        // that row editable while applying the other saved corrections.
-        if heard.chars().all(char::is_whitespace) || written.chars().all(char::is_whitespace) {
-            if allow_inactive {
-                continue;
-            }
-            return Err(());
-        }
-        let legacy_source = if heard.chars().any(nonbreaking_space) {
+        let blank_heard = heard.chars().all(char::is_whitespace);
+        let legacy_source = if !blank_heard && heard.chars().any(nonbreaking_space) {
             let source = legacy_space_form(&heard);
             let source_char_count = source.chars().count();
             let source_folded = source.to_lowercase();
@@ -101,8 +94,11 @@ fn parse_rows(raw: &str, allow_inactive: bool) -> Result<Vec<Rule>, ()> {
         } else {
             None
         };
-        // Old numeric mismatches remain in the alias collision count.
-        if digits(&heard) != digits(&written) {
+        // An older editor could save these inactive rows. A nonblank source
+        // still claims its alias even when the replacement can't be applied.
+        if blank_heard || written.chars().all(char::is_whitespace)
+            || digits(&heard) != digits(&written)
+        {
             if allow_inactive {
                 continue;
             }

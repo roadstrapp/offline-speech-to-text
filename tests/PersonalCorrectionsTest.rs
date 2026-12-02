@@ -79,7 +79,32 @@ fn invalid_or_disabled_files_fail_closed() {
         personal_corrections::apply("roughly ½ and ipf and nonbreaking target", &loaded),
         "roughly ½ and IPF and nonbreaking target"
     );
+
+    std::fs::write(
+        &rule_file,
+        "cedar\u{a0}field => \u{a0}\ncedar\u{202f}field => Cedar\u{202f}Field\n",
+    )
+    .unwrap();
+    let loaded = personal_corrections::load(&root).unwrap();
+    assert_eq!(
+        personal_corrections::apply(
+            "cedar field, cedar\u{a0}field, cedar\u{202f}field",
+            &loaded,
+        ),
+        "cedar field, cedar\u{a0}field, Cedar\u{202f}Field",
+    );
+    std::fs::write(
+        &rule_file,
+        "cedar\u{a0}field => \u{a0}\ncedar field => Cedar\u{a0}Field\n",
+    )
+    .unwrap();
+    let loaded = personal_corrections::load(&root).unwrap();
+    assert_eq!(
+        personal_corrections::apply("cedar field", &loaded),
+        "Cedar\u{a0}Field",
+    );
     for rejected in [
+        "\u{a0} => Nonbreaking Source\n",
         "bad data\nipf => IPF\n",
         "nonbreaking target => \u{2007}\u{202f}\n",
         "nonbreaking target => \u{2007}\u{202f}\nNONBREAKING TARGET => Another\nipf => IPF\n",
