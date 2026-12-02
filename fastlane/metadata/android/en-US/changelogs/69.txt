@@ -1,0 +1,1 @@
+Group recurring mishearings under one correct spelling in Dictionary → Corrections. Enter one phrase per line. Existing entries with the same replacement appear together. The dictionary now holds up to 32,768 correction phrases within 384 KiB, and short lists still match quickly.
