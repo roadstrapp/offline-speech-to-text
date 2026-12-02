@@ -25,7 +25,7 @@ final class FileAdmissionDeviceTest {
         if (!"app.offlinespeechtotext.validation".equals(
                 fixture.getTargetContext().getPackageName())) throw new AssertionError("validation only");
         Method create = FileTranscription.class.getDeclaredMethod("nativeCreate",
-                FileTranscription.class, boolean.class);
+                FileTranscription.class, boolean.class, String.class);
         Method release = FileTranscription.class.getDeclaredMethod("nativeRelease", long.class);
         create.setAccessible(true); release.setAccessible(true);
         long[] handles = new long[2];
@@ -36,7 +36,7 @@ final class FileAdmissionDeviceTest {
                 // until the Java owner accepts the returned handle. The slots stay occupied.
                 owners[i] = new FileTranscription(fixture.getTargetContext(), null, false,
                         new Listener());
-                handles[i] = (Long) create.invoke(null, owners[i], false);
+                handles[i] = (Long) create.invoke(null, owners[i], false, null);
                 if (handles[i] <= 0) throw new AssertionError("Initial slot unavailable");
             }
             Listener overloaded = new Listener();
@@ -46,7 +46,7 @@ final class FileAdmissionDeviceTest {
             if (overloaded.failures != 1 || overloaded.failure != FileTranscriptionContract.Failure.BUSY)
                 throw new AssertionError("Native cap did not produce one BUSY failure");
             release.invoke(null, handles[0]); handles[0] = 0;
-            handles[0] = (Long) create.invoke(null, owners[0], false);
+            handles[0] = (Long) create.invoke(null, owners[0], false, null);
             if (handles[0] <= 0) throw new AssertionError("Released slot was not reusable");
         } finally {
             for (long handle : handles) if (handle > 0) release.invoke(null, handle);

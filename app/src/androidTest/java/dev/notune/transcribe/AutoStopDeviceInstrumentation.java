@@ -6,13 +6,16 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.CompoundButton;
+import android.widget.ListView;
 import android.widget.Spinner;
 
 import java.io.File;
 import java.nio.file.Files;
 
-/** Finite release-APK smoke test; never opens a saved transcript or dictionary. */
+/** Release-APK checks using isolated fixtures for app data. */
 public final class AutoStopDeviceInstrumentation extends Instrumentation {
     private Activity current;
     private boolean failFixture;
@@ -852,10 +855,8 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             byte[] invalid = new byte[]{(byte)0xff, (byte)0xfe};
             Files.write(corrections.toPath(), invalid);
             ownsCorrections = true;
-            current = startActivitySync(new Intent(getTargetContext(), CustomTermsActivity.class)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            launchCorrections();
             runSafelyOnMainSync(() -> {
-                current.findViewById(R.id.dictionary_tab_corrections).performClick();
                 check(!current.findViewById(R.id.personal_corrections_add).isEnabled(),
                         "invalid saved corrections permit replacement without confirmation");
                 ((CompoundButton) current.findViewById(R.id.personal_corrections_enabled)).setChecked(true);
@@ -864,17 +865,18 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                     "enable overwrote unreadable corrections");
             closeCurrent();
             Files.delete(corrections.toPath());
-            current = startActivitySync(new Intent(getTargetContext(), CustomTermsActivity.class)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            runSafelyOnMainSync(() -> {
-                current.findViewById(R.id.dictionary_tab_corrections).performClick();
-                current.findViewById(R.id.personal_corrections_add).performClick();
-            });
+            launchCorrections();
+            runSafelyOnMainSync(() -> current.findViewById(R.id.personal_corrections_add).performClick());
             java.lang.reflect.Field dialogField = CustomTermsActivity.class.getDeclaredField("correctionDialog");
             dialogField.setAccessible(true);
             androidx.appcompat.app.AlertDialog draft = (androidx.appcompat.app.AlertDialog) dialogField.get(current);
+            StringBuilder draftText = new StringBuilder();
+            for (int line = 0; line < 6000; line++) {
+                draftText.append("synthetic mishearing ").append(line).append('\n');
+            }
+            String unsaved = draftText.toString();
             runSafelyOnMainSync(() -> {
-                ((android.widget.EditText) draft.findViewById(R.id.personal_correction_original)).setText("synthetic heard");
+                ((android.widget.EditText) draft.findViewById(R.id.personal_correction_original)).setText(unsaved);
                 ((android.widget.EditText) draft.findViewById(R.id.personal_correction_replacement)).setText("Synthetic Written");
             });
             ActivityMonitor monitor = addMonitor(CustomTermsActivity.class.getName(), null, false);
@@ -889,7 +891,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             runSafelyOnMainSync(() -> {
                 check(restoredDraft != null && restoredDraft.isShowing(), "rotation lost correction dialog");
                 check(((android.widget.EditText) restoredDraft.findViewById(R.id.personal_correction_original))
-                        .getText().toString().equals("synthetic heard"), "rotation lost heard draft");
+                        .getText().toString().equals(unsaved), "rotation lost the multiline draft");
                 restoredDraft.findViewById(android.R.id.button2).performClick();
                 check(restoredDraft.isShowing(), "rotation lost unsaved draft discard guard");
             });
@@ -927,14 +929,16 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             PersonalCorrections.setEnabled(files, true);
             launchCorrections();
             runSafelyOnMainSync(() -> {
-                android.widget.ListView rows = current.findViewById(R.id.personal_corrections_rows);
-                check(rows.getCount() == 2, "one row should represent the three aliases");
-                check(rows.getChildCount() == 2, "correction rows are not visible");
+                ListView rows = current.findViewById(R.id.personal_corrections_rows);
+                check(rows.getCount() - rows.getHeaderViewsCount() == 2,
+                        "one row should represent the three aliases");
+                check(rows.getLastVisiblePosition() == rows.getCount() - 1,
+                        "correction rows are not visible");
             });
             putCorrectionScreenshot(result, "corrections_list_png");
             runSafelyOnMainSync(() -> {
-                android.widget.ListView rows = current.findViewById(R.id.personal_corrections_rows);
-                rows.getChildAt(0).findViewById(R.id.personal_correction_edit).performClick();
+                ListView rows = current.findViewById(R.id.personal_corrections_rows);
+                visibleCorrection(rows, 0).findViewById(R.id.personal_correction_edit).performClick();
             });
             java.lang.reflect.Field dialogField = CustomTermsActivity.class.getDeclaredField("correctionDialog");
             dialogField.setAccessible(true);
@@ -959,6 +963,8 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                     "cobalt felt => Cobalt Field\ncobalt fielded => Cobalt Field\nipf => IPF\n"),
                     "editing aliases did not leave the intended rules on disk");
             check(PersonalCorrections.isEnabled(files), "group edit lost opt-in");
+            checkShortCorrectionWindow(files, dialogField);
+            result.putBoolean("short_corrections_window", true);
             closeCurrent();
             StringBuilder full = new StringBuilder();
             for (int index = 0; index < PersonalCorrections.MAX_RULES; index++) {
@@ -975,18 +981,19 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             launchCorrections();
             result.putLong("full_list_open_ms", SystemClock.elapsedRealtime() - start);
             runSafelyOnMainSync(() -> {
-                android.widget.ListView rows = current.findViewById(R.id.personal_corrections_rows);
-                check(rows.getCount() == PersonalCorrections.MAX_RULES, "maximum dictionary did not load");
+                ListView rows = current.findViewById(R.id.personal_corrections_rows);
+                check(rows.getCount() - rows.getHeaderViewsCount() == PersonalCorrections.MAX_RULES,
+                        "maximum dictionary did not load");
                 check(rows.getChildCount() > 0 && rows.getChildCount() < 50,
                         "the full dictionary must recycle rows");
                 check(!current.findViewById(R.id.personal_corrections_add).isEnabled(),
                         "the editor accepted a new group at capacity");
-                rows.setSelection(PersonalCorrections.MAX_RULES - 1);
+                rows.setSelection(rows.getCount() - 1);
             });
             waitForIdleSync();
             runSafelyOnMainSync(() -> {
-                android.widget.ListView rows = current.findViewById(R.id.personal_corrections_rows);
-                check(rows.getLastVisiblePosition() == PersonalCorrections.MAX_RULES - 1,
+                ListView rows = current.findViewById(R.id.personal_corrections_rows);
+                check(rows.getLastVisiblePosition() == rows.getCount() - 1,
                         "cannot reach the last group in a full dictionary");
             });
             result.putBoolean("correction_groups", true);
@@ -1006,6 +1013,70 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             }
         }
         finish(code, result);
+    }
+
+    private void checkShortCorrectionWindow(File files, java.lang.reflect.Field dialogField)
+            throws Exception {
+        runSafelyOnMainSync(() -> {
+            ViewGroup content = current.findViewById(android.R.id.content);
+            View root = content.getChildAt(0);
+            ViewGroup.LayoutParams layout = root.getLayoutParams();
+            layout.height = Math.round(240 * current.getResources().getDisplayMetrics().density);
+            root.setLayoutParams(layout);
+        });
+        waitForIdleSync();
+        runSafelyOnMainSync(() -> {
+            ListView rows = current.findViewById(R.id.personal_corrections_rows);
+            check(rows.getHeight() > 0 && rows.canScrollVertically(1),
+                    "short window cannot scroll to correction rows");
+            rows.setSelectionFromTop(rows.getHeaderViewsCount(), 0);
+        });
+        waitForIdleSync();
+        runSafelyOnMainSync(() -> {
+            ListView rows = current.findViewById(R.id.personal_corrections_rows);
+            visibleCorrection(rows, 0).findViewById(R.id.personal_correction_edit).performClick();
+        });
+        androidx.appcompat.app.AlertDialog edit = (androidx.appcompat.app.AlertDialog) dialogField.get(current);
+        runSafelyOnMainSync(() -> {
+            check(edit != null && edit.isShowing(), "short window could not open the editor");
+            ((android.widget.EditText) edit.findViewById(R.id.personal_correction_original))
+                    .setText("cobalt fields");
+            edit.findViewById(android.R.id.button1).performClick();
+            check(!edit.isShowing(), "short window could not save the edit");
+        });
+        check(PersonalCorrections.read(files).storedText.equals("cobalt fields => Cobalt Field\nipf => IPF\n"),
+                "short-window edit did not persist");
+        runSafelyOnMainSync(() -> {
+            ListView rows = current.findViewById(R.id.personal_corrections_rows);
+            rows.setSelectionFromTop(rows.getHeaderViewsCount(), 0);
+        });
+        waitForIdleSync();
+        runSafelyOnMainSync(() -> {
+            ListView rows = current.findViewById(R.id.personal_corrections_rows);
+            visibleCorrection(rows, 0).findViewById(R.id.personal_correction_delete).performClick();
+        });
+        getUiAutomation().waitForIdle(300, 5000);
+        String label = current.getString(R.string.personal_corrections_remove);
+        AccessibilityNodeInfo dialog = getUiAutomation().getRootInActiveWindow();
+        check(dialog != null, "short window did not show the removal confirmation");
+        boolean confirmed = false;
+        for (AccessibilityNodeInfo button : dialog.findAccessibilityNodeInfosByText(label)) {
+            if (button.isClickable() && button.getText() != null && label.equalsIgnoreCase(button.getText().toString())) {
+                confirmed = button.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                if (confirmed) break;
+            }
+        }
+        check(confirmed, "short window could not confirm removal");
+        waitForIdleSync();
+        check(PersonalCorrections.read(files).storedText.equals("ipf => IPF\n"),
+                "short-window removal did not persist");
+    }
+
+    private static View visibleCorrection(ListView rows, int groupIndex) {
+        int childIndex = rows.getHeaderViewsCount() + groupIndex - rows.getFirstVisiblePosition();
+        View row = rows.getChildAt(childIndex);
+        check(row != null, "correction group is outside the viewport");
+        return row;
     }
 
     private void launchCorrections() {

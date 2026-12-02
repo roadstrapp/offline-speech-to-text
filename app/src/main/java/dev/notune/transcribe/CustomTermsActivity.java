@@ -44,7 +44,7 @@ public final class CustomTermsActivity extends AppCompatActivity {
     private TextView correctionsCountText;
     private Button correctionsAddButton;
     private MaterialSwitch correctionsEnabledSwitch;
-    private View correctionsContent;
+    private ListView correctionsList;
     private CorrectionRows correctionRows;
     private boolean updatingCorrectionsSwitch;
     private List<PersonalCorrections.Rule> correctionRules = Collections.emptyList();
@@ -82,17 +82,21 @@ public final class CustomTermsActivity extends AppCompatActivity {
             }
             @Override public void afterTextChanged(Editable s) {}
         });
-        ListView list = findViewById(R.id.personal_corrections_rows);
-        list.setItemsCanFocus(true);
+        correctionsList = findViewById(R.id.personal_corrections_rows);
+        View header = getLayoutInflater().inflate(R.layout.personal_corrections_header,
+                correctionsList, false);
+        correctionsList.setItemsCanFocus(true);
+        correctionsList.addHeaderView(header, null, false);
         correctionRows = new CorrectionRows();
-        list.setAdapter(correctionRows);
-        correctionsCountText = findViewById(R.id.personal_corrections_count);
-        correctionsAddButton = findViewById(R.id.personal_corrections_add);
-        correctionsEnabledSwitch = findViewById(R.id.personal_corrections_enabled);
-        correctionsContent = findViewById(R.id.personal_corrections_content);
+        correctionsList.setAdapter(correctionRows);
+        correctionsCountText = header.findViewById(R.id.personal_corrections_count);
+        correctionsAddButton = header.findViewById(R.id.personal_corrections_add);
+        correctionsEnabledSwitch = header.findViewById(R.id.personal_corrections_enabled);
         correctionsAddButton.setOnClickListener(view -> showCorrectionEditor(-1, "", ""));
-        findViewById(R.id.personal_corrections_clear)
+        header.findViewById(R.id.personal_corrections_clear)
                 .setOnClickListener(view -> confirmClearCorrections());
+        header.findViewById(R.id.dictionary_corrections_info)
+                .setOnClickListener(view -> showSectionInfo());
         load();
         loadCorrections();
         showSection(savedInstanceState == null ? 0 : savedInstanceState.getInt("dictionary_section", 0));
@@ -185,7 +189,9 @@ public final class CustomTermsActivity extends AppCompatActivity {
         section = selected == 1 ? 1 : 0;
         findViewById(R.id.dictionary_preferred_section).setVisibility(
                 section == 0 ? View.VISIBLE : View.GONE);
-        correctionsContent.setVisibility(section == 1 ? View.VISIBLE : View.GONE);
+        findViewById(R.id.dictionary_info).setVisibility(
+                section == 0 ? View.VISIBLE : View.GONE);
+        correctionsList.setVisibility(section == 1 ? View.VISIBLE : View.GONE);
         com.google.android.material.button.MaterialButton words =
                 findViewById(R.id.dictionary_tab_words);
         com.google.android.material.button.MaterialButton corrections =
