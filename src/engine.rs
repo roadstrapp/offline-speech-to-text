@@ -464,10 +464,10 @@ impl Engine {
         // entire audio buffer again in decode_window. Stop-time borrowed windows
         // still take the ordinary copy-and-pad path.
         crate::audio_finalization::append_final_decode_silence(&mut audio);
-        let mut assembled = job.prepared_text.clone();
+        let mut assembled = std::mem::take(&mut job.prepared_text);
         let result = self.decode_window(job, &audio, false, &mut assembled);
-        result?;
         job.prepared_text = assembled;
+        result?;
         job.prepared_windows += 1;
         Ok(())
     }
@@ -519,14 +519,13 @@ impl Engine {
         if !transcript.text.trim().is_empty() {
             job.output_language = job.output_language.combine(self.output_language(transcript.language.as_deref()));
         }
-        let (stitched, outcome) = crate::long_audio::stitch_with_join(assembled, transcript.text.trim());
+        let outcome = crate::long_audio::stitch_into(assembled, transcript.text.trim());
         match outcome {
             crate::long_audio::StitchOutcome::Aligned { truncated_at } => {
                 job.window_joins.retain(|&join| join < truncated_at)
             }
             crate::long_audio::StitchOutcome::Fallback { join } => job.window_joins.push(join),
         }
-        *assembled = stitched;
         Ok(())
     }
 }
