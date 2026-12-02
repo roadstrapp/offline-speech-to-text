@@ -8,23 +8,26 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /** Bounded, app-private exact corrections applied after recognition. */
 final class PersonalCorrections {
     static final String FILE_NAME = "personal_corrections";
     static final String ENABLED_FILE_NAME = "personal_corrections_enabled";
-    static final int MAX_RULES = 32;
+    static final int MAX_RULES = 32_768;
     static final int MAX_SIDE_CODE_POINTS = 80;
-    private static final int MAX_FILE_BYTES = 8192;
+    static final int MAX_FILE_BYTES = 384 * 1024;
 
     enum Problem {
         TOO_MANY_RULES,
         MISSING_SEPARATOR,
         EMPTY_SIDE,
         SIDE_TOO_LONG,
+        FILE_TOO_LARGE,
         INVALID_CONTROL,
         AMBIGUOUS_SOURCE,
         NUMBER_MISMATCH
@@ -49,6 +52,16 @@ final class PersonalCorrections {
         }
     }
 
+    static final class Group {
+        final String written;
+        final List<String> heard;
+
+        Group(String written, List<String> heard) {
+            this.written = written;
+            this.heard = Collections.unmodifiableList(heard);
+        }
+    }
+
     static final class Parsed {
         final List<Rule> rules;
         final String storedText;
@@ -60,6 +73,40 @@ final class PersonalCorrections {
     }
 
     private PersonalCorrections() {}
+
+    static List<Group> groups(List<Rule> rules) {
+        Map<String, List<String>> byWritten = new LinkedHashMap<>();
+        for (Rule rule : rules) {
+            byWritten.computeIfAbsent(rule.written, ignored -> new ArrayList<>()).add(rule.heard);
+        }
+        List<Group> groups = new ArrayList<>(byWritten.size());
+        byWritten.forEach((written, heard) -> groups.add(new Group(written, heard)));
+        return groups;
+    }
+
+    static List<Rule> editGroup(List<Rule> rules, String previousWritten, String heardLines,
+            String written) throws InvalidCorrectionsException {
+        List<Rule> edited = new ArrayList<>();
+        int insertion = -1;
+        for (Rule rule : rules) {
+            if (rule.written.equals(previousWritten)) {
+                if (insertion < 0) insertion = edited.size();
+            } else {
+                edited.add(rule);
+            }
+        }
+        List<Rule> replacements = new ArrayList<>();
+        for (String line : heardLines.split("\\r\\n|\\n|\\r", -1)) {
+            if (line.trim().isEmpty()) continue;
+            if (edited.size() + replacements.size() == MAX_RULES) {
+                throw new InvalidCorrectionsException(Problem.TOO_MANY_RULES);
+            }
+            replacements.add(new Rule(line, written));
+        }
+        if (replacements.isEmpty()) throw new InvalidCorrectionsException(Problem.EMPTY_SIDE);
+        edited.addAll(insertion < 0 ? edited.size() : insertion, replacements);
+        return edited;
+    }
 
     static Parsed parse(String raw) throws InvalidCorrectionsException {
         String input = raw == null ? "" : raw;
@@ -73,6 +120,9 @@ final class PersonalCorrections {
             int separator = trimmed.indexOf("=>");
             if (separator < 0 || trimmed.indexOf("=>", separator + 2) >= 0) {
                 throw new InvalidCorrectionsException(Problem.MISSING_SEPARATOR);
+            }
+            if (pairs.size() == MAX_RULES) {
+                throw new InvalidCorrectionsException(Problem.TOO_MANY_RULES);
             }
             pairs.add(new Rule(
                     trimmed.substring(0, separator),
@@ -124,7 +174,7 @@ final class PersonalCorrections {
         }
         String storedText = stored.toString();
         if (storedText.getBytes(StandardCharsets.UTF_8).length > MAX_FILE_BYTES) {
-            throw new InvalidCorrectionsException(Problem.SIDE_TOO_LONG);
+            throw new InvalidCorrectionsException(Problem.FILE_TOO_LARGE);
         }
         return new Parsed(rules, storedText);
     }
@@ -133,7 +183,7 @@ final class PersonalCorrections {
         File file = new File(filesDir, FILE_NAME);
         if (!file.isFile()) return parse("");
         if (file.length() > MAX_FILE_BYTES) {
-            throw new InvalidCorrectionsException(Problem.SIDE_TOO_LONG);
+            throw new InvalidCorrectionsException(Problem.FILE_TOO_LARGE);
         }
         return parse(DictionaryFiles.read(file, MAX_FILE_BYTES));
     }

@@ -6,65 +6,52 @@
         <ImageButton ns0:id="@+id/custom_terms_close" ns0:layout_width="48dp" ns0:layout_height="48dp" ns0:layout_gravity="end" ns0:background="?attr/selectableItemBackgroundBorderless" ns0:contentDescription="@string/custom_terms_close" ns0:src="@drawable/ic_close" ns1:tint="?attr/colorOnSurfaceVariant" />
     </com.google.android.material.appbar.MaterialToolbar>
 
-    <ScrollView ns0:layout_width="match_parent" ns0:layout_height="0dp" ns0:layout_weight="1" ns0:clipToPadding="false" ns0:scrollbars="none" ns0:padding="16dp">
+    <LinearLayout ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:layout_marginHorizontal="16dp" ns0:orientation="horizontal">
+        <com.google.android.material.button.MaterialButton ns0:id="@+id/dictionary_tab_words" style="@style/Widget.Material3.Button.TextButton" ns1:cornerRadius="4dp" ns0:layout_width="0dp" ns0:layout_height="wrap_content" ns0:layout_weight="1" ns0:minHeight="48dp" ns0:text="@string/dictionary_preferred_words" />
+        <com.google.android.material.button.MaterialButton ns0:id="@+id/dictionary_tab_corrections" style="@style/Widget.Material3.Button.TextButton" ns1:cornerRadius="4dp" ns0:layout_width="0dp" ns0:layout_height="wrap_content" ns0:layout_weight="1" ns0:minHeight="48dp" ns0:text="@string/dictionary_corrections" />
+    </LinearLayout>
+
+    <com.google.android.material.button.MaterialButton ns0:id="@+id/dictionary_info" ns0:layout_marginStart="16dp" style="@style/Widget.Material3.Button.TextButton" ns1:cornerRadius="4dp" ns0:layout_width="wrap_content" ns0:layout_height="wrap_content" ns0:minHeight="48dp" ns0:text="@string/dictionary_how_it_works" />
+
+    <ScrollView ns0:id="@+id/dictionary_preferred_section" ns0:layout_width="match_parent" ns0:layout_height="0dp" ns0:layout_weight="1" ns0:clipToPadding="false" ns0:scrollbars="none" ns0:padding="16dp">
 
         <LinearLayout ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:orientation="vertical">
 
-            <LinearLayout ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:orientation="horizontal">
-                <com.google.android.material.button.MaterialButton ns0:id="@+id/dictionary_tab_words" style="@style/Widget.Material3.Button.TextButton" ns1:cornerRadius="4dp" ns0:layout_width="0dp" ns0:layout_height="wrap_content" ns0:layout_weight="1" ns0:minHeight="48dp" ns0:text="@string/dictionary_preferred_words" />
-                <com.google.android.material.button.MaterialButton ns0:id="@+id/dictionary_tab_corrections" style="@style/Widget.Material3.Button.TextButton" ns1:cornerRadius="4dp" ns0:layout_width="0dp" ns0:layout_height="wrap_content" ns0:layout_weight="1" ns0:minHeight="48dp" ns0:text="@string/dictionary_corrections" />
-            </LinearLayout>
+        <TextView ns0:id="@+id/custom_terms_support" ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:textAppearance="?attr/textAppearanceBodyMedium" ns0:textColor="?attr/colorOnSurfaceVariant" ns0:visibility="gone" />
 
-            <com.google.android.material.button.MaterialButton ns0:id="@+id/dictionary_info" style="@style/Widget.Material3.Button.TextButton" ns1:cornerRadius="4dp" ns0:layout_width="wrap_content" ns0:layout_height="wrap_content" ns0:minHeight="48dp" ns0:text="@string/dictionary_how_it_works" />
+        <TextView ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:layout_marginTop="16dp" ns0:text="@string/custom_terms_hints_title" ns0:textAppearance="?attr/textAppearanceTitleMedium" ns0:visibility="gone" />
 
-            <LinearLayout ns0:id="@+id/dictionary_preferred_section" ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:orientation="vertical">
+        <com.google.android.material.textfield.TextInputLayout ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:layout_marginTop="12dp" ns0:hint="@string/custom_terms_hint">
 
-            <TextView ns0:id="@+id/custom_terms_support" ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:textAppearance="?attr/textAppearanceBodyMedium" ns0:textColor="?attr/colorOnSurfaceVariant" ns0:visibility="gone" />
+            <com.google.android.material.textfield.TextInputEditText ns0:id="@+id/custom_terms_editor" ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:gravity="top|start" ns0:inputType="textMultiLine|textCapSentences" ns0:minHeight="144dp" ns0:minLines="5" ns0:padding="12dp" />
+        </com.google.android.material.textfield.TextInputLayout>
 
-            <TextView ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:layout_marginTop="16dp" ns0:text="@string/custom_terms_hints_title" ns0:textAppearance="?attr/textAppearanceTitleMedium" ns0:visibility="gone" />
+        <TextView ns0:id="@+id/custom_terms_count" ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:layout_marginTop="4dp" ns0:textAppearance="?attr/textAppearanceBodySmall" ns0:textColor="?attr/colorOnSurfaceVariant" ns0:visibility="gone" />
 
-            <com.google.android.material.textfield.TextInputLayout ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:layout_marginTop="12dp" ns0:hint="@string/custom_terms_hint">
+        <LinearLayout ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:layout_marginTop="12dp" ns0:gravity="end" ns0:orientation="horizontal">
 
-                <com.google.android.material.textfield.TextInputEditText ns0:id="@+id/custom_terms_editor" ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:gravity="top|start" ns0:inputType="textMultiLine|textCapSentences" ns0:minHeight="144dp" ns0:minLines="5" ns0:padding="12dp" />
-            </com.google.android.material.textfield.TextInputLayout>
+            <com.google.android.material.button.MaterialButton ns0:id="@+id/custom_terms_clear" style="@style/Widget.Material3.Button.TextButton" ns1:cornerRadius="4dp" ns0:layout_width="wrap_content" ns0:layout_height="wrap_content" ns0:minHeight="48dp" ns0:text="@string/custom_terms_clear" />
 
-            <TextView ns0:id="@+id/custom_terms_count" ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:layout_marginTop="4dp" ns0:textAppearance="?attr/textAppearanceBodySmall" ns0:textColor="?attr/colorOnSurfaceVariant" ns0:visibility="gone" />
+            <com.google.android.material.button.MaterialButton ns0:id="@+id/custom_terms_save" ns1:cornerRadius="4dp" ns0:layout_width="wrap_content" ns0:layout_height="wrap_content" ns0:layout_marginStart="8dp" ns0:minHeight="48dp" ns0:text="@string/custom_terms_save" />
+        </LinearLayout>
 
-            <LinearLayout ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:layout_marginTop="12dp" ns0:gravity="end" ns0:orientation="horizontal">
-
-                <com.google.android.material.button.MaterialButton ns0:id="@+id/custom_terms_clear" style="@style/Widget.Material3.Button.TextButton" ns1:cornerRadius="4dp" ns0:layout_width="wrap_content" ns0:layout_height="wrap_content" ns0:minHeight="48dp" ns0:text="@string/custom_terms_clear" />
-
-                <com.google.android.material.button.MaterialButton ns0:id="@+id/custom_terms_save" ns1:cornerRadius="4dp" ns0:layout_width="wrap_content" ns0:layout_height="wrap_content" ns0:layout_marginStart="8dp" ns0:minHeight="48dp" ns0:text="@string/custom_terms_save" />
-            </LinearLayout>
-
-            <TextView ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:layout_marginTop="12dp" ns0:text="@string/custom_terms_privacy" ns0:textAppearance="?attr/textAppearanceBodySmall" ns0:textColor="?attr/colorOnSurfaceVariant" ns0:visibility="gone" />
-            </LinearLayout>
-
-            <com.google.android.material.button.MaterialButton ns0:id="@+id/personal_corrections_toggle" style="@style/Widget.Material3.Button.TextButton" ns1:cornerRadius="4dp" ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:layout_marginTop="16dp" ns0:gravity="start|center_vertical" ns0:minHeight="48dp" ns0:text="@string/personal_corrections_show" ns0:visibility="gone" />
-
-            <LinearLayout ns0:id="@+id/personal_corrections_content" ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:orientation="vertical" ns0:visibility="gone">
-
-            <TextView ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:layout_marginTop="8dp" ns0:text="@string/personal_corrections_title" ns0:textAppearance="?attr/textAppearanceTitleMedium" ns0:visibility="gone" />
-
-            <TextView ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:layout_marginTop="4dp" ns0:text="@string/personal_corrections_desc" ns0:textAppearance="?attr/textAppearanceBodyMedium" ns0:textColor="?attr/colorOnSurfaceVariant" ns0:visibility="gone" />
-
-            <com.google.android.material.materialswitch.MaterialSwitch ns0:id="@+id/personal_corrections_enabled" ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:layout_marginTop="8dp" ns0:minHeight="48dp" ns0:text="@string/personal_corrections_enable" />
-
-            <LinearLayout ns0:id="@+id/personal_corrections_rows" ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:layout_marginTop="8dp" ns0:orientation="vertical" />
-
-            <com.google.android.material.button.MaterialButton ns0:id="@+id/personal_corrections_add" style="@style/Widget.Material3.Button.OutlinedButton" ns1:cornerRadius="4dp" ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:layout_marginTop="8dp" ns0:minHeight="48dp" ns0:text="@string/personal_corrections_add" />
-
-            <TextView ns0:id="@+id/personal_corrections_count" ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:layout_marginTop="4dp" ns0:textAppearance="?attr/textAppearanceBodySmall" ns0:textColor="?attr/colorOnSurfaceVariant" />
-
-            <LinearLayout ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:layout_marginTop="12dp" ns0:gravity="end" ns0:orientation="horizontal">
-
-                <com.google.android.material.button.MaterialButton ns0:id="@+id/personal_corrections_clear" style="@style/Widget.Material3.Button.TextButton" ns1:cornerRadius="4dp" ns0:layout_width="wrap_content" ns0:layout_height="wrap_content" ns0:minHeight="48dp" ns0:text="@string/custom_terms_clear" />
-
-                <com.google.android.material.button.MaterialButton ns0:id="@+id/personal_corrections_save" ns0:layout_width="wrap_content" ns0:layout_height="wrap_content" ns0:layout_marginStart="8dp" ns0:minHeight="48dp" ns0:text="@string/custom_terms_save" ns0:visibility="gone" />
-            </LinearLayout>
-
-            <TextView ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:layout_marginTop="12dp" ns0:layout_marginBottom="16dp" ns0:text="@string/personal_corrections_privacy" ns0:textAppearance="?attr/textAppearanceBodySmall" ns0:textColor="?attr/colorOnSurfaceVariant" ns0:visibility="gone" />
-            </LinearLayout>
+        <TextView ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:layout_marginTop="12dp" ns0:text="@string/custom_terms_privacy" ns0:textAppearance="?attr/textAppearanceBodySmall" ns0:textColor="?attr/colorOnSurfaceVariant" ns0:visibility="gone" />
         </LinearLayout>
     </ScrollView>
+
+    <LinearLayout ns0:id="@+id/personal_corrections_content" ns0:layout_width="match_parent" ns0:layout_height="0dp" ns0:layout_weight="1" ns0:paddingHorizontal="16dp" ns0:orientation="vertical" ns0:visibility="gone">
+
+        <com.google.android.material.materialswitch.MaterialSwitch ns0:id="@+id/personal_corrections_enabled" ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:minHeight="48dp" ns0:text="@string/personal_corrections_enable" />
+
+        <LinearLayout ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton ns0:id="@+id/personal_corrections_add" style="@style/Widget.Material3.Button.OutlinedButton" ns1:cornerRadius="4dp" ns0:layout_width="0dp" ns0:layout_height="wrap_content" ns0:layout_weight="1" ns0:minHeight="48dp" ns0:text="@string/personal_corrections_add" />
+
+            <com.google.android.material.button.MaterialButton ns0:id="@+id/personal_corrections_clear" style="@style/Widget.Material3.Button.TextButton" ns1:cornerRadius="4dp" ns0:layout_width="wrap_content" ns0:layout_height="wrap_content" ns0:layout_marginStart="8dp" ns0:minHeight="48dp" ns0:text="@string/custom_terms_clear" />
+        </LinearLayout>
+
+        <TextView ns0:id="@+id/personal_corrections_count" ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:layout_marginTop="4dp" ns0:textAppearance="?attr/textAppearanceBodySmall" ns0:textColor="?attr/colorOnSurfaceVariant" />
+
+        <ListView ns0:id="@+id/personal_corrections_rows" ns0:layout_width="match_parent" ns0:layout_height="0dp" ns0:layout_weight="1" ns0:layout_marginTop="8dp" ns0:divider="@null" />
+    </LinearLayout>
 </LinearLayout>

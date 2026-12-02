@@ -6,14 +6,16 @@
 //! Invalid data is ignored as a whole and rule content is never logged.
 
 use crate::transcript_guard::{left_boundary, match_folded, right_boundary, ProtectedText};
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::io::Read;
 use std::path::Path;
 
 pub(crate) const FILE_NAME: &str = "personal_corrections";
 pub(crate) const ENABLED_FILE_NAME: &str = "personal_corrections_enabled";
-const MAX_FILE_BYTES: u64 = 8192;
-const MAX_RULES: usize = 32;
+const MAX_FILE_BYTES: u64 = 384 * 1024;
+const MAX_RULES: usize = 32_768;
+const INDEX_THRESHOLD: usize = 32;
 const MAX_SIDE_CHARS: usize = 80;
 const MAX_TOTAL_EXPANSION_BYTES: usize = 4096;
 
@@ -114,7 +116,10 @@ pub(crate) fn apply_with_joins(
     let (result, protected, edits) = apply_recording(text, rules);
     joins.retain_mut(|join| {
         let index = edits.partition_point(|edit| edit.input_end <= *join);
-        if edits.get(index).is_some_and(|edit| edit.input_start < *join) {
+        if edits
+            .get(index)
+            .is_some_and(|edit| edit.input_start < *join)
+        {
             return false;
         }
         if let Some(edit) = index.checked_sub(1).map(|before| &edits[before]) {
@@ -131,10 +136,85 @@ struct Edit {
     output_end: usize,
 }
 
-fn apply_recording(
-    text: &str,
-    rules: &[Rule],
-) -> (String, Vec<std::ops::Range<usize>>, Vec<Edit>) {
+/// Sorted folded keys let us discard the whole nonmatching range at each
+/// byte, even when thousands of rules begin with the same word.
+struct RuleIndex<'a> {
+    keys: Vec<(Cow<'a, str>, usize)>,
+}
+
+impl<'a> RuleIndex<'a> {
+    fn new(rules: &'a [Rule]) -> Self {
+        let mut keys: Vec<_> = rules
+            .iter()
+            .enumerate()
+            .map(|(index, rule)| {
+                let folded = rule.heard_folded.as_str();
+                let key = if folded.contains('ς') {
+                    Cow::Owned(folded.replace('ς', "σ"))
+                } else {
+                    Cow::Borrowed(folded)
+                };
+                (key, index)
+            })
+            .collect();
+        keys.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        Self { keys }
+    }
+
+    fn find(
+        &self,
+        rules: &[Rule],
+        text: &str,
+        start: usize,
+        guard: &ProtectedText,
+    ) -> Option<(usize, usize)> {
+        let mut keys = self.keys.as_slice();
+        let mut depth = 0;
+        let mut best = None;
+        for ch in text[start..].chars() {
+            for lower in ch.to_lowercase() {
+                // Match both Greek sigma forms in the index. The final
+                // check uses the original contextual case matching.
+                let canonical = if lower == 'ς' { 'σ' } else { lower };
+                for &byte in canonical.encode_utf8(&mut [0; 4]).as_bytes() {
+                    let at_depth =
+                        |key: &(Cow<'_, str>, usize)| key.0.as_bytes().get(depth).copied();
+                    let first = keys.partition_point(|key| at_depth(key) < Some(byte));
+                    keys = &keys[first..];
+                    let last = keys.partition_point(|key| at_depth(key) == Some(byte));
+                    keys = &keys[..last];
+                    if keys.is_empty() {
+                        return best;
+                    }
+                    if let [(_, index)] = keys {
+                        if best.is_none_or(|(previous, _)| *index < previous) {
+                            if let Some(end) = match_end(&rules[*index], text, start, guard) {
+                                return Some((*index, end));
+                            }
+                        }
+                        return best;
+                    }
+                    depth += 1;
+                }
+            }
+            for (_, index) in keys.iter().take_while(|(key, _)| key.len() == depth) {
+                if best.is_none_or(|(previous, _)| *index < previous) {
+                    if let Some(end) = match_end(&rules[*index], text, start, guard) {
+                        best = Some((*index, end));
+                    }
+                }
+            }
+        }
+        best
+    }
+}
+
+fn match_end(rule: &Rule, text: &str, start: usize, guard: &ProtectedText) -> Option<usize> {
+    let end = match_folded(text, start, &rule.heard_folded)?;
+    (right_boundary(text, end) && guard.allows(start, end)).then_some(end)
+}
+
+fn apply_recording(text: &str, rules: &[Rule]) -> (String, Vec<std::ops::Range<usize>>, Vec<Edit>) {
     let mut edits = Vec::new();
     if text.is_empty() || rules.is_empty() {
         return (text.to_string(), Vec::new(), edits);
@@ -143,27 +223,29 @@ fn apply_recording(
     let mut protected = Vec::new();
     let mut offset = 0;
     let guard = ProtectedText::new(text, &[]);
+    let index = (rules.len() > INDEX_THRESHOLD).then(|| RuleIndex::new(rules));
     while offset < text.len() {
         let current = text[offset..]
             .chars()
             .next()
             .expect("valid character boundary");
-        // All rules require the same source boundary. Check it once before
-        // trying their folded spellings, preserving longest-first priority.
-        let replacement = if left_boundary(text, offset) {
-            rules.iter().find_map(|rule| {
-                let end = match_folded(text, offset, &rule.heard_folded)?;
-                (right_boundary(text, end) && guard.allows(offset, end))
-                    .then_some((end, rule.written.as_str()))
+        let replacement = left_boundary(text, offset)
+            .then(|| match &index {
+                Some(index) => index.find(rules, text, offset, &guard),
+                None => rules.iter().enumerate().find_map(|(index, rule)| {
+                    match_end(rule, text, offset, &guard).map(|end| (index, end))
+                }),
             })
-        } else {
-            None
-        };
-        if let Some((end, written)) = replacement {
+            .flatten();
+        if let Some((index, end)) = replacement {
             let start = result.len();
-            result.push_str(written);
+            result.push_str(&rules[index].written);
             protected.push(start..result.len());
-            edits.push(Edit { input_start: offset, input_end: end, output_end: result.len() });
+            edits.push(Edit {
+                input_start: offset,
+                input_end: end,
+                output_end: result.len(),
+            });
             offset = end;
             if result.len() > text.len().saturating_add(MAX_TOTAL_EXPANSION_BYTES) {
                 return (text.to_string(), Vec::new(), Vec::new());

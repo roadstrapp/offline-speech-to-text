@@ -1044,7 +1044,6 @@ class ReleaseConfigurationTest(unittest.TestCase):
         self.assertIn('android:exported="false"', manifest)
         self.assertIn('@+id/card_custom_terms', layout)
         self.assertIn('@+id/custom_terms_editor', editor_layout)
-        self.assertIn('@+id/personal_corrections_toggle', editor_layout)
         self.assertIn('@+id/personal_corrections_content', editor_layout)
         self.assertIn('showSection(savedInstanceState == null ? 0', activity)
         self.assertIn('whisperPromptActive', activity)
@@ -1078,19 +1077,23 @@ class ReleaseConfigurationTest(unittest.TestCase):
         self.assertNotIn("log::", native_terms)
         self.assertIn('@+id/personal_corrections_enabled', editor_layout)
         self.assertIn('@+id/personal_corrections_rows', editor_layout)
+        self.assertTrue(any(node.get(android + "id") == "@+id/personal_corrections_rows"
+                            for node in ET.fromstring(editor_layout).iter("ListView")))
         self.assertIn('@+id/personal_corrections_add', editor_layout)
         self.assertNotIn('personal_corrections_editor', editor_layout)
         self.assertIn('draftHeard.setId(R.id.personal_correction_original)', activity)
         self.assertIn('draftWritten.setId(R.id.personal_correction_replacement)', activity)
         self.assertIn('heardLayout.setHint(getString(R.string.personal_corrections_original_hint))', activity)
         self.assertIn('writtenLayout.setHint(getString(R.string.personal_corrections_replacement_hint))', activity)
-        self.assertIn('collectCorrectionPairs()', activity)
+        self.assertIn('PersonalCorrections.editGroup(', activity)
         self.assertIn('PersonalCorrections.writePairs(', activity)
         base_strings = ET.parse(ROOT / "app/src/main/res/values/strings.xml").getroot()
         copy = {item.attrib["name"]: "".join(item.itertext())
                 for item in base_strings.findall("string")}
         self.assertNotIn("=>", copy["personal_corrections_desc"])
-        self.assertIn('MAX_RULES = 32', corrections)
+        java_limit = re.search(r'MAX_RULES = ([\d_]+)', corrections).group(1)
+        rust_limit = re.search(r'MAX_RULES: usize = ([\d_]+)', native_corrections).group(1)
+        self.assertEqual(java_limit, rust_limit)
         self.assertIn('static Parsed fromPairs', corrections)
         self.assertIn('DictionaryFiles.write', corrections)
         self.assertIn('NUMBER_MISMATCH', corrections)
@@ -1111,7 +1114,7 @@ class ReleaseConfigurationTest(unittest.TestCase):
         self.assertLess(engine.index('let (preferred_terms, corrections) = self.snapshot_cleanup_terms()'),
                         engine.index('pub(crate) fn transcribe_into'))
         self.assertIn('ProtectedText::new(text, &[])', native_corrections)
-        self.assertIn('guard.allows(offset, end)', native_corrections)
+        self.assertIn('guard.allows(start, end)', native_corrections)
         self.assertNotIn('log::', native_corrections)
 
     def test_settings_schema_migration_is_applied_before_theme(self):

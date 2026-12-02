@@ -27,6 +27,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
     private boolean qualifyPrepared;
     private boolean donationUi;
     private boolean redesignUi;
+    private boolean correctionGroups;
     private boolean seedUiUpgrade;
     private boolean captureCapability;
     private boolean qualifySetup;
@@ -58,6 +59,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         qualifyPrepared = arguments != null && "true".equals(arguments.getString("qualify_prepared"));
         donationUi = arguments != null && "true".equals(arguments.getString("donation_ui"));
         redesignUi = arguments != null && "true".equals(arguments.getString("redesign_ui"));
+        correctionGroups = arguments != null && "true".equals(arguments.getString("correction_groups"));
         seedUiUpgrade = arguments != null && "true".equals(arguments.getString("seed_ui_upgrade"));
         bluetoothMic = arguments != null && "true".equals(arguments.getString("bluetooth_mic"));
         installedModelsUi = arguments != null && "true".equals(arguments.getString("installed_models_ui"));
@@ -145,6 +147,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         if (installedModelsUi) { testInstalledModelsUi(); return; }
         if (seedUiUpgrade) { seedUiUpgrade(); return; }
         if (redesignUi) { testRedesignUi(); return; }
+        if (correctionGroups) { testCorrectionGroups(); return; }
         Bundle result = new Bundle();
         result.putBoolean("caller_audio_ran", false);
         File directory = getTargetContext().getFilesDir();
@@ -902,6 +905,125 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             catch (Exception error) { code = Activity.RESULT_CANCELED; result.putString("cleanup_failure", error.toString()); }
         }
         finish(code, result);
+    }
+
+    private void testCorrectionGroups() {
+        Bundle result = new Bundle();
+        int code = Activity.RESULT_OK;
+        File files = getTargetContext().getFilesDir();
+        File corrections = new File(files, PersonalCorrections.FILE_NAME);
+        boolean ownsFixture = false;
+        try {
+            check(getTargetContext().getPackageName().equals("app.offlinespeechtotext.validation"),
+                    "correction fixtures require isolated package");
+            check(!corrections.exists() && !PersonalCorrections.isEnabled(files),
+                    "unexpected preexisting correction data");
+            ownsFixture = true;
+            PersonalCorrections.write(files, "cobalt felt => Cobalt Field\n"
+                    + "cobalt fields => Cobalt Field\ncobalt filled => Cobalt Field\nipf => IPF\n");
+            PersonalCorrections.setEnabled(files, true);
+            launchCorrections();
+            runSafelyOnMainSync(() -> {
+                android.widget.ListView rows = current.findViewById(R.id.personal_corrections_rows);
+                check(rows.getCount() == 2, "one row should represent the three aliases");
+                check(rows.getChildCount() == 2, "correction rows are not visible");
+            });
+            putCorrectionScreenshot(result, "corrections_list_png");
+            runSafelyOnMainSync(() -> {
+                android.widget.ListView rows = current.findViewById(R.id.personal_corrections_rows);
+                rows.getChildAt(0).findViewById(R.id.personal_correction_edit).performClick();
+            });
+            java.lang.reflect.Field dialogField = CustomTermsActivity.class.getDeclaredField("correctionDialog");
+            dialogField.setAccessible(true);
+            androidx.appcompat.app.AlertDialog editor =
+                    (androidx.appcompat.app.AlertDialog) dialogField.get(current);
+            waitForIdleSync();
+            runSafelyOnMainSync(() -> {
+                android.widget.EditText heard = editor.findViewById(R.id.personal_correction_original);
+                check(heard.getText().toString().equals("cobalt felt\ncobalt fields\ncobalt filled"),
+                        "editor did not restore three separate aliases");
+                android.widget.EditText written = editor.findViewById(R.id.personal_correction_replacement);
+                check(written.getText().toString().equals("Cobalt Field"), "shared replacement lost");
+            });
+            putCorrectionScreenshot(result, "correction_editor_png");
+            runSafelyOnMainSync(() -> {
+                android.widget.EditText heard = editor.findViewById(R.id.personal_correction_original);
+                heard.setText("cobalt felt\ncobalt fielded");
+                editor.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick();
+                check(!editor.isShowing(), "valid group edit could not save");
+            });
+            check(PersonalCorrections.read(files).storedText.equals(
+                    "cobalt felt => Cobalt Field\ncobalt fielded => Cobalt Field\nipf => IPF\n"),
+                    "editing aliases did not leave the intended rules on disk");
+            check(PersonalCorrections.isEnabled(files), "group edit lost opt-in");
+            closeCurrent();
+            StringBuilder full = new StringBuilder();
+            for (int index = 0; index < PersonalCorrections.MAX_RULES; index++) {
+                StringBuilder key = new StringBuilder();
+                for (int value = index, place = 0; place < 3 || value > 0;
+                        value /= 26, place++) {
+                    key.append((char) ('a' + value % 26));
+                }
+                full.append(key).append(" => ")
+                        .append(key.toString().toUpperCase(java.util.Locale.ROOT)).append('\n');
+            }
+            PersonalCorrections.write(files, full.toString());
+            long start = SystemClock.elapsedRealtime();
+            launchCorrections();
+            result.putLong("full_list_open_ms", SystemClock.elapsedRealtime() - start);
+            runSafelyOnMainSync(() -> {
+                android.widget.ListView rows = current.findViewById(R.id.personal_corrections_rows);
+                check(rows.getCount() == PersonalCorrections.MAX_RULES, "maximum dictionary did not load");
+                check(rows.getChildCount() > 0 && rows.getChildCount() < 50,
+                        "the full dictionary must recycle rows");
+                check(!current.findViewById(R.id.personal_corrections_add).isEnabled(),
+                        "the editor accepted a new group at capacity");
+                rows.setSelection(PersonalCorrections.MAX_RULES - 1);
+            });
+            waitForIdleSync();
+            runSafelyOnMainSync(() -> {
+                android.widget.ListView rows = current.findViewById(R.id.personal_corrections_rows);
+                check(rows.getLastVisiblePosition() == PersonalCorrections.MAX_RULES - 1,
+                        "cannot reach the last group in a full dictionary");
+            });
+            result.putBoolean("correction_groups", true);
+        } catch (Throwable error) {
+            code = Activity.RESULT_CANCELED;
+            result.putString("failure", error.toString());
+        } finally {
+            closeCurrent();
+            if (ownsFixture) {
+                try {
+                    PersonalCorrections.setEnabled(files, false);
+                    Files.deleteIfExists(corrections.toPath());
+                } catch (Exception error) {
+                    code = Activity.RESULT_CANCELED;
+                    result.putString("cleanup_failure", error.toString());
+                }
+            }
+        }
+        finish(code, result);
+    }
+
+    private void launchCorrections() {
+        current = startActivitySync(new Intent(getTargetContext(), CustomTermsActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        runSafelyOnMainSync(() -> current.findViewById(R.id.dictionary_tab_corrections).performClick());
+        waitForIdleSync();
+    }
+
+    private void putCorrectionScreenshot(Bundle result, String key) throws Exception {
+        getUiAutomation().waitForIdle(300, 5000);
+        android.graphics.Bitmap screenshot = getUiAutomation().takeScreenshot();
+        check(screenshot != null, "correction screenshot unavailable");
+        try (java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream()) {
+            check(screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output),
+                    "correction screenshot failed");
+            result.putString(key, android.util.Base64.encodeToString(output.toByteArray(),
+                    android.util.Base64.NO_WRAP));
+        } finally {
+            screenshot.recycle();
+        }
     }
 
     private void launchMain() {

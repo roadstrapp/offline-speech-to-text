@@ -13,6 +13,8 @@ public final class PersonalCorrectionsStoreTest {
         unsafeAmbiguousAndNumericChangesAreRejected();
         writesAndOptInAreAtomicAndClearable();
         malformedUtf8IsRejectedWithoutChangingRules();
+        legacyRowsCanBeEditedAsOneGroup();
+        limitsCountEveryAliasAndBoundFileSize();
     }
 
     private static void normalizationPreservesExistingWhitespaceRules() throws Exception {
@@ -76,7 +78,57 @@ public final class PersonalCorrectionsStoreTest {
         assertProblem(PersonalCorrections.Problem.NUMBER_MISMATCH, "nip 46 => NIP 47");
         assertProblem(PersonalCorrections.Problem.SIDE_TOO_LONG,
                 repeat("x", 81) + " => short");
-        assertProblem(PersonalCorrections.Problem.TOO_MANY_RULES, numberedRules(33));
+        assertProblem(PersonalCorrections.Problem.TOO_MANY_RULES,
+                shortRules(PersonalCorrections.MAX_RULES + 1));
+    }
+
+    private static void legacyRowsCanBeEditedAsOneGroup() throws Exception {
+        PersonalCorrections.Parsed parsed = PersonalCorrections.parse(
+                "cedar feels => Cedar Field\nipf => IPF\ncedar fields => Cedar Field\n");
+        var groups = PersonalCorrections.groups(parsed.rules);
+        assertEquals(2, groups.size(), "one group per written form");
+        assertEquals(Arrays.asList("cedar feels", "cedar fields"), groups.get(0).heard,
+                "existing aliases keep their order");
+        Path root = Files.createTempDirectory("ostt-correction-groups");
+        try {
+            PersonalCorrections.writePairs(root.toFile(), PersonalCorrections.editGroup(parsed.rules,
+                    "Cedar Field", "cedar felt\r\n\ncedar fields", "Cedar Field"));
+            PersonalCorrections.Parsed reopened = PersonalCorrections.read(root.toFile());
+            assertEquals("cedar felt => Cedar Field\ncedar fields => Cedar Field\nipf => IPF\n",
+                    reopened.storedText, "edits keep compatible storage and unrelated rules");
+            try {
+                PersonalCorrections.writePairs(root.toFile(), PersonalCorrections.editGroup(
+                        reopened.rules, "Cedar Field", "cedar fields\nIPF", "Cedar Field"));
+                throw new AssertionError("an alias already in another group was accepted");
+            } catch (PersonalCorrections.InvalidCorrectionsException error) {
+                assertEquals(PersonalCorrections.Problem.AMBIGUOUS_SOURCE, error.problem,
+                        "duplicates still fail across groups");
+            }
+            assertEquals(reopened.storedText, PersonalCorrections.read(root.toFile()).storedText,
+                    "a failed edit leaves the previous rules intact");
+        } finally {
+            Files.deleteIfExists(root.resolve(PersonalCorrections.FILE_NAME));
+            Files.delete(root);
+        }
+    }
+
+    private static void limitsCountEveryAliasAndBoundFileSize() throws Exception {
+        int max = PersonalCorrections.MAX_RULES;
+        var full = PersonalCorrections.parse(shortRules(max));
+        assertEquals(max, full.rules.size(), "the full correction limit loads");
+        try {
+            PersonalCorrections.editGroup(full.rules, null, "extra phrase", "Extra phrase");
+            throw new AssertionError("an additional alias exceeded the limit");
+        } catch (PersonalCorrections.InvalidCorrectionsException error) {
+            assertEquals(PersonalCorrections.Problem.TOO_MANY_RULES, error.problem,
+                    "each alias uses one slot");
+        }
+        StringBuilder oversized = new StringBuilder();
+        for (int index = 0; index < 1500; index++) {
+            oversized.append(repeat("境", 70)).append(index).append(" => ")
+                    .append(repeat("鳥", 70)).append(index).append('\n');
+        }
+        assertProblem(PersonalCorrections.Problem.FILE_TOO_LARGE, oversized.toString());
     }
 
     private static void writesAndOptInAreAtomicAndClearable() throws Exception {
@@ -132,10 +184,14 @@ public final class PersonalCorrectionsStoreTest {
         }
     }
 
-    private static String numberedRules(int count) {
+    private static String shortRules(int count) {
         StringBuilder result = new StringBuilder();
         for (int index = 0; index < count; index++) {
-            result.append("term").append(index).append(" => term").append(index).append('\n');
+            int key = index;
+            for (int place = 0; place < 4; place++, key /= 26) {
+                result.append((char) ('a' + key % 26));
+            }
+            result.append(" => X\n");
         }
         return result.toString();
     }

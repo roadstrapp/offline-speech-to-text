@@ -5,6 +5,11 @@
     <string name="dictionary_corrections">Corrections</string>
     <string name="dictionary_how_it_works">How it works</string>
     <string name="dictionary_correction_item">%1$s → %2$s</string>
+    <string name="dictionary_correction_group">%1$s\n%2$d heard forms</string>
+    <string name="dictionary_correction_variants_hint">Enter one word or phrase per line.</string>
+    <string name="dictionary_remove_correction">Remove correction for %1$s</string>
+    <string name="dictionary_correction_remove_group">Remove all %1$d heard forms for “%2$s”?</string>
+    <string name="dictionary_corrections_file_too_large">The corrections list is too large to save. Shorten or remove some entries.</string>
     <string name="dictionary_edit_correction">Edit correction</string>
     <string name="dictionary_add_correction">Add correction</string>
     <string name="dictionary_save_correction">Save correction</string>
@@ -12,7 +17,7 @@
     <string name="dictionary_discard_message">Your unsaved changes will be lost.</string>
     <string name="dictionary_keep_editing">Keep editing</string>
     <string name="dictionary_discard">Discard</string>
-    <string name="dictionary_correction_explanation">Replace a recurring recognition mistake with your wording. Corrections apply after recognition.</string>
+    <string name="dictionary_correction_explanation">Replace recurring recognition mistakes with your wording. Enter one heard form per line to give them the same replacement. Corrections apply after recognition.</string>
     <string name="dictionary_words_explanation">Add words or phrases you want the app to preserve. Availability depends on the selected model.</string>
     <string name="dictionary_corrections_unreadable">Saved corrections could not be read. Clear them to start again.</string>
 </resources>

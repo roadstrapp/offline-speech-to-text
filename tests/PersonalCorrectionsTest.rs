@@ -133,3 +133,56 @@ fn contextual_greek_lowercase_matches_whole_source_and_preserves_literals() {
         "κόσμοσι \"ΚΌΣΜΟΣ\" /ΚΌΣΜΟΣ"
     );
 }
+
+#[test]
+fn large_dictionaries_preserve_matching_priority_protection_and_joins() {
+    let rows = "cedar => Bright\ncedar felt => Cedar Field\ncedar feels => Cedar Field\n\
+                κόσμος => Planète\nκόσμοσ => World\nİpek => Person\ni => I\n";
+    let small = personal_corrections::parse(rows).unwrap();
+    let large = personal_corrections::parse(&format!("{rows}{}", numbered_rules(100))).unwrap();
+    let input = "cedar felt cedar feels cedar felt.dev cedar heron ΚΌΣΜΟΣ κόσμοσ \
+                 i\u{307}pek i and \"cedar feels\"";
+    let mut small_joins = vec![3, 5, input.find("ΚΌΣΜΟΣ").unwrap(), input.len()];
+    let mut large_joins = small_joins.clone();
+    let expected = personal_corrections::apply_with_joins(input, &small, &mut small_joins);
+    assert_eq!(
+        expected.0,
+        "Cedar Field Cedar Field Bright felt.dev Bright heron Planète World Person I and \"cedar feels\""
+    );
+    assert_eq!(
+        personal_corrections::apply_with_joins(input, &large, &mut large_joins),
+        expected
+    );
+    assert_eq!(large_joins, small_joins);
+}
+
+#[test]
+fn upper_limit_accepts_all_rules_and_rejects_larger_inputs() {
+    let rows = |count| {
+        use std::fmt::Write;
+        let mut rows = String::new();
+        for index in 0..count {
+            let key: String = (0..4)
+                .map(|place| (b'a' + (index / 26usize.pow(place) % 26) as u8) as char)
+                .collect();
+            writeln!(rows, "{key} => X").unwrap();
+        }
+        rows
+    };
+    let rules = personal_corrections::parse(&rows(32_768)).unwrap();
+    assert_eq!(
+        personal_corrections::apply("aaaa and hmwb but imwb", &rules),
+        "X and X but imwb"
+    );
+    assert!(personal_corrections::parse(&rows(32_769)).is_err());
+    assert!(personal_corrections::parse(&" ".repeat(384 * 1024 + 1)).is_err());
+}
+
+fn numbered_rules(count: usize) -> String {
+    use std::fmt::Write;
+    let mut rules = String::new();
+    for index in 0..count {
+        writeln!(rules, "term{index} => Term{index}").unwrap();
+    }
+    rules
+}
