@@ -949,7 +949,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             runSafelyOnMainSync(() -> {
                 android.widget.EditText heard = editor.findViewById(R.id.personal_correction_original);
                 heard.setText("cobalt felt\ncobalt fielded");
-                editor.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick();
+                editor.findViewById(android.R.id.button1).performClick();
                 check(!editor.isShowing(), "valid group edit could not save");
             });
             check(PersonalCorrections.read(files).storedText.equals(
