@@ -1,8 +1,8 @@
 //! Bounded exact transcript corrections shared by every model family.
 //!
 //! Recognition hints are backend-specific. These rules are deliberately
-//! post-processing instead: Parakeet and other models get the same explicit,
-//! opt-in behavior without pretending that the runtime supports hotwords.
+//! post-processing instead: Parakeet and other models get the same exact replacement
+//! behavior without pretending that the runtime supports hotwords.
 //! Malformed or ambiguous files are ignored. Legacy rows that change a number
 //! are skipped so unrelated valid rows still work. Rule content is never logged.
 
@@ -13,7 +13,7 @@ use std::io::Read;
 use std::path::Path;
 
 pub(crate) const FILE_NAME: &str = "personal_corrections";
-pub(crate) const ENABLED_FILE_NAME: &str = "personal_corrections_enabled";
+pub(crate) const DISABLED_FILE_NAME: &str = "personal_corrections_disabled";
 const MAX_FILE_BYTES: u64 = 384 * 1024;
 const MAX_RULES: usize = 32_768;
 const INDEX_THRESHOLD: usize = 32;
@@ -28,7 +28,7 @@ pub(crate) struct Rule {
 }
 
 pub(crate) fn load(files_dir: &Path) -> Option<Vec<Rule>> {
-    if !files_dir.join(ENABLED_FILE_NAME).is_file() {
+    if files_dir.join(DISABLED_FILE_NAME).is_file() {
         return None;
     }
     let path = files_dir.join(FILE_NAME);

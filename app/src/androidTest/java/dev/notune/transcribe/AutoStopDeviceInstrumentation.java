@@ -408,8 +408,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             CustomTerms.write(root.toFile(), "wi-fi\nO’Reilly\n");
             check(CustomTerms.read(root.toFile()).terms.size() == 2, "dictionary save/read failed");
             PersonalCorrections.write(root.toFile(), "sample phrase => SamplePhrase\n");
-            PersonalCorrections.setEnabled(root.toFile(), true);
-            check(PersonalCorrections.reconcileEnabled(root.toFile()), "valid rules not enabled");
+            check(PersonalCorrections.isEnabled(root.toFile()), "saved rules not on by default");
             byte[] corrupt = {(byte) 0xFF};
             Files.write(root.resolve(CustomTerms.FILE_NAME), corrupt);
             try {
@@ -867,7 +866,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             runSafelyOnMainSync(() -> importListener.get().onFailure(ModelImportTask.Failure.IMPORT_FAILED));
             waitForIdleSync();
             closeCurrent();
-            check(!corrections.exists() && !PersonalCorrections.isEnabled(files),
+            check(!corrections.exists() && PersonalCorrections.isEnabled(files),
                     "unexpected preexisting dictionary fixture");
             launchCorrections();
             getUiAutomation().waitForIdle(300, 5000);
@@ -876,12 +875,13 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                         "empty dictionary did not show the correction controls");
                 check(!current.findViewById(R.id.personal_corrections_load_error).isShown(),
                         "an empty corrections list showed a load error");
+                check(((CompoundButton) current.findViewById(R.id.personal_corrections_enabled)).isChecked(),
+                        "the first correction should work without flipping the switch");
             });
             closeCurrent();
             byte[] invalid = new byte[]{(byte)0xff, (byte)0xfe};
             Files.write(corrections.toPath(), invalid);
             ownsCorrections = true;
-            PersonalCorrections.setEnabled(files, true);
             launchMain();
             Activity home = current;
             dictionaryLauncher = home;
@@ -901,7 +901,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                 removeMonitor(dictionaryMonitor);
             }
             check(PersonalCorrections.isEnabled(files),
-                    "opening Preferred Words should defer corrections reconciliation");
+                    "opening Preferred Words should leave corrections enabled");
             runSafelyOnMainSync(() -> {
                 check(current.findViewById(R.id.dictionary_preferred_section).isShown(),
                         "Dictionary navigation did not open Preferred Words");
@@ -914,12 +914,13 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                         "saved corrections failure has no recovery message");
                 check(!current.findViewById(R.id.personal_corrections_add).isEnabled(),
                         "invalid saved corrections permit replacement without confirmation");
-                ((CompoundButton) current.findViewById(R.id.personal_corrections_enabled)).setChecked(true);
+                check(!current.findViewById(R.id.personal_corrections_enabled).isEnabled(),
+                        "unreadable rules should disable interaction with the switch");
             });
             check(java.util.Arrays.equals(invalid, Files.readAllBytes(corrections.toPath())),
                     "enable overwrote unreadable corrections");
-            check(!PersonalCorrections.isEnabled(files),
-                    "opening Corrections did not reconcile the invalid marker");
+            check(PersonalCorrections.isEnabled(files),
+                    "opening Corrections should preserve the enabled setting when rules are unreadable");
             closeCurrent();
             current = home;
             dictionaryLauncher = null;
@@ -967,7 +968,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             });
             closeCurrent();
             result.putBoolean("redesign_ui", true);
-            result.putString("checks", "setup hierarchy; secondary recording/subtitles; nested Back; invalid dictionary bytes preserved on enable");
+            result.putString("checks", "setup hierarchy; secondary recording/subtitles; nested Back; invalid dictionary bytes and enabled setting preserved");
         } catch (Throwable error) {
             code = Activity.RESULT_CANCELED;
             result.putString("failure", error.toString());
@@ -983,7 +984,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             try {
                 if (ownsCorrections) {
                     try {
-                        PersonalCorrections.setEnabled(files, false);
+                        PersonalCorrections.setEnabled(files, true);
                     } finally {
                         Files.deleteIfExists(corrections.toPath());
                     }
@@ -1003,12 +1004,11 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         try {
             check(getTargetContext().getPackageName().equals("app.offlinespeechtotext.validation"),
                     "correction fixtures require isolated package");
-            check(!corrections.exists() && !PersonalCorrections.isEnabled(files),
+            check(!corrections.exists() && PersonalCorrections.isEnabled(files),
                     "unexpected preexisting correction data");
             ownsFixture = true;
             PersonalCorrections.write(files, "cobalt felt => Cobalt Field\n"
                     + "cobalt fields => Cobalt Field\ncobalt filled => Cobalt Field\nipf => IPF\n");
-            PersonalCorrections.setEnabled(files, true);
             launchCorrections();
             runSafelyOnMainSync(() -> {
                 ListView rows = current.findViewById(R.id.personal_corrections_rows);
@@ -1046,7 +1046,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             check(PersonalCorrections.read(files).storedText.equals(
                     "cobalt felt => Cobalt Field\ncobalt fielded => Cobalt Field\nipf => IPF\n"),
                     "editing aliases did not leave the intended rules on disk");
-            check(PersonalCorrections.isEnabled(files), "group edit lost opt-in");
+            check(PersonalCorrections.isEnabled(files), "group edit disabled corrections");
             checkShortCorrectionWindow(files, dialogField);
             result.putBoolean("short_corrections_window", true);
             closeCurrent();
@@ -1090,7 +1090,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             closeCurrent();
             if (ownsFixture) {
                 try {
-                    PersonalCorrections.setEnabled(files, false);
+                    PersonalCorrections.setEnabled(files, true);
                     Files.deleteIfExists(corrections.toPath());
                 } catch (Exception error) {
                     code = Activity.RESULT_CANCELED;
@@ -1108,6 +1108,8 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         DictionaryFiles.write(files, PersonalCorrections.FILE_NAME, legacy);
         launchCorrections();
         runSafelyOnMainSync(() -> {
+            check(current.findViewById(R.id.personal_corrections_paused).isShown(),
+                    "turning off corrections needs a visible paused notice");
             android.widget.TextView warning = current.findViewById(R.id.personal_corrections_load_error);
             check(warning.isShown() && warning.getText().toString().equals(
                     current.getString(R.string.dictionary_corrections_inactive_warning)),
@@ -1139,7 +1141,10 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             View action = current.findViewById(actionId);
             check(action != null && action.performClick(), "saved-off message lacks its Turn on action");
         });
-        check(PersonalCorrections.isEnabled(files), "Turn on did not persist opt-in");
+        check(PersonalCorrections.isEnabled(files), "Turn on did not persist");
+        runSafelyOnMainSync(() ->
+                check(!current.findViewById(R.id.personal_corrections_paused).isShown(),
+                        "the paused notice did not clear when corrections resumed"));
         check(PersonalCorrections.read(files).storedText.equals(
                 legacy + "cedar field => CedarField\n"),
                 "Turn on changed the saved rules");

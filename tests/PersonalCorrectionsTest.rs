@@ -47,7 +47,7 @@ fn apostrophes_do_not_hide_following_corrections() {
 }
 
 #[test]
-fn invalid_or_disabled_files_fail_closed() {
+fn on_by_default_with_explicit_off_and_safe_invalid_files() {
     assert!(personal_corrections::parse("nip 46 => NIP 47\n").is_err());
     assert!(personal_corrections::parse("marmot => \"Marmot\"\n").is_err());
     assert!(personal_corrections::parse("marmot\n").is_err());
@@ -62,11 +62,14 @@ fn invalid_or_disabled_files_fail_closed() {
             .as_nanos()
     ));
     std::fs::create_dir_all(&root).unwrap();
-    std::fs::write(root.join(personal_corrections::FILE_NAME), "ipf => IPF\n").unwrap();
     assert_eq!(personal_corrections::load(&root), None);
-    std::fs::write(root.join(personal_corrections::ENABLED_FILE_NAME), "1\n").unwrap();
+    std::fs::write(root.join(personal_corrections::FILE_NAME), "ipf => IPF\n").unwrap();
     let loaded = personal_corrections::load(&root).unwrap();
     assert_eq!(personal_corrections::apply("ipf", &loaded), "IPF");
+    let disabled = root.join(personal_corrections::DISABLED_FILE_NAME);
+    std::fs::write(&disabled, "1\n").unwrap();
+    assert_eq!(personal_corrections::load(&root), None);
+    std::fs::remove_file(disabled).unwrap();
     let rule_file = root.join(personal_corrections::FILE_NAME);
     std::fs::write(
         &rule_file,

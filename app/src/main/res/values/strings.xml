@@ -296,7 +296,7 @@
     <string name="personal_corrections_cleared">Exact corrections cleared</string>
     <string name="personal_corrections_enabled_notice">Exact corrections enabled</string>
     <string name="personal_corrections_disabled_notice">Exact corrections disabled</string>
-    <string name="personal_corrections_enable_empty">Add at least one valid correction before enabling.</string>
+    <string name="personal_corrections_paused">Saved corrections are paused until you turn this on.</string>
     <string name="personal_corrections_clear_title">Clear exact corrections?</string>
     <string name="personal_corrections_clear_body">This removes every heard-to-written rule. Preferred words are kept.</string>
     <string name="personal_corrections_save_failed">Could not update exact corrections</string>

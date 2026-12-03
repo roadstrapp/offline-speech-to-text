@@ -155,7 +155,7 @@ final class SoundAlikeDeviceTest {
     private void corrections() throws Exception {
         File rules = new File(filesDir, PersonalCorrections.FILE_NAME);
         if (!test.getTargetContext().getPackageName().equals("app.offlinespeechtotext.validation")
-                || rules.exists() || PersonalCorrections.isEnabled(filesDir)) {
+                || rules.exists() || !PersonalCorrections.isEnabled(filesDir)) {
             throw new AssertionError("corrections require an empty isolated validation dictionary");
         }
         try {
@@ -175,7 +175,6 @@ final class SoundAlikeDeviceTest {
                 rows.append(sources[i]).append(" => ").append(written).append('\n');
             }
             PersonalCorrections.write(filesDir, rows.toString());
-            PersonalCorrections.setEnabled(filesDir, true);
             assertCorrectionOutputs(clips, expected, "small dictionary");
             for (int index = 2; index < PersonalCorrections.MAX_RULES; index++) {
                 rows.append('z');
@@ -193,7 +192,7 @@ final class SoundAlikeDeviceTest {
             assertCorrectionOutputs(clips, raw, "corrections disabled");
             report.putString("corrections_audio", "two aliases, full dictionary, disabled");
         } finally {
-            PersonalCorrections.setEnabled(filesDir, false);
+            PersonalCorrections.setEnabled(filesDir, true);
             Files.deleteIfExists(rules.toPath());
         }
     }

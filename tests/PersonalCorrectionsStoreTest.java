@@ -12,7 +12,7 @@ public final class PersonalCorrectionsStoreTest {
         pairsAreValidatedWithoutUserSyntax();
         normalizationPreservesExistingWhitespaceRules();
         unsafeAmbiguousAndNumericChangesAreRejected();
-        writesAndOptInAreAtomicAndClearable();
+        defaultOnAndExplicitOffPersistIndependentlyOfRules();
         malformedUtf8IsRejectedWithoutChangingRules();
         legacyRowsCanBeEditedAsOneGroup();
         legacyNonbreakingOnlySidesCanBeEditedOrRemoved();
@@ -47,16 +47,16 @@ public final class PersonalCorrectionsStoreTest {
             PersonalCorrections.read(root.toFile());
             throw new AssertionError("malformed correction UTF-8 accepted");
         } catch (java.io.IOException expected) {}
-        assertEquals(false, PersonalCorrections.reconcileEnabled(root.toFile()), "corrupt rules disabled");
-        assertEquals(false, PersonalCorrections.isEnabled(root.toFile()), "invalid opt-in reconciled");
+        assertEquals(true, PersonalCorrections.isEnabled(root.toFile()),
+                "reading corrupt rules does not change the setting");
         assertEquals(true, Arrays.equals(corrupt, Files.readAllBytes(file)), "corrupt rules retained");
         assertPairProblem(PersonalCorrections.Problem.INVALID_CONTROL, "source", "bad\uD800");
         PersonalCorrections.writePairs(root.toFile(), List.of(
                 new PersonalCorrections.Rule("cedar field", "CedarField")));
         assertEquals("cedar field => CedarField\n", Files.readString(file),
                 "a valid replacement can recover a corrupt store");
-        assertEquals(false, PersonalCorrections.isEnabled(root.toFile()),
-                "recovery does not enable corrections");
+        assertEquals(true, PersonalCorrections.isEnabled(root.toFile()),
+                "recovery preserves enabled corrections");
         Files.delete(file);
         Files.delete(root);
     }
@@ -179,7 +179,7 @@ public final class PersonalCorrectionsStoreTest {
             assertEquals(legacy + "cedar field => CedarField\n", Files.readString(file),
                     "failed edit did not write");
             assertEquals(true, PersonalCorrections.isEnabled(root.toFile()),
-                    "failed edit left opt-in intact");
+                    "failed edit left corrections enabled");
             assertEquals(3, PersonalCorrections.groups(stored.rules).size(),
                     "the editor can show both legacy groups and the valid one");
 
@@ -195,9 +195,9 @@ public final class PersonalCorrectionsStoreTest {
             assertEquals("nonbreaking target => Nonbreaking Target\ncedar grove => CedarGrove\n",
                     PersonalCorrections.read(root.toFile()).storedText,
                     "an individual edit and removal repair the file");
-            assertEquals(true, PersonalCorrections.isEnabled(root.toFile()), "repair keeps opt-in");
+            assertEquals(true, PersonalCorrections.isEnabled(root.toFile()), "repair keeps corrections enabled");
         } finally {
-            PersonalCorrections.setEnabled(root.toFile(), false);
+            PersonalCorrections.setEnabled(root.toFile(), true);
             Files.deleteIfExists(file);
             Files.delete(root);
         }
@@ -215,8 +215,8 @@ public final class PersonalCorrectionsStoreTest {
             assertEquals(oldRules, original.storedText, "legacy row retained");
             assertEquals(true, PersonalCorrections.groups(original.rules).get(0).hasInactiveRules,
                     "legacy group is marked inactive");
-            assertEquals(true, PersonalCorrections.reconcileEnabled(root.toFile()),
-                    "legacy row does not discard the opt-in");
+            assertEquals(true, PersonalCorrections.isEnabled(root.toFile()),
+                    "legacy row does not disable corrections");
 
             var next = PersonalCorrections.editGroup(original.rules,
                     "CedarField", "cedar feels", "CedarField");
@@ -236,19 +236,19 @@ public final class PersonalCorrectionsStoreTest {
             var repaired = PersonalCorrections.writePairs(root.toFile(), PersonalCorrections.editGroup(
                     edited.rules, "Roughly Half", "roughly ½", "Roughly ½"));
             assertEquals(false, repaired.rules.get(0).inactive, "repaired rule is active");
-            assertEquals(true, PersonalCorrections.isEnabled(root.toFile()), "repair keeps opt-in");
+            assertEquals(true, PersonalCorrections.isEnabled(root.toFile()), "repair keeps corrections enabled");
             PersonalCorrections.setEnabled(root.toFile(), false);
             PersonalCorrections.writePairs(root.toFile(), List.of(repaired.rules.get(1)));
             assertEquals(false, PersonalCorrections.isEnabled(root.toFile()), "save preserves explicit off");
             assertEquals("cedar feels => CedarField\n", Files.readString(file), "only deleted rule removed");
         } finally {
-            PersonalCorrections.setEnabled(root.toFile(), false);
+            PersonalCorrections.setEnabled(root.toFile(), true);
             Files.deleteIfExists(file);
             Files.delete(root);
         }
     }
 
-    private static void writesAndOptInAreAtomicAndClearable() throws Exception {
+    private static void defaultOnAndExplicitOffPersistIndependentlyOfRules() throws Exception {
         Path root = Files.createTempDirectory("ostt-personal-corrections-java");
         PersonalCorrections.write(root.toFile(), "ipf => IPF\n");
         Path file = root.resolve(PersonalCorrections.FILE_NAME);
@@ -260,23 +260,24 @@ public final class PersonalCorrectionsStoreTest {
         assertEquals("ostt => OSTT\n",
                 new String(Files.readAllBytes(file), StandardCharsets.UTF_8),
                 "pair write publishes normalized complete data");
-        assertEquals(false, PersonalCorrections.isEnabled(root.toFile()),
-                "corrections default off");
-        PersonalCorrections.setEnabled(root.toFile(), true);
         assertEquals(true, PersonalCorrections.isEnabled(root.toFile()),
-                "explicit marker enables corrections");
-        assertEquals(true, PersonalCorrections.reconcileEnabled(root.toFile()),
-                "valid rule keeps explicit opt-in");
+                "saved corrections default on");
         PersonalCorrections.setEnabled(root.toFile(), false);
         assertEquals(false, PersonalCorrections.isEnabled(root.toFile()),
-                "disable removes marker");
+                "disable persists");
         PersonalCorrections.write(root.toFile(), "");
-        assertEquals(false, Files.exists(file), "empty list removes private state");
-        PersonalCorrections.setEnabled(root.toFile(), true);
-        assertEquals(false, PersonalCorrections.reconcileEnabled(root.toFile()),
-                "empty dictionary repairs stale opt-in");
+        assertEquals(false, Files.exists(file), "empty list removes only the rules");
         assertEquals(false, PersonalCorrections.isEnabled(root.toFile()),
-                "stale opt-in marker is removed");
+                "clear preserves the explicit off setting");
+        PersonalCorrections.write(root.toFile(), "ipf => IPF\n");
+        assertEquals(false, PersonalCorrections.isEnabled(root.toFile()),
+                "adding a first rule preserves the explicit off setting");
+        PersonalCorrections.setEnabled(root.toFile(), true);
+        assertEquals(true, PersonalCorrections.isEnabled(root.toFile()),
+                "turning back on removes the opt-out");
+        PersonalCorrections.write(root.toFile(), "");
+        assertEquals(true, PersonalCorrections.isEnabled(root.toFile()),
+                "clearing the rules preserves enabled corrections");
         Files.delete(root);
     }
 

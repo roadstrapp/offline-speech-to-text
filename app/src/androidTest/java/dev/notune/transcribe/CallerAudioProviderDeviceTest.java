@@ -93,7 +93,7 @@ final class CallerAudioProviderDeviceTest {
     static void runExactCorrections(Instrumentation fixture) throws Exception {
         File directory = fixture.getTargetContext().getFilesDir();
         File rules = new File(directory, PersonalCorrections.FILE_NAME);
-        File marker = new File(directory, PersonalCorrections.ENABLED_FILE_NAME);
+        File marker = new File(directory, PersonalCorrections.DISABLED_FILE_NAME);
         if (!fixture.getTargetContext().getPackageName().equals("app.offlinespeechtotext.validation")
                 || rules.exists() || marker.exists()) {
             throw new AssertionError("caller-correction fixture requires an empty validation dictionary");
@@ -122,14 +122,8 @@ final class CallerAudioProviderDeviceTest {
             if (!saved.storedText.startsWith(legacy)) {
                 throw new AssertionError("initial save dropped the legacy fixture row");
             }
-            if (PersonalCorrections.isEnabled(directory)
-                    || !baseline.equals(recognize(fixture, recognizer[0], pcm, false, 0))) {
-                throw new AssertionError("saving a rule without opt-in changed caller audio");
-            }
-
-            PersonalCorrections.setEnabled(directory, true);
             if (!match.replaceAll(written).equals(recognize(fixture, recognizer[0], pcm, false, 0))) {
-                throw new AssertionError("enabled exact correction did not reach caller audio");
+                throw new AssertionError("default-enabled exact correction did not reach caller audio");
             }
 
             PersonalCorrections.Parsed edited = PersonalCorrections.writePairs(directory,

@@ -5,6 +5,8 @@
 
     <com.google.android.material.materialswitch.MaterialSwitch ns0:id="@+id/personal_corrections_enabled" ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:minHeight="48dp" ns0:text="@string/personal_corrections_enable" />
 
+    <TextView ns0:id="@+id/personal_corrections_paused" ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:text="@string/personal_corrections_paused" ns0:textAppearance="?attr/textAppearanceBodySmall" ns0:textColor="?attr/colorOnSurfaceVariant" ns0:visibility="gone" />
+
     <LinearLayout ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:orientation="horizontal">
 
         <com.google.android.material.button.MaterialButton ns0:id="@+id/personal_corrections_add" style="@style/Widget.Material3.Button.OutlinedButton" ns1:cornerRadius="4dp" ns0:layout_width="0dp" ns0:layout_height="wrap_content" ns0:layout_weight="1" ns0:minHeight="48dp" ns0:text="@string/personal_corrections_add" />

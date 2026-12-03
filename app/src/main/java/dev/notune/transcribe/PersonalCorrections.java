@@ -17,7 +17,7 @@ import java.util.Set;
 /** Bounded, app-private exact corrections applied after recognition. */
 final class PersonalCorrections {
     static final String FILE_NAME = "personal_corrections";
-    static final String ENABLED_FILE_NAME = "personal_corrections_enabled";
+    static final String DISABLED_FILE_NAME = "personal_corrections_disabled";
     static final int MAX_RULES = 32_768;
     static final int MAX_SIDE_CODE_POINTS = 80;
     static final int MAX_FILE_BYTES = 384 * 1024;
@@ -246,27 +246,14 @@ final class PersonalCorrections {
     }
 
     static boolean isEnabled(File filesDir) {
-        return new File(filesDir, ENABLED_FILE_NAME).isFile();
-    }
-
-    /** Removes stale opt-in state when no valid rule can actually run. */
-    static boolean reconcileEnabled(File filesDir) throws IOException {
-        if (!isEnabled(filesDir)) return false;
-        try {
-            if (!read(filesDir).rules.isEmpty()) return true;
-        } catch (InvalidCorrectionsException | CharacterCodingException ignored) {
-            // Native parsing also rejects the complete file. Keep UI and
-            // runtime state aligned without exposing rule content.
-        }
-        setEnabled(filesDir, false);
-        return false;
+        return !new File(filesDir, DISABLED_FILE_NAME).isFile();
     }
 
     static void setEnabled(File filesDir, boolean enabled) throws IOException {
         if (enabled) {
-            DictionaryFiles.write(filesDir, ENABLED_FILE_NAME, "1\n");
+            Files.deleteIfExists(new File(filesDir, DISABLED_FILE_NAME).toPath());
         } else {
-            Files.deleteIfExists(new File(filesDir, ENABLED_FILE_NAME).toPath());
+            DictionaryFiles.write(filesDir, DISABLED_FILE_NAME, "1\n");
         }
     }
 

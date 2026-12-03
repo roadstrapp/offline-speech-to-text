@@ -42,6 +42,7 @@ public final class CustomTermsActivity extends AppCompatActivity {
     private Button saveButton;
     private boolean whisperPromptActive;
     private TextView correctionsLoadError;
+    private TextView correctionsPausedNotice;
     private Button correctionsAddButton;
     private MaterialSwitch correctionsEnabledSwitch;
     private ListView correctionsList;
@@ -91,6 +92,7 @@ public final class CustomTermsActivity extends AppCompatActivity {
         correctionRows = new CorrectionRows();
         correctionsList.setAdapter(correctionRows);
         correctionsLoadError = header.findViewById(R.id.personal_corrections_load_error);
+        correctionsPausedNotice = header.findViewById(R.id.personal_corrections_paused);
         correctionsAddButton = header.findViewById(R.id.personal_corrections_add);
         correctionsEnabledSwitch = header.findViewById(R.id.personal_corrections_enabled);
         correctionsEnabledSwitch.setSaveEnabled(false);
@@ -109,26 +111,15 @@ public final class CustomTermsActivity extends AppCompatActivity {
         correctionsEnabledSwitch.setOnCheckedChangeListener((button, checked) -> {
             if (updatingCorrectionsSwitch) return;
             try {
-                if (checked && (correctionsLoadFailed
-                        || PersonalCorrections.read(getFilesDir()).rules.stream()
-                                .noneMatch(rule -> !rule.inactive))) {
-                    setCorrectionsSwitch(false);
-                    snackbar(getString(correctionsLoadFailed
-                            ? R.string.dictionary_corrections_unreadable
-                            : R.string.personal_corrections_enable_empty));
-                    return;
-                }
                 PersonalCorrections.setEnabled(getFilesDir(), checked);
                 snackbar(getString(checked
                         ? R.string.personal_corrections_enabled_notice
                         : R.string.personal_corrections_disabled_notice));
-            } catch (PersonalCorrections.InvalidCorrectionsException error) {
-                setCorrectionsSwitch(false);
-                snackbar(correctionsProblemMessage(error.problem));
             } catch (IOException error) {
                 setCorrectionsSwitch(!checked);
                 snackbar(getString(R.string.personal_corrections_save_failed));
             }
+            updateCorrectionsPausedNotice();
         });
     }
 
@@ -162,26 +153,17 @@ public final class CustomTermsActivity extends AppCompatActivity {
     }
 
     private void loadCorrections() {
-        boolean hasSavedRules = false;
+        setCorrectionsSwitch(PersonalCorrections.isEnabled(getFilesDir()));
         try {
             PersonalCorrections.Parsed parsed = PersonalCorrections.read(getFilesDir());
             correctionsLoadFailed = false;
             setCorrectionRows(parsed.rules);
-            hasSavedRules = !parsed.rules.isEmpty();
         } catch (IOException | PersonalCorrections.InvalidCorrectionsException error) {
             correctionsLoadFailed = true;
             snackbar(getString(R.string.dictionary_corrections_unreadable));
             // Preserve unreadable bytes until the explicit Clear confirmation.
             setCorrectionRows(Collections.emptyList());
         }
-        try {
-            setCorrectionsSwitch(hasSavedRules
-                    ? PersonalCorrections.isEnabled(getFilesDir())
-                    : PersonalCorrections.reconcileEnabled(getFilesDir()));
-        } catch (IOException error) {
-            setCorrectionsSwitch(false);
-        }
-        updateCorrectionsValidation();
     }
 
     private void showSection(int selected) {
@@ -291,8 +273,6 @@ public final class CustomTermsActivity extends AppCompatActivity {
                 .setPositiveButton(R.string.custom_terms_clear, (dialog, which) -> {
                     try {
                         PersonalCorrections.write(getFilesDir(), "");
-                        PersonalCorrections.setEnabled(getFilesDir(), false);
-                        setCorrectionsSwitch(false);
                         correctionsLoadFailed = false;
                         setCorrectionRows(Collections.emptyList());
                         snackbar(getString(R.string.personal_corrections_cleared));
@@ -461,10 +441,6 @@ public final class CustomTermsActivity extends AppCompatActivity {
                         PersonalCorrections.Parsed parsed = PersonalCorrections.writePairs(
                                 getFilesDir(), next);
                         setCorrectionRows(parsed.rules);
-                        if (parsed.rules.isEmpty()) {
-                            PersonalCorrections.setEnabled(getFilesDir(), false);
-                            setCorrectionsSwitch(false);
-                        }
                     } catch (PersonalCorrections.InvalidCorrectionsException | IOException error) {
                         snackbar(getString(R.string.personal_corrections_save_failed));
                     }
@@ -494,7 +470,14 @@ public final class CustomTermsActivity extends AppCompatActivity {
         }
     }
 
+    private void updateCorrectionsPausedNotice() {
+        correctionsPausedNotice.setVisibility(
+                !correctionsLoadFailed && !correctionsEnabledSwitch.isChecked()
+                        ? View.VISIBLE : View.GONE);
+    }
+
     private void updateCorrectionsValidation() {
+        updateCorrectionsPausedNotice();
         correctionsLoadError.setText(correctionsLoadFailed
                 ? R.string.dictionary_corrections_unreadable
                 : R.string.dictionary_corrections_inactive_warning);
