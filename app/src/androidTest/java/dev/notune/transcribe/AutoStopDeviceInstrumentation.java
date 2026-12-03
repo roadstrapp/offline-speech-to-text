@@ -4,16 +4,28 @@ import android.app.Activity;
 import android.app.Instrumentation;
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.CompoundButton;
+import android.widget.EditText;
 import android.widget.ListView;
 import android.widget.Spinner;
 
+import androidx.lifecycle.Lifecycle;
+import androidx.lifecycle.LifecycleEventObserver;
+
+import com.google.android.material.bottomnavigation.BottomNavigationView;
+import com.google.android.material.textfield.TextInputLayout;
+
 import java.io.File;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /** Release-APK checks using isolated fixtures for app data. */
 public final class AutoStopDeviceInstrumentation extends Instrumentation {
@@ -818,6 +830,8 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         int code = Activity.RESULT_OK;
         File files = getTargetContext().getFilesDir();
         File corrections = new File(files, PersonalCorrections.FILE_NAME);
+        File preferredWords = new File(files, CustomTerms.FILE_NAME);
+        byte[] preferredWordsBefore = null;
         boolean ownsCorrections = false;
         Activity dictionaryLauncher = null;
         try {
@@ -830,11 +844,13 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             check(ThemePrefs.getMode(getTargetContext()) == androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_YES,
                     "upgrade lost explicit dark theme");
             launchMain();
+            MainActivity home = (MainActivity) current;
+            dictionaryLauncher = home;
             runSafelyOnMainSync(() -> {
                 check(current.findViewById(R.id.btn_models).isShown(), "setup model action hidden");
                 check(!current.findViewById(R.id.btn_foreground_record).isShown(), "recording promoted on Home");
                 check(!current.findViewById(R.id.btn_subs_start).isShown(), "subtitles promoted on Home");
-                ((com.google.android.material.bottomnavigation.BottomNavigationView)
+                ((BottomNavigationView)
                         current.findViewById(R.id.main_navigation)).setSelectedItemId(R.id.navigation_settings);
                 current.findViewById(R.id.nav_keyboard_settings).performClick();
                 check(current.findViewById(R.id.page_keyboard).isShown(), "keyboard page hidden");
@@ -842,8 +858,38 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                 check(current.findViewById(R.id.page_settings).isShown(), "detail Back skipped Settings");
                 ((androidx.activity.ComponentActivity) current).getOnBackPressedDispatcher().onBackPressed();
                 check(current.findViewById(R.id.page_home).isShown(), "Settings Back missed Home");
+                ((BottomNavigationView) current.findViewById(R.id.main_navigation))
+                        .setSelectedItemId(R.id.navigation_settings);
             });
+            check(!corrections.exists() && PersonalCorrections.isEnabled(files),
+                    "unexpected preexisting dictionary fixture");
+            preferredWordsBefore = Files.readAllBytes(preferredWords.toPath());
+            testPreferredWordsAutosave(home, preferredWords, result);
+
+            byte[] invalid = new byte[]{(byte)0xff, (byte)0xfe};
+            Files.write(corrections.toPath(), invalid);
+            ownsCorrections = true;
+            openDictionaryFromSettings(home);
+            check(PersonalCorrections.isEnabled(files),
+                    "opening Preferred Words should leave corrections enabled");
+            runSafelyOnMainSync(() -> current.findViewById(R.id.dictionary_tab_corrections).performClick());
+            // ListView attaches its registered header during layout after the tab click.
+            getUiAutomation().waitForIdle(300, 5000);
+            runSafelyOnMainSync(() -> {
+                check(current.findViewById(R.id.personal_corrections_load_error).isShown(),
+                        "saved corrections failure has no recovery message");
+                check(!current.findViewById(R.id.personal_corrections_add).isEnabled(),
+                        "invalid saved corrections permit replacement without confirmation");
+                check(!current.findViewById(R.id.personal_corrections_enabled).isEnabled(),
+                        "unreadable rules should disable interaction with the switch");
+            });
+            check(java.util.Arrays.equals(invalid, Files.readAllBytes(corrections.toPath())),
+                    "opening Corrections altered unreadable corrections");
+            check(PersonalCorrections.isEnabled(files),
+                    "opening Corrections should preserve the enabled setting when rules are unreadable");
+            backToDictionarySettings(home, () -> {});
             closeCurrent();
+            dictionaryLauncher = null;
             current = startActivitySync(new Intent(getTargetContext(), ModelsActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             java.lang.reflect.Field importField = ModelsActivity.class.getDeclaredField("IMPORT_LIFECYCLE");
@@ -866,8 +912,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             runSafelyOnMainSync(() -> importListener.get().onFailure(ModelImportTask.Failure.IMPORT_FAILED));
             waitForIdleSync();
             closeCurrent();
-            check(!corrections.exists() && PersonalCorrections.isEnabled(files),
-                    "unexpected preexisting dictionary fixture");
+            Files.delete(corrections.toPath());
             launchCorrections();
             getUiAutomation().waitForIdle(300, 5000);
             runSafelyOnMainSync(() -> {
@@ -878,55 +923,6 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                 check(((CompoundButton) current.findViewById(R.id.personal_corrections_enabled)).isChecked(),
                         "the first correction should work without flipping the switch");
             });
-            closeCurrent();
-            byte[] invalid = new byte[]{(byte)0xff, (byte)0xfe};
-            Files.write(corrections.toPath(), invalid);
-            ownsCorrections = true;
-            launchMain();
-            Activity home = current;
-            dictionaryLauncher = home;
-            ActivityMonitor dictionaryMonitor = addMonitor(
-                    CustomTermsActivity.class.getName(), null, false);
-            try {
-                runSafelyOnMainSync(() -> {
-                    com.google.android.material.bottomnavigation.BottomNavigationView navigation =
-                            home.findViewById(R.id.main_navigation);
-                    navigation.setSelectedItemId(R.id.navigation_settings);
-                    navigation.setSelectedItemId(R.id.navigation_dictionary);
-                });
-                Activity dictionary = waitForMonitorWithTimeout(dictionaryMonitor, 8000);
-                check(dictionary != null, "Dictionary navigation did not open the editor");
-                current = dictionary;
-            } finally {
-                removeMonitor(dictionaryMonitor);
-            }
-            check(PersonalCorrections.isEnabled(files),
-                    "opening Preferred Words should leave corrections enabled");
-            runSafelyOnMainSync(() -> {
-                check(current.findViewById(R.id.dictionary_preferred_section).isShown(),
-                        "Dictionary navigation did not open Preferred Words");
-                current.findViewById(R.id.dictionary_tab_corrections).performClick();
-            });
-            // ListView attaches its registered header during layout after the tab click.
-            getUiAutomation().waitForIdle(300, 5000);
-            runSafelyOnMainSync(() -> {
-                check(current.findViewById(R.id.personal_corrections_load_error).isShown(),
-                        "saved corrections failure has no recovery message");
-                check(!current.findViewById(R.id.personal_corrections_add).isEnabled(),
-                        "invalid saved corrections permit replacement without confirmation");
-                check(!current.findViewById(R.id.personal_corrections_enabled).isEnabled(),
-                        "unreadable rules should disable interaction with the switch");
-            });
-            check(java.util.Arrays.equals(invalid, Files.readAllBytes(corrections.toPath())),
-                    "enable overwrote unreadable corrections");
-            check(PersonalCorrections.isEnabled(files),
-                    "opening Corrections should preserve the enabled setting when rules are unreadable");
-            closeCurrent();
-            current = home;
-            dictionaryLauncher = null;
-            getUiAutomation().waitForIdle(300, 5000);
-            runSafelyOnMainSync(() -> check(home.findViewById(R.id.page_settings).isShown(),
-                    "closing Dictionary did not return to Settings"));
             closeCurrent();
             PersonalCorrections.write(files, "cedar field => CedarField\n");
             launchCorrections();
@@ -968,7 +964,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             });
             closeCurrent();
             result.putBoolean("redesign_ui", true);
-            result.putString("checks", "setup hierarchy; secondary recording/subtitles; nested Back; invalid dictionary bytes and enabled setting preserved");
+            result.putString("checks", "setup hierarchy; secondary recording/subtitles; nested Back; Preferred Words autosave and Clear; invalid corrections preserved");
         } catch (Throwable error) {
             code = Activity.RESULT_CANCELED;
             result.putString("failure", error.toString());
@@ -982,17 +978,164 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             }
             closeCurrent();
             try {
-                if (ownsCorrections) {
-                    try {
-                        PersonalCorrections.setEnabled(files, true);
-                    } finally {
-                        Files.deleteIfExists(corrections.toPath());
+                try {
+                    if (preferredWordsBefore != null) Files.write(preferredWords.toPath(), preferredWordsBefore);
+                } finally {
+                    if (ownsCorrections) {
+                        try {
+                            PersonalCorrections.setEnabled(files, true);
+                        } finally {
+                            Files.deleteIfExists(corrections.toPath());
+                        }
                     }
                 }
             }
             catch (Exception error) { code = Activity.RESULT_CANCELED; result.putString("cleanup_failure", error.toString()); }
         }
         finish(code, result);
+    }
+
+    private void testPreferredWordsAutosave(MainActivity home, File words, Bundle result) throws Exception {
+        openDictionaryFromSettings(home);
+        String initialText = "  North Ridge  \nCopper Finch";
+        runSafelyOnMainSync(() -> {
+            EditText editor = current.findViewById(R.id.custom_terms_editor);
+            editor.setText(initialText);
+            editor.setSelection(4);
+        });
+        waitForPreferredWordsIdle();
+        check(readPreferredWords(words).equals("North Ridge\nCopper Finch\n"),
+                "idle preferred words edit did not autosave canonical text");
+        runSafelyOnMainSync(() -> {
+            EditText editor = current.findViewById(R.id.custom_terms_editor);
+            check(editor.getText().toString().equals(initialText) && editor.getSelectionStart() == 4,
+                    "autosave rewrote the active preferred words editor");
+            editor.setText("North Ridge\nSilver Reed");
+            current.findViewById(R.id.dictionary_tab_corrections).performClick();
+            check(readPreferredWords(words).equals("North Ridge\nSilver Reed\n"),
+                    "leaving Preferred Words for Corrections did not flush the edit");
+            current.findViewById(R.id.dictionary_tab_words).performClick();
+        });
+        String backText = "North Ridge\nBlue Spruce\n";
+        backToDictionarySettings(home, () -> {
+            EditText editor = current.findViewById(R.id.custom_terms_editor);
+            editor.setText("North Ridge\nBlue Spruce");
+        });
+        check(readPreferredWords(words).equals(backText),
+                "immediately leaving Dictionary with Back lost the preferred words edit");
+
+        openDictionaryFromSettings(home);
+        String invalidText = "North Ridge\n<|invalid|>";
+        runSafelyOnMainSync(() -> {
+            EditText editor = current.findViewById(R.id.custom_terms_editor);
+            check(editor.getText().toString().equals(backText),
+                    "reopening Dictionary did not restore the saved preferred words");
+            editor.setText(invalidText);
+        });
+        waitForPreferredWordsIdle();
+        check(readPreferredWords(words).equals(backText),
+                "invalid preferred words replaced the last valid save");
+        String fixedText = "North Ridge\nCopper Fern\n";
+        runSafelyOnMainSync(() -> {
+            EditText editor = current.findViewById(R.id.custom_terms_editor);
+            TextInputLayout input = current.findViewById(R.id.custom_terms_input);
+            check(input.getError() != null && editor.getText().toString().equals(invalidText),
+                    "invalid preferred words draft or inline error was lost");
+            editor.setText("North Ridge\nCopper Fern");
+        });
+        waitForPreferredWordsIdle();
+        check(readPreferredWords(words).equals(fixedText), "fixing preferred words did not resume autosave");
+        runSafelyOnMainSync(() -> {
+            TextInputLayout input = current.findViewById(R.id.custom_terms_input);
+            check(input.getError() == null, "valid preferred words kept the validation error");
+        });
+        putDictionaryScreenshot(result, "preferred_words_png");
+
+        runSafelyOnMainSync(() -> current.findViewById(R.id.custom_terms_clear).performClick());
+        clickPreferredWordsClearDialog(android.R.string.cancel);
+        check(readPreferredWords(words).equals(fixedText), "canceling Clear changed preferred words");
+        runSafelyOnMainSync(() -> current.findViewById(R.id.custom_terms_clear).performClick());
+        clickPreferredWordsClearDialog(R.string.custom_terms_clear);
+        check(CustomTerms.read(words.getParentFile()).terms.isEmpty(),
+                "confirming Clear did not remove the preferred words");
+        runSafelyOnMainSync(() -> {
+            EditText editor = current.findViewById(R.id.custom_terms_editor);
+            check(editor.length() == 0, "confirming Clear did not empty the preferred words editor");
+        });
+        backToDictionarySettings(home, () -> {});
+    }
+
+    private static void waitForPreferredWordsIdle() throws InterruptedException {
+        CountDownLatch elapsed = new CountDownLatch(1);
+        // Wait beyond the autosave delay without navigating away and forcing a flush.
+        new Handler(Looper.getMainLooper()).postDelayed(elapsed::countDown, 500);
+        check(elapsed.await(5, TimeUnit.SECONDS), "preferred words editor did not reach its autosave idle window");
+    }
+
+    private static String readPreferredWords(File words) {
+        try {
+            return new String(Files.readAllBytes(words.toPath()), StandardCharsets.UTF_8);
+        } catch (java.io.IOException error) {
+            throw new AssertionError("could not read the preferred words fixture", error);
+        }
+    }
+
+    private void clickPreferredWordsClearDialog(int labelResource) {
+        getUiAutomation().waitForIdle(300, 5000);
+        String label = current.getString(labelResource);
+        AccessibilityNodeInfo dialog = getUiAutomation().getRootInActiveWindow();
+        check(dialog != null, "preferred words Clear did not show a confirmation");
+        for (AccessibilityNodeInfo button : dialog.findAccessibilityNodeInfosByText(label)) {
+            if (button.isClickable() && button.getText() != null
+                    && label.equalsIgnoreCase(button.getText().toString())
+                    && button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                waitForIdleSync();
+                return;
+            }
+        }
+        throw new AssertionError("preferred words Clear confirmation is missing " + label);
+    }
+
+    private void openDictionaryFromSettings(MainActivity home) {
+        ActivityMonitor monitor = addMonitor(CustomTermsActivity.class.getName(), null, false);
+        try {
+            runSafelyOnMainSync(() -> {
+                check(home.findViewById(R.id.page_settings).isShown(), "Dictionary launcher is not on Settings");
+                BottomNavigationView navigation = home.findViewById(R.id.main_navigation);
+                navigation.setSelectedItemId(R.id.navigation_dictionary);
+            });
+            Activity dictionary = waitForMonitorWithTimeout(monitor, 8000);
+            check(dictionary != null, "Dictionary navigation did not open the editor");
+            current = dictionary;
+        } finally {
+            removeMonitor(monitor);
+        }
+        waitForIdleSync();
+        runSafelyOnMainSync(() -> check(current.findViewById(R.id.dictionary_preferred_section).isShown(),
+                "Dictionary navigation did not open Preferred Words"));
+    }
+
+    private void backToDictionarySettings(MainActivity home, Runnable beforeBack) throws InterruptedException {
+        CountDownLatch resumed = new CountDownLatch(1);
+        LifecycleEventObserver observer = (source, event) -> {
+            if (event == Lifecycle.Event.ON_RESUME) resumed.countDown();
+        };
+        Activity dictionary = current;
+        try {
+            runSafelyOnMainSync(() -> {
+                home.getLifecycle().addObserver(observer);
+                beforeBack.run();
+                ((CustomTermsActivity) dictionary).getOnBackPressedDispatcher().onBackPressed();
+                check(dictionary.isFinishing(), "Dictionary Back did not close the editor");
+            });
+            check(resumed.await(8, TimeUnit.SECONDS), "Dictionary Back did not resume its Settings launcher");
+        } finally {
+            runSafelyOnMainSync(() -> home.getLifecycle().removeObserver(observer));
+        }
+        current = home;
+        waitForIdleSync();
+        runSafelyOnMainSync(() -> check(home.findViewById(R.id.page_settings).isShown(),
+                "Settings was not visible after its activity resumed"));
     }
 
     private void testCorrectionGroups() {
@@ -1019,7 +1162,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                 check(rows.getLastVisiblePosition() == rows.getCount() - 1,
                         "correction rows are not visible");
             });
-            putCorrectionScreenshot(result, "corrections_list_png");
+            putDictionaryScreenshot(result, "corrections_list_png");
             runSafelyOnMainSync(() -> {
                 ListView rows = current.findViewById(R.id.personal_corrections_rows);
                 visibleCorrection(rows, 0).findViewById(R.id.personal_correction_edit).performClick();
@@ -1036,7 +1179,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                 android.widget.EditText written = editor.findViewById(R.id.personal_correction_replacement);
                 check(written.getText().toString().equals("Cobalt Field"), "shared replacement lost");
             });
-            putCorrectionScreenshot(result, "correction_editor_png");
+            putDictionaryScreenshot(result, "correction_editor_png");
             runSafelyOnMainSync(() -> {
                 android.widget.EditText heard = editor.findViewById(R.id.personal_correction_original);
                 heard.setText("cobalt felt\ncobalt fielded");
@@ -1235,13 +1378,13 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         waitForIdleSync();
     }
 
-    private void putCorrectionScreenshot(Bundle result, String key) throws Exception {
+    private void putDictionaryScreenshot(Bundle result, String key) throws Exception {
         getUiAutomation().waitForIdle(300, 5000);
         android.graphics.Bitmap screenshot = getUiAutomation().takeScreenshot();
-        check(screenshot != null, "correction screenshot unavailable");
+        check(screenshot != null, "dictionary screenshot unavailable");
         try (java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream()) {
             check(screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output),
-                    "correction screenshot failed");
+                    "dictionary screenshot failed");
             result.putString(key, android.util.Base64.encodeToString(output.toByteArray(),
                     android.util.Base64.NO_WRAP));
         } finally {

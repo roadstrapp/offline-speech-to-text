@@ -21,7 +21,7 @@
 
         <TextView ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:layout_marginTop="16dp" ns0:text="@string/custom_terms_hints_title" ns0:textAppearance="?attr/textAppearanceTitleMedium" ns0:visibility="gone" />
 
-        <com.google.android.material.textfield.TextInputLayout ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:layout_marginTop="12dp" ns0:hint="@string/custom_terms_hint">
+        <com.google.android.material.textfield.TextInputLayout ns0:id="@+id/custom_terms_input" ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:layout_marginTop="12dp" ns0:hint="@string/custom_terms_hint">
 
             <com.google.android.material.textfield.TextInputEditText ns0:id="@+id/custom_terms_editor" ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:gravity="top|start" ns0:inputType="textMultiLine|textCapSentences" ns0:minHeight="144dp" ns0:minLines="5" ns0:padding="12dp" />
         </com.google.android.material.textfield.TextInputLayout>
@@ -32,7 +32,6 @@
 
             <com.google.android.material.button.MaterialButton ns0:id="@+id/custom_terms_clear" style="@style/Widget.Material3.Button.TextButton" ns1:cornerRadius="4dp" ns0:layout_width="wrap_content" ns0:layout_height="wrap_content" ns0:minHeight="48dp" ns0:text="@string/custom_terms_clear" />
 
-            <com.google.android.material.button.MaterialButton ns0:id="@+id/custom_terms_save" ns1:cornerRadius="4dp" ns0:layout_width="wrap_content" ns0:layout_height="wrap_content" ns0:layout_marginStart="8dp" ns0:minHeight="48dp" ns0:text="@string/custom_terms_save" />
         </LinearLayout>
 
         <TextView ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:layout_marginTop="12dp" ns0:text="@string/custom_terms_privacy" ns0:textAppearance="?attr/textAppearanceBodySmall" ns0:textColor="?attr/colorOnSurfaceVariant" ns0:visibility="gone" />

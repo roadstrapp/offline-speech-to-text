@@ -1,6 +1,8 @@
 package dev.notune.transcribe;
 
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
@@ -36,10 +38,14 @@ import java.util.List;
 
 /** Compact editor for model-aware hints and all-model exact corrections. */
 public final class CustomTermsActivity extends AppCompatActivity {
+    private static final long WORDS_SAVE_DELAY_MS = 350;
+
+    private final Handler wordsHandler = new Handler(Looper.getMainLooper());
+    private final Runnable saveWordsAfterTyping = () -> flushWords();
     private EditText editor;
+    private TextInputLayout wordsInput;
     private TextView supportText;
     private TextView countText;
-    private Button saveButton;
     private boolean whisperPromptActive;
     private TextView correctionsLoadError;
     private TextView correctionsPausedNotice;
@@ -50,7 +56,8 @@ public final class CustomTermsActivity extends AppCompatActivity {
     private boolean updatingCorrectionsSwitch;
     private List<PersonalCorrections.Rule> correctionRules = Collections.emptyList();
     private List<PersonalCorrections.Group> correctionGroups = Collections.emptyList();
-    private String savedWordsText = "";
+    private String savedWordsText;
+    private String storedWordsText;
     private int section;
     private AlertDialog correctionDialog;
     private TextInputEditText draftHeard;
@@ -69,20 +76,24 @@ public final class CustomTermsActivity extends AppCompatActivity {
 
         findViewById(R.id.custom_terms_close).setOnClickListener(view -> attemptFinish());
         findViewById(R.id.dictionary_tab_words).setOnClickListener(view -> showSection(0));
-        findViewById(R.id.dictionary_tab_corrections).setOnClickListener(view -> showSection(1));
+        findViewById(R.id.dictionary_tab_corrections).setOnClickListener(view -> {
+            flushWords();
+            showSection(1);
+        });
         findViewById(R.id.dictionary_info).setOnClickListener(view -> showSectionInfo());
         editor = findViewById(R.id.custom_terms_editor);
+        wordsInput = findViewById(R.id.custom_terms_input);
         supportText = findViewById(R.id.custom_terms_support);
         countText = findViewById(R.id.custom_terms_count);
-        saveButton = findViewById(R.id.custom_terms_save);
-        saveButton.setOnClickListener(view -> save());
         findViewById(R.id.custom_terms_clear).setOnClickListener(view -> confirmClear());
+        loadWords();
         editor.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
-                updateValidation();
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                wordsHandler.removeCallbacks(saveWordsAfterTyping);
+                wordsHandler.postDelayed(saveWordsAfterTyping, WORDS_SAVE_DELAY_MS);
             }
-            @Override public void afterTextChanged(Editable s) {}
         });
         correctionsList = findViewById(R.id.personal_corrections_rows);
         View header = getLayoutInflater().inflate(R.layout.personal_corrections_header,
@@ -101,7 +112,6 @@ public final class CustomTermsActivity extends AppCompatActivity {
                 .setOnClickListener(view -> confirmClearCorrections());
         header.findViewById(R.id.dictionary_corrections_info)
                 .setOnClickListener(view -> showSectionInfo());
-        load();
         showSection(savedInstanceState == null ? 0 : savedInstanceState.getInt("dictionary_section", 0));
         if (savedInstanceState != null && savedInstanceState.getBoolean("dictionary_draft_open")) {
             showCorrectionEditor(savedInstanceState.getInt("dictionary_draft_index", -1),
@@ -129,13 +139,20 @@ public final class CustomTermsActivity extends AppCompatActivity {
         updateSupport();
     }
 
-    private void load() {
+    @Override
+    protected void onPause() {
+        flushWords();
+        super.onPause();
+    }
+
+    private void loadWords() {
         try {
             CustomTerms.Parsed parsed = CustomTerms.read(getFilesDir());
+            storedWordsText = parsed.storedText;
             editor.setText(parsed.storedText);
             editor.setSelection(editor.length());
         } catch (IOException | CustomTerms.InvalidTermsException error) {
-            snackbar(getString(R.string.custom_terms_load_failed));
+            wordsInput.setError(getString(R.string.custom_terms_load_failed));
             // Preserve recoverability if an older or externally restored file
             // does not meet the current bounds: show its bounded raw contents
             // so the user can edit or clear it, but native code will ignore it.
@@ -149,7 +166,6 @@ public final class CustomTermsActivity extends AppCompatActivity {
             }
         }
         savedWordsText = editor.getText().toString();
-        updateValidation();
     }
 
     private void loadCorrections() {
@@ -214,37 +230,50 @@ public final class CustomTermsActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        wordsHandler.removeCallbacks(saveWordsAfterTyping);
         if (correctionDialog != null) correctionDialog.dismiss();
         super.onDestroy();
     }
 
     private void attemptFinish() {
-        if (editor != null && !savedWordsText.equals(editor.getText().toString())) {
+        if (flushWords()) {
+            finish();
+        } else {
             new MaterialAlertDialogBuilder(this)
                     .setTitle(R.string.dictionary_discard_title)
                     .setMessage(R.string.dictionary_discard_message)
                     .setNegativeButton(R.string.dictionary_keep_editing, null)
-                    .setPositiveButton(R.string.dictionary_discard, (dialog, which) -> finish())
+                    .setPositiveButton(R.string.dictionary_discard, (dialog, which) -> {
+                        editor.setText(savedWordsText);
+                        finish();
+                    })
                     .show();
-        } else {
-            finish();
         }
     }
 
-    private void save() {
-        try {
-            CustomTerms.Parsed parsed = CustomTerms.write(
-                    getFilesDir(), editor.getText().toString());
-            editor.setText(parsed.storedText);
-            editor.setSelection(editor.length());
-            savedWordsText = parsed.storedText;
-            snackbar(getString(R.string.custom_terms_saved, parsed.terms.size()));
-            updateSupport();
-        } catch (CustomTerms.InvalidTermsException error) {
-            snackbar(problemMessage(error.problem));
-        } catch (IOException error) {
-            snackbar(getString(R.string.custom_terms_save_failed));
+    private boolean flushWords() {
+        wordsHandler.removeCallbacks(saveWordsAfterTyping);
+        String text = editor.getText().toString();
+        if (savedWordsText.equals(text)) {
+            if (storedWordsText != null) wordsInput.setError(null);
+            return true;
         }
+        try {
+            CustomTerms.Parsed parsed = CustomTerms.parse(text);
+            if (!parsed.storedText.equals(storedWordsText)) {
+                CustomTerms.write(getFilesDir(), parsed);
+                storedWordsText = parsed.storedText;
+            }
+            savedWordsText = text;
+            wordsInput.setError(null);
+            showWordsCount(parsed);
+            return true;
+        } catch (CustomTerms.InvalidTermsException error) {
+            wordsInput.setError(problemMessage(error.problem));
+        } catch (IOException error) {
+            wordsInput.setError(getString(R.string.custom_terms_save_failed));
+        }
+        return false;
     }
 
     private void confirmClear() {
@@ -254,8 +283,10 @@ public final class CustomTermsActivity extends AppCompatActivity {
                 .setPositiveButton(R.string.custom_terms_clear, (dialog, which) -> {
                     try {
                         CustomTerms.write(getFilesDir(), "");
-                        editor.setText("");
                         savedWordsText = "";
+                        storedWordsText = "";
+                        editor.setText("");
+                        flushWords();
                         snackbar(getString(R.string.custom_terms_cleared));
                         updateSupport();
                     } catch (IOException | CustomTerms.InvalidTermsException error) {
@@ -453,21 +484,14 @@ public final class CustomTermsActivity extends AppCompatActivity {
         updatingCorrectionsSwitch = false;
     }
 
-    private void updateValidation() {
-        try {
-            CustomTerms.Parsed parsed = CustomTerms.parse(editor.getText().toString());
-            countText.setText(whisperPromptActive
-                    ? getString(R.string.custom_terms_count_whisper,
-                            parsed.terms.size(), CustomTerms.MAX_TERMS,
-                            parsed.prompt.getBytes(StandardCharsets.UTF_8).length,
-                            CustomTerms.MAX_PROMPT_UTF8_BYTES)
-                    : getString(R.string.custom_terms_count,
-                            parsed.terms.size(), CustomTerms.MAX_TERMS));
-            saveButton.setEnabled(true);
-        } catch (CustomTerms.InvalidTermsException error) {
-            countText.setText(problemMessage(error.problem));
-            saveButton.setEnabled(false);
-        }
+    private void showWordsCount(CustomTerms.Parsed parsed) {
+        countText.setText(whisperPromptActive
+                ? getString(R.string.custom_terms_count_whisper,
+                        parsed.terms.size(), CustomTerms.MAX_TERMS,
+                        parsed.prompt.getBytes(StandardCharsets.UTF_8).length,
+                        CustomTerms.MAX_PROMPT_UTF8_BYTES)
+                : getString(R.string.custom_terms_count,
+                        parsed.terms.size(), CustomTerms.MAX_TERMS));
     }
 
     private void updateCorrectionsPausedNotice() {
@@ -508,7 +532,11 @@ public final class CustomTermsActivity extends AppCompatActivity {
             whisperPromptActive = false;
             supportText.setText(R.string.custom_terms_support_unavailable);
         }
-        updateValidation();
+        try {
+            showWordsCount(CustomTerms.parse(editor.getText().toString()));
+        } catch (CustomTerms.InvalidTermsException error) {
+            wordsInput.setError(problemMessage(error.problem));
+        }
     }
 
     private String correctionsProblemMessage(PersonalCorrections.Problem problem) {

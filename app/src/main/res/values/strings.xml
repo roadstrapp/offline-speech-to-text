@@ -270,11 +270,9 @@
     <string name="custom_terms_support_unknown">All models restore exact and close spellings afterward and fix English words that sound like a listed word; Whisper also uses the first terms as recognition hints. A word you list exactly is never changed into another listed word.</string>
     <string name="custom_terms_count">%1$d/%2$d preferred terms</string>
     <string name="custom_terms_count_whisper">%1$d/%2$d terms · first %3$d/%4$d prompt bytes</string>
-    <string name="custom_terms_save">Save</string>
     <string name="custom_terms_clear">Clear</string>
     <string name="custom_terms_clear_title">Clear custom terms?</string>
     <string name="custom_terms_clear_body">This removes the local list from the app.</string>
-    <string name="custom_terms_saved">Saved %1$d custom terms</string>
     <string name="custom_terms_cleared">Custom terms cleared</string>
     <string name="custom_terms_save_failed">Could not save custom terms</string>
     <string name="custom_terms_error_count">Use at most %1$d terms.</string>
