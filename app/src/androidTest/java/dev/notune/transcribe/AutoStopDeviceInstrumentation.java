@@ -1,7 +1,9 @@
 package dev.notune.transcribe;
 
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.Activity;
 import android.app.Instrumentation;
+import android.app.UiAutomation;
 import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
@@ -10,6 +12,7 @@ import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.ListView;
@@ -1052,11 +1055,9 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         });
         putDictionaryScreenshot(result, "preferred_words_png");
 
-        runSafelyOnMainSync(() -> current.findViewById(R.id.custom_terms_clear).performClick());
-        clickPreferredWordsClearDialog(android.R.string.cancel);
+        confirmPreferredWordsClear("android:id/button2", android.R.string.cancel);
         check(readPreferredWords(words).equals(fixedText), "canceling Clear changed preferred words");
-        runSafelyOnMainSync(() -> current.findViewById(R.id.custom_terms_clear).performClick());
-        clickPreferredWordsClearDialog(R.string.custom_terms_clear);
+        confirmPreferredWordsClear("android:id/button1", R.string.custom_terms_clear);
         check(CustomTerms.read(words.getParentFile()).terms.isEmpty(),
                 "confirming Clear did not remove the preferred words");
         runSafelyOnMainSync(() -> {
@@ -1081,20 +1082,35 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         }
     }
 
-    private void clickPreferredWordsClearDialog(int labelResource) throws TimeoutException {
-        getUiAutomation().waitForIdle(300, 5000);
+    private void confirmPreferredWordsClear(String buttonId, int labelResource) throws TimeoutException {
+        UiAutomation automation = getUiAutomation();
+        AccessibilityServiceInfo info = automation.getServiceInfo();
+        int originalFlags = info.flags;
+        info.flags |= AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+                | AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
+        automation.setServiceInfo(info);
         String label = current.getString(labelResource);
-        AccessibilityNodeInfo dialog = getUiAutomation().getRootInActiveWindow();
-        check(dialog != null, "preferred words Clear did not show a confirmation");
-        for (AccessibilityNodeInfo button : dialog.findAccessibilityNodeInfosByText(label)) {
-            if (button.isClickable() && button.getText() != null
-                    && label.equalsIgnoreCase(button.getText().toString())
-                    && button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                waitForIdleSync();
-                return;
+        String title = current.getString(R.string.custom_terms_clear_title);
+        try {
+            runSafelyOnMainSync(() -> check(current.findViewById(R.id.custom_terms_clear).performClick(),
+                    "preferred words Clear did not handle the click"));
+            automation.waitForIdle(300, 5000);
+            for (AccessibilityWindowInfo window : automation.getWindows()) {
+                AccessibilityNodeInfo root = window.getRoot();
+                if (root == null || root.findAccessibilityNodeInfosByText(title).isEmpty()) continue;
+                for (AccessibilityNodeInfo button : root.findAccessibilityNodeInfosByViewId(buttonId)) {
+                    if (button.getText() != null && label.equalsIgnoreCase(button.getText().toString())
+                            && button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                        waitForIdleSync();
+                        return;
+                    }
+                }
             }
+            throw new AssertionError("preferred words Clear confirmation is missing " + label);
+        } finally {
+            info.flags = originalFlags;
+            automation.setServiceInfo(info);
         }
-        throw new AssertionError("preferred words Clear confirmation is missing " + label);
     }
 
     private void openDictionaryFromSettings(MainActivity home) {
