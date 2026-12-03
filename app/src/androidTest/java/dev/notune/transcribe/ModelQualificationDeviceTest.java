@@ -7,6 +7,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.TextView;
 import java.io.File;
 import java.nio.file.Files;
@@ -200,6 +201,8 @@ final class ModelQualificationDeviceTest {
     }
 
     private void download(ModelDescriptor model) throws Exception {
+        // The isolated activity must stay awake while the download and model load run.
+        test.runOnMainSync(() -> models.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON));
         File file = new File(new File(directory, "models"), model.fileName);
         if (VerifiedModelProvenance.isVerified(directory, file, model)) {
             stage("hash " + model.fileName);
@@ -286,13 +289,16 @@ final class ModelQualificationDeviceTest {
     }
 
     private void awaitLoaded(String name, long deadline, String previousConfiguration) throws Exception {
+        String[] status = new String[1];
+        boolean correctPath = false;
+        String configuration = null;
         while (SystemClock.elapsedRealtime() < deadline) {
-            String[] status = new String[1];
             test.runOnMainSync(() -> status[0] = ((TextView) models.findViewById(R.id.txt_model_status)).getText().toString());
             if (status[0].startsWith("Error")) throw new AssertionError("load " + name + ": " + status[0]);
             String actualPath = loadedPath();
             String expectedPath = new File(new File(directory, "models"), name).getAbsolutePath();
-            String configuration = loadedConfiguration();
+            correctPath = expectedPath.equals(actualPath);
+            configuration = loadedConfiguration();
             ModelDescriptor descriptor = ModelCatalog.findByFileName(name);
             String detector = SpokenLanguages.needsDetector(SpokenLanguages.read(directory))
                     && descriptor.languageChoice == ModelDescriptor.Capability.SUPPORTED
@@ -300,7 +306,7 @@ final class ModelQualificationDeviceTest {
             boolean matches = configuration != null && !configuration.equals(previousConfiguration)
                     && (expectedThreads == 0 || configuration.contains(";threads=" + expectedThreads + ";"))
                     && configuration.endsWith(";detector=" + detector);
-            if (status[0].startsWith("Ready") && expectedPath.equals(actualPath) && matches) {
+            if (status[0].startsWith("Ready") && correctPath && matches) {
                 check(new String(Files.readAllBytes(new File(directory, "active_model").toPath()), StandardCharsets.UTF_8).trim().equals(name), "selection marker mismatch");
                 selectedName = name;
                 report.put("loaded_path_" + name, actualPath);
@@ -309,6 +315,9 @@ final class ModelQualificationDeviceTest {
             }
             SystemClock.sleep(100);
         }
+        report.put("load_timeout_status", status[0]);
+        report.put("load_timeout_expected_path", correctPath);
+        report.put("load_timeout_configuration", configuration);
         throw new AssertionError("load timeout (not proof of unsupported model): " + name);
     }
 
