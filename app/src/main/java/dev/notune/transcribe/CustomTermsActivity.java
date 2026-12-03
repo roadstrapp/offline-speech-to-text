@@ -261,7 +261,7 @@ public final class CustomTermsActivity extends AppCompatActivity {
         try {
             CustomTerms.Parsed parsed = CustomTerms.parse(text);
             if (!parsed.storedText.equals(storedWordsText)) {
-                CustomTerms.write(getFilesDir(), parsed);
+                CustomTerms.writeParsed(getFilesDir(), parsed);
                 storedWordsText = parsed.storedText;
             }
             savedWordsText = text;

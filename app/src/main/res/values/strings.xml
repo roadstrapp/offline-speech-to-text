@@ -274,7 +274,7 @@
     <string name="custom_terms_clear_title">Clear custom terms?</string>
     <string name="custom_terms_clear_body">This removes the local list from the app.</string>
     <string name="custom_terms_cleared">Custom terms cleared</string>
-    <string name="custom_terms_save_failed">Could not save custom terms</string>
+    <string name="custom_terms_save_failed">Could not save preferred words.</string>
     <string name="custom_terms_error_count">Use at most %1$d terms.</string>
     <string name="custom_terms_error_length">Each term must be at most %1$d characters.</string>
     <string name="custom_terms_error_special">Whisper special-token syntax is not allowed.</string>
@@ -368,7 +368,7 @@
     <string name="source_link">Source</string>
     <string name="license_link">Licenses</string>
     <string name="about_version">Version %1$s (%2$d) · App source MIT · Default model CC BY 4.0</string>
-    <string name="custom_terms_load_failed">The saved dictionary could not be loaded. It stays unchanged until you save or clear it.</string>
+    <string name="custom_terms_load_failed">The saved list could not be read. Edit or clear it to start again.</string>
 
 <string name="no_model_short">No speech model installed. Open Offline Voice Input to add one.</string>
 <string name="voice_listening">Listening… (tap to stop)</string>

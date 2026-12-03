@@ -26,6 +26,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /** Release-APK checks using isolated fixtures for app data. */
 public final class AutoStopDeviceInstrumentation extends Instrumentation {
@@ -1080,7 +1081,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         }
     }
 
-    private void clickPreferredWordsClearDialog(int labelResource) {
+    private void clickPreferredWordsClearDialog(int labelResource) throws TimeoutException {
         getUiAutomation().waitForIdle(300, 5000);
         String label = current.getString(labelResource);
         AccessibilityNodeInfo dialog = getUiAutomation().getRootInActiveWindow();
