@@ -296,6 +296,26 @@ public class VoiceRecognitionService extends RecognitionService {
     }
 
     /**
+     * Caller audio only: this many milliseconds at the start of the supplied audio come from
+     * the caller's previous request for the same recording. They are never transcribed into this
+     * result; they only show whether its first word continues a sentence. Clamped to 5000.
+     * Send it only to a build whose service declares the meta-data
+     * {@code app.offlinespeechtotext.capability.CALLER_AUDIO_CONTEXT_EDGES}.
+     */
+    public static final String EXTRA_LEADING_CONTEXT_MS =
+            "app.offlinespeechtotext.extra.LEADING_CONTEXT_MS";
+
+    /**
+     * Caller audio only: this many milliseconds at the end of the supplied audio come from the
+     * caller's next request for the same recording. They are never transcribed into this result;
+     * they only show whether its last words end a sentence. Close the descriptor after writing
+     * the complete request including its context. An interrupted framed request returns an
+     * audio error. Clamped to 8000.
+     */
+    public static final String EXTRA_TRAILING_CONTEXT_MS =
+            "app.offlinespeechtotext.extra.TRAILING_CONTEXT_MS";
+
+    /**
      * Transcribes audio the caller captured itself, read from
      * {@link RecognizerIntent#EXTRA_AUDIO_SOURCE}, instead of opening the microphone here.
      *
@@ -315,26 +335,8 @@ public class VoiceRecognitionService extends RecognitionService {
      * <p>The caller owns the endpoint on this path: the utterance ends when it closes the
      * descriptor or calls {@code stopListening}, never on a pause. Trailing-silence endpointing is
      * a microphone-mode heuristic, and applying it to supplied audio would truncate any recording
-     * that contains one.
+     * that contains one. Requests with declared edge context require the complete stream and EOF.
      */
-    /**
-     * Caller audio only: this many milliseconds at the start of the supplied audio come from
-     * the caller's previous request for the same recording. They are never transcribed into this
-     * result; they only show whether its first word continues a sentence. Clamped to 5000.
-     */
-    public static final String EXTRA_LEADING_CONTEXT_MS =
-            "app.offlinespeechtotext.extra.LEADING_CONTEXT_MS";
-
-    /**
-     * Caller audio only: this many milliseconds at the end of the supplied audio come from the
-     * caller's next request for the same recording. They are never transcribed into this result;
-     * they only show whether its last words end a sentence. Honored when the caller closes the
-     * descriptor; after {@code stopListening} or the no-data limit they are transcribed as
-     * ordinary audio. Clamped to 8000.
-     */
-    public static final String EXTRA_TRAILING_CONTEXT_MS =
-            "app.offlinespeechtotext.extra.TRAILING_CONTEXT_MS";
-
     private void startListeningFromCallerAudio(Intent recognizerIntent, Callback callback,
             ParcelFileDescriptor callerAudio, NativeCallbacks target, String biasingWords) {
         attributeSessionToCaller(callback);

@@ -163,6 +163,18 @@ Pending PCM is bounded to two minutes (about 7.7 MB), with backpressure when dec
 
 OSTT shows no notification and holds no wake lock for a recognition request; it works while the caller's `SpeechRecognizer` is connected. The caller owns the capture, so the caller runs the microphone foreground service described under [Lifecycle and result safety](#lifecycle-and-result-safety) when a session continues with the screen off. Hold a partial wake lock from `startListening` until `onResults` or `onError`, not only until the writer closes, or the device can suspend before the last window is decoded.
 
+### Requests that are parts of one recording
+
+A caller that splits one recording into several requests can let OSTT see a little audio on each side of every cut, so a sentence that runs across a cut does not come back with a full stop before it and a capital after it. Declare the context in milliseconds with `app.offlinespeechtotext.extra.LEADING_CONTEXT_MS` (at most 5000) and `app.offlinespeechtotext.extra.TRAILING_CONTEXT_MS` (at most 8000), then write exactly that much audio before and after the request's own audio and close the descriptor. Fill a side with zeros when no neighbouring audio exists. Context is never transcribed into the result: OSTT decodes a short stretch across each cut and only removes a final full stop (or turns it into a comma) and lowers the first word's capital when that probe shows the same words continuing without a sentence mark. With 3000 ms leading and 2000 ms trailing context, the two requests that meet at a cut decode the same audio there. Close the descriptor only after writing the complete frame. A context request that ends without EOF returns an audio error. Callers must also discard any result for a short write, since an early EOF cannot identify how much of the final context was transmitted.
+
+Send the extras only to a build whose service declares the capability; an older build transcribes the context as speech:
+
+```xml
+<meta-data
+    android:name="app.offlinespeechtotext.capability.CALLER_AUDIO_CONTEXT_EDGES"
+    android:value="1" />
+```
+
 ### Caller-audio completion and errors
 
 #### Concurrency and busy answers

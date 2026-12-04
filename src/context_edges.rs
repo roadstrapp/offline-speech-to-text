@@ -24,11 +24,14 @@ const SAMPLES_PER_MS: usize = 16;
 /// The longest context accepted on either side; longer declarations are clamped.
 pub(crate) const MAX_LEADING_CONTEXT_MS: usize = 5_000;
 pub(crate) const MAX_TRAILING_CONTEXT_MS: usize = 8_000;
-/// The request's own audio a probe repeats next to the trailing context.
-const TRAILING_PROBE_OWN_SAMPLES: usize = 3 * 16_000;
-/// The request's own audio a leading probe may include: up to this much speech.
-const LEADING_PROBE_SPEECH_SAMPLES: usize = 2 * 16_000;
-const HEAD_SAMPLES: usize = 8 * 16_000;
+/// Audio before a cut that a probe decodes: the request's own end, or the leading context.
+const PROBE_BEFORE_CUT: usize = 3 * 16_000;
+/// Audio after a cut that a probe decodes: the trailing context, or the request's own start.
+/// With a caller that declares 3 s leading and 2 s trailing context, both requests that
+/// meet at one cut decode the very same samples, so they cannot disagree about it.
+const PROBE_AFTER_CUT: usize = 2 * 16_000;
+/// A longer pause provides too little evidence to overwrite the original boundary.
+const MAX_PROBE_PAUSE: usize = 650 * SAMPLES_PER_MS;
 
 /// Splits a caller's stream into leading context, the request's own audio and
 /// trailing context, and keeps what the probes need.
@@ -42,17 +45,25 @@ pub(crate) struct EdgeAudio {
     leading: Vec<f32>,
     /// The start of the request's own audio.
     head: Vec<f32>,
+    /// The end of the request's own audio so far.
+    tail: VecDeque<f32>,
     held: VecDeque<f32>,
     /// Set when the caller closed its input: the held samples were its trailing context.
-    trailing: Vec<f32>,
+    closed: bool,
 }
 
 impl EdgeAudio {
     pub(crate) fn new(leading_ms: usize, trailing_ms: usize) -> Self {
+        let leading_wanted = leading_ms.min(MAX_LEADING_CONTEXT_MS) * SAMPLES_PER_MS;
+        let trailing_wanted = trailing_ms.min(MAX_TRAILING_CONTEXT_MS) * SAMPLES_PER_MS;
         Self {
-            leading_wanted: leading_ms.min(MAX_LEADING_CONTEXT_MS) * SAMPLES_PER_MS,
-            trailing_wanted: trailing_ms.min(MAX_TRAILING_CONTEXT_MS) * SAMPLES_PER_MS,
-            ..Self::default()
+            leading_wanted,
+            trailing_wanted,
+            leading: Vec::with_capacity(leading_wanted),
+            head: Vec::with_capacity(if leading_wanted == 0 { 0 } else { PROBE_AFTER_CUT }),
+            tail: VecDeque::with_capacity(if trailing_wanted == 0 { 0 } else { PROBE_BEFORE_CUT }),
+            held: VecDeque::with_capacity(trailing_wanted),
+            closed: false,
         }
     }
 
@@ -69,69 +80,108 @@ impl EdgeAudio {
         if self.trailing_wanted == 0 {
             own.extend_from_slice(samples);
         } else {
-            self.held.extend(samples);
-            let ready = self.held.len().saturating_sub(self.trailing_wanted);
-            own.extend(self.held.drain(..ready));
+            let ready = (self.held.len() + samples.len()).saturating_sub(self.trailing_wanted);
+            let buffered_ready = ready.min(self.held.len());
+            own.reserve(ready);
+            for _ in 0..buffered_ready {
+                own.push(std::mem::take(self.held.front_mut().unwrap()));
+                self.held.pop_front();
+            }
+            let incoming_ready = ready - buffered_ready;
+            own.extend_from_slice(&samples[..incoming_ready]);
+            self.held.extend(&samples[incoming_ready..]);
         }
-        let room = HEAD_SAMPLES - self.head.len();
-        let added = &own[first_own..];
-        self.head.extend_from_slice(&added[..room.min(added.len())]);
+        self.keep_own(&own[first_own..]);
     }
 
     /// The caller closed its input: what is held back is exactly its trailing context.
-    pub(crate) fn close(&mut self) {
-        self.trailing = self.held.drain(..).collect();
+    pub(crate) fn close(&mut self) -> bool {
+        self.closed = self.leading.len() == self.leading_wanted && self.held.len() == self.trailing_wanted;
+        self.closed
     }
 
-    /// The input ended without the caller closing it (Stop, no data, safety limit).
-    /// The held samples may be speech the caller meant to be transcribed; they are
-    /// returned to the request and no trailing edge is settled.
-    pub(crate) fn release_held(&mut self) -> Vec<f32> {
-        let held: Vec<f32> = self.held.drain(..).collect();
-        self.head.extend_from_slice(&held[..(HEAD_SAMPLES - self.head.len()).min(held.len())]);
-        held
+    fn keep_own(&mut self, added: &[f32]) {
+        if self.leading_wanted > 0 {
+            let room = PROBE_AFTER_CUT - self.head.len();
+            self.head.extend_from_slice(&added[..room.min(added.len())]);
+        }
+        if self.trailing_wanted > 0 {
+            let kept = &added[added.len().saturating_sub(PROBE_BEFORE_CUT)..];
+            let excess = (self.tail.len() + kept.len()).saturating_sub(PROBE_BEFORE_CUT);
+            for _ in 0..excess {
+                *self.tail.front_mut().unwrap() = 0.0;
+                self.tail.pop_front();
+            }
+            self.tail.extend(kept);
+        }
     }
 
-    /// The complete leading context and the request's first words, if declared.
+    /// The end of the leading context and the start of the request's own audio, if
+    /// both hold speech.
     pub(crate) fn leading_probe(&self) -> Option<Vec<f32>> {
-        if self.leading_wanted == 0
-            || self.leading.len() < self.leading_wanted
-            || self.head.is_empty()
-            || is_digital_silence(&self.leading)
-        {
+        if self.leading_wanted == 0 || self.leading.len() < self.leading_wanted {
             return None;
         }
-        let speech = crate::endpoint::speech_range(&self.head);
-        if speech.is_empty() {
-            return None;
-        }
-        let end = (speech.start + LEADING_PROBE_SPEECH_SAMPLES).min(self.head.len());
-        let mut probe = self.leading.clone();
-        probe.extend_from_slice(&self.head[..end]);
-        Some(probe)
+        let before = &self.leading[self.leading.len().saturating_sub(PROBE_BEFORE_CUT)..];
+        probe_across(before, &self.head)
     }
 
-    /// The end of the request's own audio and the trailing context, if the caller
-    /// closed its input after supplying some.
-    pub(crate) fn trailing_probe(&self, own_end: &[f32]) -> Option<Vec<f32>> {
-        if self.trailing.is_empty() || own_end.is_empty() || is_digital_silence(&self.trailing) {
+    /// The end of the request's own audio and the start of the trailing context, if
+    /// the caller closed its input after supplying some and both hold speech.
+    pub(crate) fn trailing_probe(&mut self) -> Option<Vec<f32>> {
+        if !self.closed {
             return None;
         }
-        let own = &own_end[own_end.len().saturating_sub(TRAILING_PROBE_OWN_SAMPLES)..];
-        let mut probe = own.to_vec();
-        probe.extend_from_slice(&self.trailing);
-        Some(probe)
+        let before = self.tail.make_contiguous();
+        let after = self.held.make_contiguous();
+        probe_across(before, &after[..after.len().min(PROBE_AFTER_CUT)])
     }
 }
 
+impl Drop for EdgeAudio {
+    fn drop(&mut self) {
+        self.leading.fill(0.0);
+        self.head.fill(0.0);
+        self.tail.iter_mut().for_each(|sample| *sample = 0.0);
+        self.held.iter_mut().for_each(|sample| *sample = 0.0);
+    }
+}
+
+/// A probe across a cut. Without speech on both sides it could only show words that
+/// are not the request's own, or cost a decode for nothing.
+fn probe_across(before: &[f32], after: &[f32]) -> Option<Vec<f32>> {
+    if !can_probe_across(before, after) {
+        return None;
+    }
+    let mut probe = Vec::with_capacity(
+        before.len() + after.len() + crate::audio_finalization::final_decode_silence_samples(),
+    );
+    probe.extend_from_slice(before);
+    probe.extend_from_slice(after);
+    Some(probe)
+}
+
+pub(crate) fn can_probe_across(before: &[f32], after: &[f32]) -> bool {
+    if is_digital_silence(before) || is_digital_silence(after) {
+        return false;
+    }
+    let Some(left) = crate::endpoint::voiced_range(before) else {
+        return false;
+    };
+    let Some(right) = crate::endpoint::voiced_range(after) else {
+        return false;
+    };
+    before.len() - left.end + right.start <= MAX_PROBE_PAUSE
+}
+
 /// Context a caller filled with zeros because no neighbouring audio exists (the
-/// first request, or the last one after Stop). Decoding it could only cost time.
+/// first request, or the last one after Stop). Also true for no samples at all.
 fn is_digital_silence(samples: &[f32]) -> bool {
     samples.iter().all(|sample| sample.abs() < 2.0 / 32_768.0)
 }
 
-/// Marks that end a sentence. A probe with one of these after the edge word confirms
-/// a real boundary.
+/// Marks that end a sentence. A probe with one of these between the edge words
+/// confirms a real boundary.
 fn is_sentence_mark(character: char) -> bool {
     matches!(
         character,
@@ -143,6 +193,16 @@ fn is_sentence_mark(character: char) -> bool {
 struct Word<'a> {
     raw: &'a str,
     normalized: String,
+    /// Byte range of `raw` in the text it came from.
+    start: usize,
+    end: usize,
+}
+
+impl Word<'_> {
+    /// Where the word's letters end, before any trailing punctuation.
+    fn letters_end(&self) -> usize {
+        self.end - trailing_marks(self.raw).len()
+    }
 }
 
 fn words(text: &str) -> Vec<Word<'_>> {
@@ -153,7 +213,8 @@ fn words(text: &str) -> Vec<Word<'_>> {
                 .filter(|character| character.is_alphanumeric())
                 .flat_map(char::to_lowercase)
                 .collect();
-            (!normalized.is_empty()).then_some(Word { raw, normalized })
+            let start = raw.as_ptr() as usize - text.as_ptr() as usize;
+            (!normalized.is_empty()).then_some(Word { raw, normalized, start, end: start + raw.len() })
         })
         .collect()
 }
@@ -168,33 +229,24 @@ fn trailing_marks(raw: &str) -> &str {
     &raw[end..]
 }
 
-/// The only start index where `needle` occurs in `haystack`, if exactly one.
-/// `last_may_be_prefix` lets the final needle word be cut short, as a word split by
-/// the caller's audio boundary can be; `first_may_be_suffix` is the leading-edge twin.
-fn unique_match(
-    haystack: &[Word<'_>],
-    needle: &[Word<'_>],
-    first_may_be_suffix: bool,
-    last_may_be_prefix: bool,
-) -> Option<usize> {
+/// Everything between two probe words that is not a letter of either: marks, spaces
+/// and tokens with no letters, such as the `!` in `non ! puis`.
+fn between<'a>(probe: &'a str, before: &Word<'_>, after: &Word<'_>) -> &'a str {
+    &probe[before.letters_end()..after.start]
+}
+
+/// The only start index where `needle` occurs word for word in `haystack`, if
+/// exactly one.
+fn unique_match(haystack: &[Word<'_>], needle: &[Word<'_>]) -> Option<usize> {
     if needle.is_empty() || haystack.len() < needle.len() {
         return None;
     }
-    let last = needle.len() - 1;
     let mut found = None;
     for start in 0..=haystack.len() - needle.len() {
-        let matched = needle.iter().enumerate().all(|(offset, word)| {
-            let candidate = &haystack[start + offset].normalized;
-            candidate == &word.normalized
-                || (offset == last
-                    && last_may_be_prefix
-                    && word.normalized.chars().count() >= 2
-                    && candidate.starts_with(word.normalized.as_str()))
-                || (offset == 0
-                    && first_may_be_suffix
-                    && word.normalized.chars().count() >= 2
-                    && candidate.ends_with(word.normalized.as_str()))
-        });
+        let matched = needle
+            .iter()
+            .zip(&haystack[start..])
+            .all(|(word, candidate)| candidate.normalized == word.normalized);
         if matched {
             if found.is_some() {
                 return None;
@@ -205,34 +257,60 @@ fn unique_match(
     found
 }
 
+/// The request's words, when `text` ends in one full stop right after its last word:
+/// not an ellipsis, not a mark standing apart, and not a dotted abbreviation or
+/// identifier such as `U.S.` or `example.com.`.
+fn trailing_stop_words(text: &str) -> Option<Vec<Word<'_>>> {
+    let own = words(text);
+    let last = own.last().filter(|_| own.len() >= EDGE_WORDS)?;
+    let single_stop = trailing_marks(last.raw) == "." && !last.raw[..last.raw.len() - 1].contains('.');
+    (last.end == text.len() && single_stop).then_some(own)
+}
+
+/// The request's words, when `text` starts with a plainly capitalized ordinary word
+/// (`Final`, not `APK`, not quoted or bracketed) whose lowercase keeps its byte length.
+fn leading_capital_words(text: &str) -> Option<Vec<Word<'_>>> {
+    let own = words(text);
+    let first = own.first().filter(|_| own.len() >= EDGE_WORDS)?;
+    let initial = first.raw.chars().next()?;
+    let mut lower = initial.to_lowercase();
+    let lowered = lower.next()?;
+    let plain = first.start == 0
+        && initial.is_uppercase()
+        && first.raw.chars().filter(|c| c.is_uppercase()).count() == 1
+        && lower.next().is_none()
+        && lowered.len_utf8() == initial.len_utf8();
+    plain.then_some(own)
+}
+
+/// Whether `settle_trailing_edge` could change `text`, before any probe is decoded.
+pub(crate) fn may_settle_trailing_edge(text: &str) -> bool {
+    trailing_stop_words(text.trim_end()).is_some()
+}
+
+/// Whether `settle_leading_edge` could change `text`, before any probe is decoded.
+pub(crate) fn may_settle_leading_edge(text: &str) -> bool {
+    leading_capital_words(text.trim_start()).is_some()
+}
+
 /// Removes a full stop that ends `text` only because the request's audio ended there.
 /// `probe` was decoded from the end of the request's own audio plus the caller's
 /// trailing context.
 pub(crate) fn settle_trailing_edge(text: &str, probe: &str) -> Option<String> {
     let text = text.trim_end();
-    let own = words(text);
-    if own.len() < EDGE_WORDS {
-        return None;
-    }
-    let last = own.last()?;
-    // Exactly one full stop: not an ellipsis, and not a dotted abbreviation or
-    // identifier such as `U.S.` or `example.com.`.
-    if trailing_marks(last.raw) != "." || last.raw[..last.raw.len() - 1].contains('.') {
-        return None;
-    }
+    let own = trailing_stop_words(text)?;
     let probe_words = words(probe);
-    let edge = &own[own.len() - EDGE_WORDS..];
-    let start = unique_match(&probe_words, edge, false, true)?;
+    let start = unique_match(&probe_words, &own[own.len() - EDGE_WORDS..])?;
     let probe_last = &probe_words[start + EDGE_WORDS - 1];
     // Nothing follows in the probe: it cannot show the sentence continuing.
-    probe_words.get(start + EDGE_WORDS)?;
-    let probe_marks = trailing_marks(probe_last.raw);
-    if probe_marks.chars().any(is_sentence_mark) {
+    let next = probe_words.get(start + EDGE_WORDS)?;
+    let gap = between(probe, probe_last, next);
+    if gap.chars().any(is_sentence_mark) {
         return None;
     }
     let mut settled = text[..text.len() - 1].to_owned();
     // A comma the model placed with the following words in view is kept.
-    if probe_marks == "," && last.normalized == probe_last.normalized {
+    if gap.trim() == "," {
         settled.push(',');
     }
     Some(settled)
@@ -243,50 +321,24 @@ pub(crate) fn settle_trailing_edge(text: &str, probe: &str) -> Option<String> {
 /// request's own audio.
 pub(crate) fn settle_leading_edge(text: &str, probe: &str) -> Option<String> {
     let text = text.trim_start();
-    let own = words(text);
-    if own.len() < EDGE_WORDS {
-        return None;
-    }
-    let first = &own[0];
-    // Only a word that is plainly a capitalized ordinary word: `Final`, not `APK`,
-    // not a quoted or bracketed opening.
-    let mut letters = first.raw.chars();
-    let initial = letters.next()?;
-    if !initial.is_uppercase() || first.raw.chars().filter(|c| c.is_uppercase()).count() != 1 {
-        return None;
-    }
+    let own = leading_capital_words(text)?;
     let probe_words = words(probe);
-    let start = unique_match(&probe_words, &own[..EDGE_WORDS], true, false)?;
-    if start == 0 {
-        return None;
-    }
-    if trailing_marks(probe_words[start - 1].raw)
-        .chars()
-        .any(is_sentence_mark)
-    {
-        return None;
-    }
+    let start = unique_match(&probe_words, &own[..EDGE_WORDS])?;
+    let previous = probe_words.get(start.checked_sub(1)?)?;
     let probe_first = &probe_words[start];
-    // The probe must show this very word in lowercase. A proper noun stays capitalized
-    // there too, and a split word gives no evidence about its own case.
-    if probe_first.normalized != first.normalized
-        || !probe_first
-            .raw
-            .chars()
-            .find(|c| c.is_alphabetic())
-            .is_some_and(char::is_lowercase)
-    {
+    if between(probe, previous, probe_first).chars().any(is_sentence_mark) {
         return None;
     }
-    let mut lower = initial.to_lowercase();
-    let lowered = lower.next()?;
-    if lower.next().is_some() || lowered.len_utf8() != initial.len_utf8() {
-        // Keep byte offsets of the assembled text unchanged.
-        return None;
-    }
+    let initial = text.chars().next()?;
     let mut settled = String::with_capacity(text.len());
-    settled.push(lowered);
+    settled.extend(initial.to_lowercase());
     settled.push_str(&text[initial.len_utf8()..]);
+    // The probe must show this very word written as it will now read. A proper noun
+    // stays capitalized there, and `iOS` must not become `ios`.
+    let letters = |word: &str| -> String { word.chars().filter(|c| c.is_alphanumeric()).collect() };
+    if letters(probe_first.raw) != letters(&settled[..own[0].end]) {
+        return None;
+    }
     Some(settled)
 }
 
@@ -312,6 +364,17 @@ mod tests {
             settle_trailing_edge("Did we take it?", "we take it? Then we left"),
             None
         );
+        // A mark set apart by a space, as French writes it, still ends the sentence.
+        assert_eq!(settle_trailing_edge("Elle a dit non.", "a dit non ! Puis elle"), None);
+        assert_eq!(settle_trailing_edge("Elle a dit non.", "a dit non . puis elle"), None);
+    }
+
+    #[test]
+    fn a_stop_that_does_not_end_the_last_word_is_left_alone() {
+        assert_eq!(settle_trailing_edge("We decided to take the. .", "to take the final one"), None);
+        assert_eq!(settle_trailing_edge("We decided to take the. —", "to take the final one"), None);
+        assert!(!may_settle_trailing_edge("We decided to take the. ."));
+        assert!(may_settle_trailing_edge("We decided to take the. "));
     }
 
     #[test]
@@ -323,10 +386,12 @@ mod tests {
     }
 
     #[test]
-    fn a_word_cut_by_the_boundary_still_matches_its_continuation() {
+    fn only_the_same_words_count_as_a_match() {
+        // `car` is not `cargo`: the probe may have heard a different sentence.
+        assert_eq!(settle_trailing_edge("I bought a car.", "bought a cargo of fruit"), None);
         assert_eq!(
             settle_trailing_edge("We walked to the fro.", "walked to the front desk before lunch"),
-            Some("We walked to the fro".to_owned())
+            None
         );
     }
 
@@ -369,11 +434,20 @@ mod tests {
             None
         );
         assert_eq!(
+            settle_leading_edge("Puis elle est partie.", "dit non ! puis elle est"),
+            None
+        );
+        assert_eq!(
             settle_leading_edge("Alice joined later.", "met with Alice joined later"),
             None
         );
         assert_eq!(settle_leading_edge("APK builds are ready.", "the APK builds are"), None);
         assert_eq!(settle_leading_edge("I think so.", "and I think so"), None);
+        // The probe's spelling must be what the lowered word would read.
+        assert_eq!(settle_leading_edge("Ios builds are ready.", "the iOS builds are"), None);
+        assert_eq!(settle_leading_edge("« Final checklist", "take the « final checklist"), None);
+        assert!(!may_settle_leading_edge("APK builds"));
+        assert!(may_settle_leading_edge(" Final checklist"));
     }
 
     #[test]
@@ -405,6 +479,71 @@ mod tests {
         (from..to).map(|i| i as f32).collect()
     }
 
+    /// Syllable-like bursts over quiet room tone.
+    fn speech(len: usize) -> Vec<f32> {
+        (0..len)
+            .map(|i| {
+                let level = if (i / 3_200) % 2 == 0 { 0.3 } else { 0.001 };
+                if (i / 16) % 2 == 0 { level } else { -level }
+            })
+            .collect()
+    }
+
+    fn room_tone(len: usize) -> Vec<f32> {
+        (0..len).map(|i| if (i / 16) % 2 == 0 { 0.001 } else { -0.001 }).collect()
+    }
+
+    /// The request `from..to` of `recording`, framed as a caller with 3 s leading and
+    /// 2 s trailing context frames it: zeros where no neighbouring audio exists.
+    fn framed(recording: &[f32], from: usize, to: usize) -> EdgeAudio {
+        let lead = 3_000 * SAMPLES_PER_MS;
+        let trail = 2_000 * SAMPLES_PER_MS;
+        let mut stream = vec![0.0; lead.saturating_sub(from)];
+        stream.extend_from_slice(&recording[from.saturating_sub(lead)..(to + trail).min(recording.len())]);
+        stream.resize(lead + (to - from) + trail, 0.0);
+        let mut edges = EdgeAudio::new(3_000, 2_000);
+        let mut own = Vec::new();
+        edges.admit(&stream, &mut own);
+        assert!(edges.close());
+        assert_eq!(own, recording[from..to]);
+        edges
+    }
+
+    #[test]
+    fn both_requests_at_one_cut_probe_the_same_audio() {
+        let recording = speech(30 * 16_000);
+        let cut = 14 * 16_000;
+        let mut earlier = framed(&recording, 0, cut);
+        let mut later = framed(&recording, cut, recording.len());
+        let across = recording[cut - PROBE_BEFORE_CUT..cut + PROBE_AFTER_CUT].to_vec();
+        assert_eq!(earlier.trailing_probe(), Some(across.clone()));
+        assert_eq!(later.leading_probe(), Some(across));
+        assert!(earlier.leading_probe().is_none(), "the first request has nothing before it");
+        assert!(later.trailing_probe().is_none(), "the last request has nothing after it");
+    }
+
+    #[test]
+    fn a_side_of_the_cut_without_speech_is_not_probed() {
+        let cut = 14 * 16_000;
+        let mut recording = speech(cut - PROBE_BEFORE_CUT);
+        recording.extend(room_tone(PROBE_BEFORE_CUT));
+        recording.extend(speech(10 * 16_000));
+        let mut earlier = framed(&recording, 0, cut);
+        assert!(earlier.trailing_probe().is_none());
+        let later = framed(&recording, cut, recording.len());
+        assert!(later.leading_probe().is_none());
+    }
+
+    #[test]
+    fn a_long_pause_preserves_the_original_punctuation() {
+        let mut before = speech(16_000);
+        let after = speech(16_000);
+        before.extend(room_tone(8_000));
+        assert!(can_probe_across(&before, &after));
+        before.extend(room_tone(8_000));
+        assert!(!can_probe_across(&before, &after));
+    }
+
     #[test]
     fn context_samples_never_reach_the_request_in_any_read_pattern() {
         let lead = 1_000 * SAMPLES_PER_MS;
@@ -417,23 +556,28 @@ mod tests {
             for piece in stream.chunks(read) {
                 edges.admit(piece, &mut own);
             }
-            edges.close();
+            assert!(edges.close());
             assert_eq!(own, stream[lead..total - trail], "read size {read}");
             assert_eq!(edges.leading, stream[..lead]);
-            assert_eq!(edges.trailing, stream[total - trail..]);
-            assert_eq!(edges.head, stream[lead..lead + HEAD_SAMPLES]);
+            assert!(edges.held.iter().eq(&stream[total - trail..]));
+            assert_eq!(edges.head, stream[lead..lead + PROBE_AFTER_CUT]);
+            assert!(edges.tail.iter().eq(&stream[total - trail - PROBE_BEFORE_CUT..total - trail]));
         }
     }
 
     #[test]
-    fn an_input_not_closed_by_the_caller_keeps_every_held_sample() {
+    fn declared_trailing_context_requires_a_complete_frame_and_eof() {
         let stream = ramp(0, 5 * 16_000);
         let mut edges = EdgeAudio::new(0, 2_000);
         let mut own = Vec::new();
         edges.admit(&stream, &mut own);
-        own.extend(edges.release_held());
-        assert_eq!(own, stream);
-        assert!(edges.trailing_probe(&own).is_none());
+        assert_eq!(own, stream[..3 * 16_000]);
+        assert!(edges.trailing_probe().is_none());
+        let mut truncated = EdgeAudio::new(1_000, 2_000);
+        own.clear();
+        truncated.admit(&stream[..2 * 16_000], &mut own);
+        assert!(!truncated.close());
+        assert!(own.is_empty());
     }
 
     #[test]
@@ -443,10 +587,10 @@ mod tests {
         assert!(!edges.is_active());
         let mut own = Vec::new();
         edges.admit(&stream, &mut own);
-        edges.close();
+        assert!(edges.close());
         assert_eq!(own, stream);
         assert!(edges.leading_probe().is_none());
-        assert!(edges.trailing_probe(&own).is_none());
+        assert!(edges.trailing_probe().is_none());
         let clamped = EdgeAudio::new(60_000, 60_000);
         assert_eq!(clamped.leading_wanted, MAX_LEADING_CONTEXT_MS * SAMPLES_PER_MS);
         assert_eq!(clamped.trailing_wanted, MAX_TRAILING_CONTEXT_MS * SAMPLES_PER_MS);
@@ -456,37 +600,17 @@ mod tests {
     fn zero_filled_context_is_not_probed() {
         let lead = 3_000 * SAMPLES_PER_MS;
         let trail = 2_000 * SAMPLES_PER_MS;
-        let speech: Vec<f32> = (0..12 * 16_000).map(|i| if (i / 160) % 2 == 0 { 0.3 } else { -0.3 }).collect();
+        let speech = speech(12 * 16_000);
         let mut stream = vec![0.0; lead];
         stream.extend_from_slice(&speech);
         stream.extend(std::iter::repeat_n(0.0, trail));
         let mut edges = EdgeAudio::new(3_000, 2_000);
         let mut own = Vec::new();
         edges.admit(&stream, &mut own);
-        edges.close();
+        assert!(edges.close());
         assert_eq!(own, speech);
         assert!(edges.leading_probe().is_none());
-        assert!(edges.trailing_probe(&own).is_none());
-    }
-
-    #[test]
-    fn probes_span_each_cut() {
-        let lead = 3_000 * SAMPLES_PER_MS;
-        let trail = 2_000 * SAMPLES_PER_MS;
-        let mut stream = vec![0.0; lead + 12 * 16_000 + trail];
-        for (i, sample) in stream.iter_mut().enumerate() {
-            *sample = if (i / 160) % 2 == 0 { 0.3 } else { -0.3 };
-        }
-        let mut edges = EdgeAudio::new(3_000, 2_000);
-        let mut own = Vec::new();
-        edges.admit(&stream, &mut own);
-        edges.close();
-        let leading = edges.leading_probe().unwrap();
-        assert_eq!(leading[..lead], stream[..lead]);
-        assert_eq!(leading.len(), lead + LEADING_PROBE_SPEECH_SAMPLES);
-        let trailing = edges.trailing_probe(&own).unwrap();
-        assert_eq!(trailing.len(), TRAILING_PROBE_OWN_SAMPLES + trail);
-        assert_eq!(trailing[..], stream[stream.len() - TRAILING_PROBE_OWN_SAMPLES - trail..]);
+        assert!(edges.trailing_probe().is_none());
     }
 
     #[test]

@@ -43,6 +43,32 @@ const MIN_TRIM: usize = 2 * 16_000;
 /// stands out. Empty if the recording is digital silence only; the whole
 /// recording if no speech is found (very quiet speech is left to the model).
 pub fn speech_range(samples: &[f32]) -> std::ops::Range<usize> {
+    match voiced_frames(samples) {
+        None => 0..0,
+        Some(None) => 0..samples.len(),
+        Some(Some((first, last))) => {
+            let mut start = (first * FRAME).saturating_sub(TRIM_MARGIN);
+            let mut end = (last * FRAME + TRIM_MARGIN).min(samples.len());
+            if start < MIN_TRIM {
+                start = 0;
+            }
+            if samples.len() - end < MIN_TRIM {
+                end = samples.len();
+            }
+            start..end
+        }
+    }
+}
+
+/// The sample range of voiced runs, without the padding used for trimming.
+pub fn voiced_range(samples: &[f32]) -> Option<std::ops::Range<usize>> {
+    let (first, last) = voiced_frames(samples).flatten()?;
+    Some(first * FRAME..(last * FRAME).min(samples.len()))
+}
+
+/// The first and end frame of speech: `None` for digital silence only, `Some(None)`
+/// when nothing stands out from the floor.
+fn voiced_frames(samples: &[f32]) -> Option<Option<(usize, usize)>> {
     let mut prev: Option<f32> = None;
     let smoothed: Vec<Option<f32>> = samples
         .chunks(FRAME)
@@ -61,7 +87,7 @@ pub fn speech_range(samples: &[f32]) -> std::ops::Range<usize> {
 
     let mut live: Vec<f32> = smoothed.iter().flatten().copied().collect();
     if live.is_empty() {
-        return 0..0;
+        return None;
     }
     live.sort_by(|a, b| a.total_cmp(b));
     let floor = if smoothed.iter().any(Option::is_none) {
@@ -79,18 +105,7 @@ pub fn speech_range(samples: &[f32]) -> std::ops::Range<usize> {
             last = i + 1;
         }
     }
-    let Some(first) = first else {
-        return 0..samples.len();
-    };
-    let mut start = (first * FRAME).saturating_sub(TRIM_MARGIN);
-    let mut end = (last * FRAME + TRIM_MARGIN).min(samples.len());
-    if start < MIN_TRIM {
-        start = 0;
-    }
-    if samples.len() - end < MIN_TRIM {
-        end = samples.len();
-    }
-    start..end
+    Some(first.map(|first| (first, last)))
 }
 
 pub struct Endpointer {

@@ -196,6 +196,12 @@
             <meta-data
                 android:name="app.offlinespeechtotext.capability.BIASING_STRINGS_MAX_COUNT"
                 android:value="1000" />
+            <!-- Present when this build strips EXTRA_LEADING_CONTEXT_MS and
+                 EXTRA_TRAILING_CONTEXT_MS from caller audio (docs/android-integration.md).
+                 Builds without this entry transcribe that context as speech. -->
+            <meta-data
+                android:name="app.offlinespeechtotext.capability.CALLER_AUDIO_CONTEXT_EDGES"
+                android:value="1" />
         </service>
 
         <!-- Keeps a keyboard dictation recording while the keyboard is hidden -->

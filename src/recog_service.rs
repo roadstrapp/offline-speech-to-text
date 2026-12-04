@@ -733,15 +733,17 @@ fn read_caller_audio(job: Arc<CallerJob>, source: File, format: SourceFormat) {
         // Cancelled, or the safety cap claimed and ended the input.
         Ok(InputEnd::Cancelled) => {}
         Ok(InputEnd::Closed) if carry.is_empty() => {
-            lock_edges(&job).close();
-            end_caller_input(&job, EndReason::Closed)
+            let complete_frame = lock_edges(&job).close();
+            if complete_frame {
+                end_caller_input(&job, EndReason::Closed);
+            } else {
+                fail_caller_audio(&job);
+            }
         }
         Ok(InputEnd::Drained) if carry.is_empty() => {
-            release_held_audio(&job, &mut analyzer);
             end_caller_input(&job, EndReason::Stopped)
         }
         Ok(InputEnd::Idle) if carry.is_empty() => {
-            release_held_audio(&job, &mut analyzer);
             log::info!(
                 "caller audio: no data for {} ms, ending input",
                 caller_source_state(&job).no_data_limit_ms()
@@ -783,15 +785,6 @@ fn fail_caller_audio(job: &Arc<CallerJob>) {
 
 fn lock_edges(job: &CallerJob) -> std::sync::MutexGuard<'_, crate::context_edges::EdgeAudio> {
     job.edges.lock().unwrap_or_else(|p| p.into_inner())
-}
-
-/// An input the caller did not close may end inside what it declared as trailing
-/// context; those samples are transcribed with the rest instead of being dropped.
-fn release_held_audio(job: &Arc<CallerJob>, analyzer: &mut AudioAnalyzer) {
-    let held = lock_edges(job).release_held();
-    if !held.is_empty() {
-        queue_own_audio(job, &held, analyzer);
-    }
 }
 
 /// Separates declared context from the request's own audio, then queues the latter.
@@ -892,6 +885,10 @@ fn decode_caller_audio(job: Arc<CallerJob>) {
             call_outcome(&mut env, target, 1, total.saturating_mul(1000) / 16000);
             call_error(&mut env, target, ERROR_NO_MATCH);
         }
+        CallerDecode::IncompleteContextFrame => {
+            call_outcome(&mut env, target, 3, job.queue.total_samples().saturating_mul(1000) / 16000);
+            call_error(&mut env, target, ERROR_AUDIO);
+        }
         CallerDecode::Failed(error) => {
             log::error!("caller audio transcription failed: {}", error);
             call_outcome(&mut env, target, 3, job.queue.total_samples().saturating_mul(1000) / 16000);
@@ -927,6 +924,7 @@ enum CallerDecode {
     /// Cancelled or failed elsewhere; that path owns the terminal callback.
     Stopped,
     TooShort(u64),
+    IncompleteContextFrame,
     Failed(String),
     Text {
         text: String,
@@ -1006,6 +1004,12 @@ fn run_caller_decode(job: &Arc<CallerJob>, timing: &mut CallerTiming) -> CallerD
                 if job.cancelled.load(Ordering::SeqCst) {
                     return CallerDecode::Stopped;
                 }
+                // Without EOF the held tail can contain either owned or neighbouring audio.
+                if job.end_reason.load(Ordering::SeqCst) != EndReason::Closed as u8
+                    && lock_edges(job).is_active()
+                {
+                    return CallerDecode::IncompleteContextFrame;
+                }
                 // ~0.2 s minimum of audio to bother transcribing.
                 if total < 3200 {
                     return CallerDecode::TooShort(total);
@@ -1027,7 +1031,7 @@ fn run_caller_decode(job: &Arc<CallerJob>, timing: &mut CallerTiming) -> CallerD
                 if job.cancelled.load(Ordering::SeqCst) {
                     return CallerDecode::Stopped;
                 }
-                settle_context_edges(job, &eng, &transcription, &tail, &mut assembled, timing);
+                settle_context_edges(job, &eng, &transcription, &mut assembled, timing);
                 if job.cancelled.load(Ordering::SeqCst) {
                     return CallerDecode::Stopped;
                 }
@@ -1086,37 +1090,46 @@ fn settle_context_edges(
     job: &Arc<CallerJob>,
     eng: &Arc<Mutex<engine::Engine>>,
     transcription: &engine::TranscriptionJob,
-    tail: &[f32],
     assembled: &mut String,
     timing: &mut CallerTiming,
 ) {
     let (leading, trailing) = {
-        let edges = lock_edges(job);
+        let mut edges = std::mem::take(&mut *lock_edges(job));
         if !edges.is_active() {
             return;
         }
-        let ends_with_stop = assembled.trim_end().ends_with('.');
-        let starts_capitalized = assembled.trim_start().chars().next().is_some_and(char::is_uppercase);
+        // Text no rule could change costs no probe decode.
         (
-            starts_capitalized.then(|| edges.leading_probe()).flatten(),
-            ends_with_stop.then(|| edges.trailing_probe(tail)).flatten(),
+            crate::context_edges::may_settle_leading_edge(assembled)
+                .then(|| edges.leading_probe())
+                .flatten(),
+            crate::context_edges::may_settle_trailing_edge(assembled)
+                .then(|| edges.trailing_probe())
+                .flatten(),
         )
     };
     let interactive = caller_audio_input::ended_by_caller(&job.end_reason);
-    let mut probe = |audio: Vec<f32>| -> Option<String> {
-        if job.cancelled.load(Ordering::SeqCst) {
-            return None;
-        }
-        let queued = Instant::now();
-        let _permit = engine::INFERENCE_GATE.acquire(interactive);
-        add_stage(&mut timing.gate_wait_ms, queued);
-        let started = Instant::now();
-        let text = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            eng.lock().unwrap_or_else(|p| p.into_inner()).probe(transcription, &audio)
-        }))
-        .ok()
-        .and_then(Result::ok);
-        add_stage(&mut timing.decode_ms, started);
+    let mut probe = |mut audio: Vec<f32>| -> Option<String> {
+        let text = (|| {
+            if job.cancelled.load(Ordering::SeqCst) {
+                return None;
+            }
+            let queued = Instant::now();
+            let _permit = engine::INFERENCE_GATE.acquire(interactive);
+            add_stage(&mut timing.gate_wait_ms, queued);
+            if job.cancelled.load(Ordering::SeqCst) {
+                return None;
+            }
+            let started = Instant::now();
+            let text = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                eng.lock().unwrap_or_else(|p| p.into_inner()).probe(transcription, &mut audio)
+            }))
+            .ok()
+            .and_then(Result::ok);
+            add_stage(&mut timing.decode_ms, started);
+            text
+        })();
+        audio.fill(0.0);
         text
     };
     let mut settled = (false, false);

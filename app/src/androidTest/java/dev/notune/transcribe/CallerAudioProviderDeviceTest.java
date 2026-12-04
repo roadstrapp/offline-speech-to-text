@@ -15,6 +15,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.concurrent.CountDownLatch;
@@ -45,10 +46,33 @@ final class CallerAudioProviderDeviceTest {
             if (!eof.equals(stop)) throw new AssertionError("Stop differed from complete EOF benchmark");
             recognize(fixture, recognizer[0], new byte[] {1, 2, 3}, false, SpeechRecognizer.ERROR_AUDIO);
             recognize(fixture, recognizer[0], new byte[320], false, SpeechRecognizer.ERROR_NO_MATCH);
+            verifyContextFraming(fixture, recognizer[0], pcm, eof);
         } finally {
             fixture.runOnMainSync(() -> recognizer[0].destroy());
             fixture.waitForIdleSync();
         }
+    }
+
+    private static void verifyContextFraming(Instrumentation fixture, SpeechRecognizer recognizer,
+            byte[] pcm, String plainText) throws Exception {
+        int second = 32_000;
+        int leadingMs = 3_000, trailingMs = 2_000;
+        byte[] framed = new byte[pcm.length + 5 * second];
+        System.arraycopy(pcm, 0, framed, 0, 2 * second);
+        System.arraycopy(pcm, 0, framed, 3 * second, pcm.length);
+        System.arraycopy(pcm, 0, framed, pcm.length + 4 * second, second);
+
+        Outcome complete = attempt(fixture, recognizer, framed, false, null, leadingMs, trailingMs);
+        if (complete.error != 0 || complete.feederFailed || !plainText.equals(complete.text))
+            throw new AssertionError("framed EOF changed the benchmark; error=" + complete.error);
+        Outcome stopped = attempt(fixture, recognizer,
+                Arrays.copyOf(framed, framed.length - second), true, null, leadingMs, trailingMs);
+        if (stopped.error != SpeechRecognizer.ERROR_AUDIO || stopped.text != null)
+            throw new AssertionError("framed Stop did not report an audio error");
+        Outcome shortFrame = attempt(fixture, recognizer,
+                Arrays.copyOf(framed, second), false, null, leadingMs, trailingMs);
+        if (shortFrame.error != SpeechRecognizer.ERROR_AUDIO || shortFrame.text != null)
+            throw new AssertionError("short frame did not report an audio error");
     }
 
     /** Words sent with one request ({@code EXTRA_BIASING_STRINGS}) spell that request's
@@ -398,6 +422,12 @@ final class CallerAudioProviderDeviceTest {
 
     private static Outcome attempt(Instrumentation fixture, SpeechRecognizer recognizer,
             byte[] pcm, boolean stop, ArrayList<String> biasingWords) throws Exception {
+        return attempt(fixture, recognizer, pcm, stop, biasingWords, 0, 0);
+    }
+
+    private static Outcome attempt(Instrumentation fixture, SpeechRecognizer recognizer,
+            byte[] pcm, boolean stop, ArrayList<String> biasingWords, int leadingMs, int trailingMs)
+            throws Exception {
         CountDownLatch terminal = new CountDownLatch(1);
         CountDownLatch ready = new CountDownLatch(1);
         java.util.concurrent.atomic.AtomicBoolean feederFailed = new java.util.concurrent.atomic.AtomicBoolean();
@@ -435,6 +465,8 @@ final class CallerAudioProviderDeviceTest {
                         .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
                         .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT);
                 if (biasingWords != null) intent.putStringArrayListExtra(BiasingWords.EXTRA, biasingWords);
+                if (leadingMs != 0) intent.putExtra(VoiceRecognitionService.EXTRA_LEADING_CONTEXT_MS, leadingMs);
+                if (trailingMs != 0) intent.putExtra(VoiceRecognitionService.EXTRA_TRAILING_CONTEXT_MS, trailingMs);
                 recognizer.startListening(intent);
             });
             // A separate producer bounds a stalled service independently of the fixture thread.

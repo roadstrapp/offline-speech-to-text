@@ -260,7 +260,7 @@ class DocumentationContractTest(unittest.TestCase):
         caller = self._method_body(
             service, "startListeningFromCallerAudio(Intent recognizerIntent, Callback callback,\n"
                      "            ParcelFileDescriptor callerAudio, NativeCallbacks target, String biasingWords)")
-        self.assertIn("biasingWords);", caller)
+        self.assertRegex(caller, r"startListeningFromAudioSource\([\s\S]*?\bbiasingWords\s*[,)]")
         # The words reach no log, diagnostic record, file or callback.
         sources = {path: path.read_text() for path in (ROOT / "src").glob("*.rs")}
         sources.update({path: path.read_text() for path in
