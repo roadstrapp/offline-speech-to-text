@@ -255,8 +255,9 @@ fn probe_across(
     probe
         .samples
         .extend(following.take(PROBE_AFTER_CUT - after.len()));
-    // The shorter cross-cut window must still include speech from both sides.
-    (probe.samples.len() > probe.confirmation_len
+    // Keep the full 500 ms difference between the two windows. The shorter
+    // cross-cut window must still include speech from both sides.
+    (probe.samples.len() == cut + PROBE_AFTER_CUT
         && can_probe_across(
             &probe.samples[..cut],
             &probe.samples[cut..probe.confirmation_len],
@@ -555,6 +556,18 @@ mod tests {
     }
 
     #[test]
+    fn leading_caps_with_different_lowercase_byte_lengths_stay_unchanged() {
+        for (text, probe) in [
+            ("İş var.", "daha sonra İş var"),
+            ("İyi günler.", "daha sonra İyi günler"),
+            ("ẞa var.", "daha sonra ẞa var"),
+        ] {
+            assert!(!may_settle_leading_edge(text));
+            assert_eq!(settle_leading_edge(text, probe), None);
+        }
+    }
+
+    #[test]
     fn a_real_sentence_start_and_proper_nouns_keep_their_capitals() {
         assert_eq!(
             settle_leading_edge("Everyone went back.", "front desk. everyone went back"),
@@ -634,6 +647,16 @@ mod tests {
             }
             assert_eq!(lengths, expected_lengths);
         }
+    }
+
+    #[test]
+    fn nearly_identical_audio_windows_are_not_probed() {
+        let before = speech(PROBE_BEFORE_CUT);
+        let after = speech(PROBE_AFTER_CUT);
+        for len in [CONFIRMATION_AFTER_CUT + 1, PROBE_AFTER_CUT - 1] {
+            assert!(probe_across(&[], &before, &after[..len], std::iter::empty()).is_none());
+        }
+        assert!(probe_across(&[], &before, &after, std::iter::empty()).is_some());
     }
 
     #[test]

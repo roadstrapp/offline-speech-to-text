@@ -1081,7 +1081,7 @@ fn decode_caller_window(
     let queued = Instant::now();
     let _permit = engine::INFERENCE_GATE.acquire(interactive);
     add_stage(&mut timing.gate_wait_ms, queued);
-    if job.cancelled.load(Ordering::SeqCst) {
+    if job.cancelled.load(Ordering::SeqCst) || context_input_interrupted(job) {
         return Ok(());
     }
     let started = Instant::now();
