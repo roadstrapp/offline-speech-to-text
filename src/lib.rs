@@ -8,6 +8,7 @@ mod bounded_preroll;
 mod bt_audio_record;
 mod capture_health;
 mod capture_stream;
+mod context_edges;
 mod caller_audio_input;
 mod caller_audio_job;
 pub mod custom_terms;

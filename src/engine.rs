@@ -500,6 +500,15 @@ impl Engine {
     }
 
     /// Both early preparation and deferred windows use this exact path.
+    /// Decodes audio only to inspect its wording, for example across a caller's cut.
+    /// The request's own text, language and join offsets are untouched.
+    pub(crate) fn probe(&mut self, job: &TranscriptionJob, audio: &[f32]) -> Result<String, String> {
+        let mut owned = audio.to_vec();
+        crate::audio_finalization::append_final_decode_silence(&mut owned);
+        let transcript = self.run(&owned, &job.run_ext, &job.vocabulary)?;
+        Ok(transcript.text.trim().to_owned())
+    }
+
     pub(crate) fn decode_window(
         &mut self,
         job: &mut TranscriptionJob,

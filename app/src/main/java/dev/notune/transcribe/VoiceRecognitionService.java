@@ -317,6 +317,24 @@ public class VoiceRecognitionService extends RecognitionService {
      * a microphone-mode heuristic, and applying it to supplied audio would truncate any recording
      * that contains one.
      */
+    /**
+     * Caller audio only: this many milliseconds at the start of the supplied audio come from
+     * the caller's previous request for the same recording. They are never transcribed into this
+     * result; they only show whether its first word continues a sentence. Clamped to 5000.
+     */
+    public static final String EXTRA_LEADING_CONTEXT_MS =
+            "app.offlinespeechtotext.extra.LEADING_CONTEXT_MS";
+
+    /**
+     * Caller audio only: this many milliseconds at the end of the supplied audio come from the
+     * caller's next request for the same recording. They are never transcribed into this result;
+     * they only show whether its last words end a sentence. Honored when the caller closes the
+     * descriptor; after {@code stopListening} or the no-data limit they are transcribed as
+     * ordinary audio. Clamped to 8000.
+     */
+    public static final String EXTRA_TRAILING_CONTEXT_MS =
+            "app.offlinespeechtotext.extra.TRAILING_CONTEXT_MS";
+
     private void startListeningFromCallerAudio(Intent recognizerIntent, Callback callback,
             ParcelFileDescriptor callerAudio, NativeCallbacks target, String biasingWords) {
         attributeSessionToCaller(callback);
@@ -341,7 +359,9 @@ public class VoiceRecognitionService extends RecognitionService {
                     recognizerIntent.getIntExtra(
                             RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING,
                             AudioFormat.ENCODING_PCM_16BIT),
-                    biasingWords);
+                    biasingWords,
+                    recognizerIntent.getIntExtra(EXTRA_LEADING_CONTEXT_MS, 0),
+                    recognizerIntent.getIntExtra(EXTRA_TRAILING_CONTEXT_MS, 0));
             if (!started) {
                 Log.e(TAG, "service caller_audio: native start failed before any callback");
                 safeError(caller, SpeechRecognizer.ERROR_SERVER);
@@ -821,7 +841,9 @@ public class VoiceRecognitionService extends RecognitionService {
             int sampleRate,
             int channelCount,
             int encoding,
-            String biasingWords);
+            String biasingWords,
+            int leadingContextMs,
+            int trailingContextMs);
     /** Microphone request only. */
     private native void stopListening();
     /** Microphone request only. */
