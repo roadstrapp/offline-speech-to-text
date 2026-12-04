@@ -73,6 +73,11 @@ final class CallerAudioProviderDeviceTest {
                 Arrays.copyOf(framed, second), false, null, leadingMs, trailingMs);
         if (shortFrame.error != SpeechRecognizer.ERROR_AUDIO || shortFrame.text != null)
             throw new AssertionError("short frame did not report an audio error");
+        for (int[] invalid : new int[][] {{-1, 0}, {0, 8_001}, {5_001, 2_000}}) {
+            Outcome rejected = attempt(fixture, recognizer, framed, false, null, invalid[0], invalid[1]);
+            if (rejected.error != SpeechRecognizer.ERROR_AUDIO || rejected.text != null)
+                throw new AssertionError("invalid context length did not report an audio error");
+        }
     }
 
     /** Words sent with one request ({@code EXTRA_BIASING_STRINGS}) spell that request's

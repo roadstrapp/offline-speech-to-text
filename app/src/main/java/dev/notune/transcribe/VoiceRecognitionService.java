@@ -298,7 +298,7 @@ public class VoiceRecognitionService extends RecognitionService {
     /**
      * Caller audio only: this many milliseconds at the start of the supplied audio come from
      * the caller's previous request for the same recording. They are never transcribed into this
-     * result; they only show whether its first word continues a sentence. Clamped to 5000.
+     * result; they only show whether its first word continues a sentence. Accepted range: 0 to 5000.
      * Send it only to a build whose service declares the meta-data
      * {@code app.offlinespeechtotext.capability.CALLER_AUDIO_CONTEXT_EDGES}.
      */
@@ -310,10 +310,14 @@ public class VoiceRecognitionService extends RecognitionService {
      * caller's next request for the same recording. They are never transcribed into this result;
      * they only show whether its last words end a sentence. Close the descriptor after writing
      * the complete request including its context. An interrupted framed request returns an
-     * audio error. Clamped to 8000.
+     * audio error. Accepted range: 0 to 8000.
      */
     public static final String EXTRA_TRAILING_CONTEXT_MS =
             "app.offlinespeechtotext.extra.TRAILING_CONTEXT_MS";
+
+    private static int contextDuration(Intent intent, String extra) {
+        return intent.hasExtra(extra) ? intent.getIntExtra(extra, -1) : 0;
+    }
 
     /**
      * Transcribes audio the caller captured itself, read from
@@ -362,8 +366,8 @@ public class VoiceRecognitionService extends RecognitionService {
                             RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING,
                             AudioFormat.ENCODING_PCM_16BIT),
                     biasingWords,
-                    recognizerIntent.getIntExtra(EXTRA_LEADING_CONTEXT_MS, 0),
-                    recognizerIntent.getIntExtra(EXTRA_TRAILING_CONTEXT_MS, 0));
+                    contextDuration(recognizerIntent, EXTRA_LEADING_CONTEXT_MS),
+                    contextDuration(recognizerIntent, EXTRA_TRAILING_CONTEXT_MS));
             if (!started) {
                 Log.e(TAG, "service caller_audio: native start failed before any callback");
                 safeError(caller, SpeechRecognizer.ERROR_SERVER);

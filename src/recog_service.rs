@@ -412,6 +412,10 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_VoiceRecognitionService
         }
     };
 
+    let Some(edges) = crate::context_edges::EdgeAudio::new(leading_context_ms, trailing_context_ms) else {
+        return deliver_start_error(&jvm, &target, ERROR_AUDIO);
+    };
+
     let job = {
         let mut slot = CALLER_JOB.lock().unwrap();
         if slot.is_some() {
@@ -431,10 +435,7 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_VoiceRecognitionService
             input_end_ms: AtomicU64::new(u64::MAX),
             end_reason: AtomicU8::new(0),
             request_terms,
-            edges: Mutex::new(crate::context_edges::EdgeAudio::new(
-                leading_context_ms.max(0) as usize,
-                trailing_context_ms.max(0) as usize,
-            )),
+            edges: Mutex::new(edges),
             started_at: Instant::now(),
             jvm: jvm.clone(),
             target,
@@ -783,6 +784,11 @@ fn fail_caller_audio(job: &Arc<CallerJob>) {
     clear_caller(job);
 }
 
+fn context_input_interrupted(job: &CallerJob) -> bool {
+    let end = job.end_reason.load(Ordering::SeqCst);
+    end != 0 && end != EndReason::Closed as u8 && lock_edges(job).is_active()
+}
+
 fn lock_edges(job: &CallerJob) -> std::sync::MutexGuard<'_, crate::context_edges::EdgeAudio> {
     job.edges.lock().unwrap_or_else(|p| p.into_inner())
 }
@@ -869,6 +875,11 @@ fn decode_caller_audio(job: Arc<CallerJob>) {
         clear_caller(&job);
         return;
     }
+    let result = if context_input_interrupted(&job) {
+        CallerDecode::IncompleteContextFrame
+    } else {
+        result
+    };
     // A result that cannot reach Java must not hold the slot: the service's liveness
     // check sees the job gone and ends the request with an error.
     let Some(mut env) = attach_with_retry(&job.jvm) else {
@@ -993,6 +1004,9 @@ fn run_caller_decode(job: &Arc<CallerJob>, timing: &mut CallerTiming) -> CallerD
         match job.queue.next(limit) {
             crate::caller_audio_job::Work::Stop => return CallerDecode::Stopped,
             crate::caller_audio_job::Work::Window(window) => {
+                if context_input_interrupted(job) {
+                    return CallerDecode::IncompleteContextFrame;
+                }
                 if let Err(error) =
                     decode_caller_window(job, &eng, &mut transcription, &window, &mut assembled, timing, false)
                 {
@@ -1005,9 +1019,7 @@ fn run_caller_decode(job: &Arc<CallerJob>, timing: &mut CallerTiming) -> CallerD
                     return CallerDecode::Stopped;
                 }
                 // Without EOF the held tail can contain either owned or neighbouring audio.
-                if job.end_reason.load(Ordering::SeqCst) != EndReason::Closed as u8
-                    && lock_edges(job).is_active()
-                {
+                if context_input_interrupted(job) {
                     return CallerDecode::IncompleteContextFrame;
                 }
                 // ~0.2 s minimum of audio to bother transcribing.
@@ -1130,14 +1142,14 @@ fn settle_context_edges(
     };
     let mut settled = (false, false);
     if let Some(edge) = trailing.and_then(|audio| {
-        audio.settle(assembled, crate::context_edges::settle_trailing_edge, &mut probe)
+        audio.settle(assembled, crate::context_edges::Edge::Trailing, &mut probe)
     }) {
         *assembled = edge;
         settled.1 = true;
     }
     let start = assembled.len() - assembled.trim_start().len();
     if let Some(edge) = leading.and_then(|audio| {
-        audio.settle(&assembled[start..], crate::context_edges::settle_leading_edge, &mut probe)
+        audio.settle(&assembled[start..], crate::context_edges::Edge::Leading, &mut probe)
     }) {
         assembled.replace_range(start.., &edge);
         settled.0 = true;
