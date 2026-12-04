@@ -1109,42 +1109,38 @@ fn settle_context_edges(
         )
     };
     let interactive = caller_audio_input::ended_by_caller(&job.end_reason);
-    let mut probe = |mut audio: Vec<f32>| -> Option<String> {
-        let text = (|| {
-            if job.cancelled.load(Ordering::SeqCst) {
-                return None;
-            }
-            let queued = Instant::now();
-            let _permit = engine::INFERENCE_GATE.acquire(interactive);
-            add_stage(&mut timing.gate_wait_ms, queued);
-            if job.cancelled.load(Ordering::SeqCst) {
-                return None;
-            }
-            let started = Instant::now();
-            let text = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                eng.lock().unwrap_or_else(|p| p.into_inner()).probe(transcription, &mut audio)
-            }))
-            .ok()
-            .and_then(Result::ok);
-            add_stage(&mut timing.decode_ms, started);
-            text
-        })();
-        audio.fill(0.0);
+    let mut probe = |audio: &mut Vec<f32>| -> Option<String> {
+        if job.cancelled.load(Ordering::SeqCst) {
+            return None;
+        }
+        let queued = Instant::now();
+        let _permit = engine::INFERENCE_GATE.acquire(interactive);
+        add_stage(&mut timing.gate_wait_ms, queued);
+        if job.cancelled.load(Ordering::SeqCst) {
+            return None;
+        }
+        let started = Instant::now();
+        let text = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            eng.lock().unwrap_or_else(|p| p.into_inner()).probe(transcription, audio)
+        }))
+        .ok()
+        .and_then(Result::ok);
+        add_stage(&mut timing.decode_ms, started);
         text
     };
     let mut settled = (false, false);
-    if let Some(text) = trailing.and_then(&mut probe) {
-        if let Some(edge) = crate::context_edges::settle_trailing_edge(assembled, &text) {
-            *assembled = edge;
-            settled.1 = true;
-        }
+    if let Some(edge) = trailing.and_then(|audio| {
+        audio.settle(assembled, crate::context_edges::settle_trailing_edge, &mut probe)
+    }) {
+        *assembled = edge;
+        settled.1 = true;
     }
-    if let Some(text) = leading.and_then(&mut probe) {
-        let start = assembled.len() - assembled.trim_start().len();
-        if let Some(edge) = crate::context_edges::settle_leading_edge(&assembled[start..], &text) {
-            assembled.replace_range(start.., &edge);
-            settled.0 = true;
-        }
+    let start = assembled.len() - assembled.trim_start().len();
+    if let Some(edge) = leading.and_then(|audio| {
+        audio.settle(&assembled[start..], crate::context_edges::settle_leading_edge, &mut probe)
+    }) {
+        assembled.replace_range(start.., &edge);
+        settled.0 = true;
     }
     log::info!("caller audio: context edges settled leading={} trailing={}", settled.0, settled.1);
 }

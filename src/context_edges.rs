@@ -3,8 +3,8 @@
 //!
 //! A caller that splits one continuous recording into several requests can supply a
 //! little audio from either neighbour, declared as context only. Its words are never
-//! transcribed into this request's result. Instead, a short probe decoded across each
-//! cut shows how the speech continues:
+//! transcribed into this request's result. Two short windows across a cut must
+//! independently show that the same words continue without punctuation:
 //!
 //! - Trailing edge: a full stop the model wrote only because this request's audio
 //!   ended is removed when the probe continues the same words without one.
@@ -12,8 +12,8 @@
 //!   is lowered when the probe has the same word in lowercase, mid-sentence.
 //!
 //! Only punctuation and the case of the edge word change. Words are never added,
-//! removed or replaced. When the probe cannot be matched to the request's own edge
-//! words exactly once, the request text is left as it is.
+//! removed or replaced. Each window must match the request's own edge words exactly
+//! once. When the windows disagree, keep the request text as it is.
 
 use std::collections::VecDeque;
 
@@ -32,6 +32,33 @@ const PROBE_BEFORE_CUT: usize = 3 * 16_000;
 const PROBE_AFTER_CUT: usize = 2 * 16_000;
 /// A longer pause provides too little evidence to overwrite the original boundary.
 const MAX_PROBE_PAUSE: usize = 650 * SAMPLES_PER_MS;
+const CONFIRMATION_AFTER_CUT: usize = 1_500 * SAMPLES_PER_MS;
+
+pub(crate) struct EdgeProbe {
+    samples: Vec<f32>,
+    confirmation_len: usize,
+}
+
+impl EdgeProbe {
+    pub(crate) fn settle(
+        mut self,
+        text: &str,
+        propose: fn(&str, &str) -> Option<String>,
+        decode: &mut impl FnMut(&mut Vec<f32>) -> Option<String>,
+    ) -> Option<String> {
+        let proposed = propose(text, &decode(&mut self.samples)?)?;
+        self.samples[self.confirmation_len..].fill(0.0);
+        self.samples.truncate(self.confirmation_len);
+        let confirmed = propose(text, &decode(&mut self.samples)?)?;
+        (confirmed == proposed).then_some(proposed)
+    }
+}
+
+impl Drop for EdgeProbe {
+    fn drop(&mut self) {
+        self.samples.fill(0.0);
+    }
+}
 
 /// Splits a caller's stream into leading context, the request's own audio and
 /// trailing context, and keeps what the probes need.
@@ -118,7 +145,7 @@ impl EdgeAudio {
 
     /// The end of the leading context and the start of the request's own audio, if
     /// both hold speech.
-    pub(crate) fn leading_probe(&self) -> Option<Vec<f32>> {
+    pub(crate) fn leading_probe(&self) -> Option<EdgeProbe> {
         if self.leading_wanted == 0 || self.leading.len() < self.leading_wanted {
             return None;
         }
@@ -128,7 +155,7 @@ impl EdgeAudio {
 
     /// The end of the request's own audio and the start of the trailing context, if
     /// the caller closed its input after supplying some and both hold speech.
-    pub(crate) fn trailing_probe(&mut self) -> Option<Vec<f32>> {
+    pub(crate) fn trailing_probe(&mut self) -> Option<EdgeProbe> {
         if !self.closed {
             return None;
         }
@@ -149,8 +176,12 @@ impl Drop for EdgeAudio {
 
 /// A probe across a cut. Without speech on both sides it could only show words that
 /// are not the request's own, or cost a decode for nothing.
-fn probe_across(before: &[f32], after: &[f32]) -> Option<Vec<f32>> {
-    if !can_probe_across(before, after) {
+fn probe_across(before: &[f32], after: &[f32]) -> Option<EdgeProbe> {
+    // Both windows must include speech after the cut. Use a distinct, shorter
+    // right window to catch punctuation that depends on where a probe ends.
+    if after.len() <= CONFIRMATION_AFTER_CUT
+        || !can_probe_across(before, &after[..CONFIRMATION_AFTER_CUT])
+    {
         return None;
     }
     let mut probe = Vec::with_capacity(
@@ -158,7 +189,7 @@ fn probe_across(before: &[f32], after: &[f32]) -> Option<Vec<f32>> {
     );
     probe.extend_from_slice(before);
     probe.extend_from_slice(after);
-    Some(probe)
+    Some(EdgeProbe { samples: probe, confirmation_len: before.len() + CONFIRMATION_AFTER_CUT })
 }
 
 pub(crate) fn can_probe_across(before: &[f32], after: &[f32]) -> bool {
@@ -178,15 +209,6 @@ pub(crate) fn can_probe_across(before: &[f32], after: &[f32]) -> bool {
 /// first request, or the last one after Stop). Also true for no samples at all.
 fn is_digital_silence(samples: &[f32]) -> bool {
     samples.iter().all(|sample| sample.abs() < 2.0 / 32_768.0)
-}
-
-/// Marks that end a sentence. A probe with one of these between the edge words
-/// confirms a real boundary.
-fn is_sentence_mark(character: char) -> bool {
-    matches!(
-        character,
-        '.' | '!' | '?' | '…' | '。' | '！' | '？' | '؟' | '।' | ':' | ';'
-    )
 }
 
 #[derive(Debug)]
@@ -304,16 +326,10 @@ pub(crate) fn settle_trailing_edge(text: &str, probe: &str) -> Option<String> {
     let probe_last = &probe_words[start + EDGE_WORDS - 1];
     // Nothing follows in the probe: it cannot show the sentence continuing.
     let next = probe_words.get(start + EDGE_WORDS)?;
-    let gap = between(probe, probe_last, next);
-    if gap.chars().any(is_sentence_mark) {
+    if !between(probe, probe_last, next).trim().is_empty() {
         return None;
     }
-    let mut settled = text[..text.len() - 1].to_owned();
-    // A comma the model placed with the following words in view is kept.
-    if gap.trim() == "," {
-        settled.push(',');
-    }
-    Some(settled)
+    Some(text[..text.len() - 1].to_owned())
 }
 
 /// Lowers a capital that starts `text` only because the request's audio began there.
@@ -326,7 +342,7 @@ pub(crate) fn settle_leading_edge(text: &str, probe: &str) -> Option<String> {
     let start = unique_match(&probe_words, &own[..EDGE_WORDS])?;
     let previous = probe_words.get(start.checked_sub(1)?)?;
     let probe_first = &probe_words[start];
-    if between(probe, previous, probe_first).chars().any(is_sentence_mark) {
+    if !between(probe, previous, probe_first).trim().is_empty() {
         return None;
     }
     let initial = text.chars().next()?;
@@ -378,11 +394,12 @@ mod tests {
     }
 
     #[test]
-    fn a_comma_seen_with_the_following_words_replaces_the_stop() {
+    fn a_comma_in_the_probe_leaves_the_original_boundary_alone() {
         assert_eq!(
             settle_trailing_edge("It needs a clearer.", "needs a clearer, more accurate sentence"),
-            Some("It needs a clearer,".to_owned())
+            None
         );
+        assert_eq!(settle_leading_edge("More accurate text.", "a clearer, more accurate text"), None);
     }
 
     #[test]
@@ -475,6 +492,27 @@ mod tests {
         assert_eq!(format!("{left} {right}"), "We decided to take the final checklist to the desk.");
     }
 
+    #[test]
+    fn a_second_window_must_confirm_a_continuation() {
+        let before = speech(PROBE_BEFORE_CUT);
+        let after = speech(PROBE_AFTER_CUT);
+        for (second, expected) in [
+            ("we held the checklist for Amy", Some("We held the checklist")),
+            ("we held the checklist. For Amy", None),
+        ] {
+            let audio = probe_across(&before, &after).unwrap();
+            let mut lengths = Vec::new();
+            let mut decode = |samples: &mut Vec<f32>| {
+                lengths.push(samples.len());
+                samples.extend_from_slice(&[0.0; 320]);
+                Some(if lengths.len() == 1 { "we held the checklist for Amy" } else { second }.to_owned())
+            };
+            let settled = audio.settle("We held the checklist.", settle_trailing_edge, &mut decode);
+            assert_eq!(settled.as_deref(), expected);
+            assert_eq!(lengths, [PROBE_BEFORE_CUT + PROBE_AFTER_CUT, PROBE_BEFORE_CUT + CONFIRMATION_AFTER_CUT]);
+        }
+    }
+
     fn ramp(from: usize, to: usize) -> Vec<f32> {
         (from..to).map(|i| i as f32).collect()
     }
@@ -516,8 +554,12 @@ mod tests {
         let mut earlier = framed(&recording, 0, cut);
         let mut later = framed(&recording, cut, recording.len());
         let across = recording[cut - PROBE_BEFORE_CUT..cut + PROBE_AFTER_CUT].to_vec();
-        assert_eq!(earlier.trailing_probe(), Some(across.clone()));
-        assert_eq!(later.leading_probe(), Some(across));
+        let trailing = earlier.trailing_probe().unwrap();
+        let leading = later.leading_probe().unwrap();
+        assert_eq!(trailing.samples, across);
+        assert_eq!(leading.samples, across);
+        assert_eq!(trailing.confirmation_len, PROBE_BEFORE_CUT + CONFIRMATION_AFTER_CUT);
+        assert_eq!(leading.confirmation_len, trailing.confirmation_len);
         assert!(earlier.leading_probe().is_none(), "the first request has nothing before it");
         assert!(later.trailing_probe().is_none(), "the last request has nothing after it");
     }
@@ -540,7 +582,7 @@ mod tests {
         let after = speech(16_000);
         before.extend(room_tone(8_000));
         assert!(can_probe_across(&before, &after));
-        before.extend(room_tone(8_000));
+        before.extend(room_tone(3_520));
         assert!(!can_probe_across(&before, &after));
     }
 
