@@ -94,7 +94,11 @@ impl EdgeAudio {
 
     /// The complete leading context and the request's first words, if declared.
     pub(crate) fn leading_probe(&self) -> Option<Vec<f32>> {
-        if self.leading_wanted == 0 || self.leading.len() < self.leading_wanted || self.head.is_empty() {
+        if self.leading_wanted == 0
+            || self.leading.len() < self.leading_wanted
+            || self.head.is_empty()
+            || is_digital_silence(&self.leading)
+        {
             return None;
         }
         let speech = crate::endpoint::speech_range(&self.head);
@@ -110,7 +114,7 @@ impl EdgeAudio {
     /// The end of the request's own audio and the trailing context, if the caller
     /// closed its input after supplying some.
     pub(crate) fn trailing_probe(&self, own_end: &[f32]) -> Option<Vec<f32>> {
-        if self.trailing.is_empty() || own_end.is_empty() {
+        if self.trailing.is_empty() || own_end.is_empty() || is_digital_silence(&self.trailing) {
             return None;
         }
         let own = &own_end[own_end.len().saturating_sub(TRAILING_PROBE_OWN_SAMPLES)..];
@@ -118,6 +122,12 @@ impl EdgeAudio {
         probe.extend_from_slice(&self.trailing);
         Some(probe)
     }
+}
+
+/// Context a caller filled with zeros because no neighbouring audio exists (the
+/// first request, or the last one after Stop). Decoding it could only cost time.
+fn is_digital_silence(samples: &[f32]) -> bool {
+    samples.iter().all(|sample| sample.abs() < 2.0 / 32_768.0)
 }
 
 /// Marks that end a sentence. A probe with one of these after the edge word confirms
@@ -440,6 +450,23 @@ mod tests {
         let clamped = EdgeAudio::new(60_000, 60_000);
         assert_eq!(clamped.leading_wanted, MAX_LEADING_CONTEXT_MS * SAMPLES_PER_MS);
         assert_eq!(clamped.trailing_wanted, MAX_TRAILING_CONTEXT_MS * SAMPLES_PER_MS);
+    }
+
+    #[test]
+    fn zero_filled_context_is_not_probed() {
+        let lead = 3_000 * SAMPLES_PER_MS;
+        let trail = 2_000 * SAMPLES_PER_MS;
+        let speech: Vec<f32> = (0..12 * 16_000).map(|i| if (i / 160) % 2 == 0 { 0.3 } else { -0.3 }).collect();
+        let mut stream = vec![0.0; lead];
+        stream.extend_from_slice(&speech);
+        stream.extend(std::iter::repeat_n(0.0, trail));
+        let mut edges = EdgeAudio::new(3_000, 2_000);
+        let mut own = Vec::new();
+        edges.admit(&stream, &mut own);
+        edges.close();
+        assert_eq!(own, speech);
+        assert!(edges.leading_probe().is_none());
+        assert!(edges.trailing_probe(&own).is_none());
     }
 
     #[test]
