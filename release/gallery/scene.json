@@ -1,0 +1,24 @@
+{
+  "app": "offline-speech-to-text",
+  "content_origin": "original-fiction",
+  "original_fiction": true,
+  "content": {
+    "installed_models": "Granite Speech 5 selected, with Parakeet v3 Q8 also installed.",
+    "preferred_words": [
+      "North Ridge",
+      "Copper Fern"
+    ],
+    "shared_replacement": "Cobalt Field",
+    "heard_forms": [
+      "cobalt felt",
+      "cobalt fields",
+      "cobalt filled"
+    ],
+    "other_correction": {
+      "heard": "ipf",
+      "replacement": "IPF"
+    }
+  },
+  "provenance": "Native screenshots from the 0.29.0 release qualification on a Pixel 6a.",
+  "capture_relationship": "The dictionary tests entered two preferred names and grouped three mishearings of another fictional name. The device qualification captured Speech models after downloading Granite and switching models."
+}

@@ -1,0 +1,357 @@
+{
+  "schema": 1,
+  "app": "offline-speech-to-text",
+  "package": "app.offlinespeechtotext",
+  "story": "release/gallery/scene.json",
+  "ui_roots": [
+    "app/src/main",
+    "app/build.gradle.kts",
+    "app/proguard-rules.pro",
+    "build.gradle.kts",
+    "settings.gradle.kts",
+    "gradle.properties",
+    "gradle",
+    "src",
+    "Cargo.toml",
+    "Cargo.lock",
+    "build.rs",
+    "model_assets"
+  ],
+  "public_limit": 5,
+  "screens": [
+    {
+      "id": "home-ready",
+      "purpose": "Home, ready — Launch with a usable installed model",
+      "navigation": "Launch with a usable installed model",
+      "state": "Microphone access granted and Granite Speech 5 selected after installation.",
+      "expected": "The model row names Granite Speech 5 and the voice-input and keyboard actions are available.",
+      "capture_role": "Hero candidate",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/MainActivity.java"
+      ]
+    },
+    {
+      "id": "home-setup-needed",
+      "purpose": "Home, setup needed — Launch with the model inventory empty",
+      "navigation": "Launch with the model inventory empty",
+      "state": "Honest setup prompt and model entry",
+      "expected": "Honest setup prompt and model entry",
+      "capture_role": "Support",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/MainActivity.java"
+      ]
+    },
+    {
+      "id": "settings",
+      "purpose": "Settings — Bottom Settings tab",
+      "navigation": "Bottom Settings tab",
+      "state": "Navigation to individual settings pages",
+      "expected": "Navigation to individual settings pages",
+      "capture_role": "Support",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/MainActivity.java"
+      ]
+    },
+    {
+      "id": "keyboard-settings",
+      "purpose": "Keyboard settings — Settings → Keyboard",
+      "navigation": "Settings → Keyboard",
+      "state": "Enable/select keyboard and recovery entries",
+      "expected": "Enable/select keyboard and recovery entries",
+      "capture_role": "Support",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/MainActivity.java"
+      ]
+    },
+    {
+      "id": "keyboard-input",
+      "purpose": "Keyboard input — Select keyboard in a disposable text field",
+      "navigation": "Select keyboard in a disposable text field",
+      "state": "Actual recording and committed words",
+      "expected": "Actual recording and committed words",
+      "capture_role": "Hero candidate",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/RustInputMethodService.java",
+        "app/src/main/java/dev/notune/transcribe/ImeDictationService.java"
+      ]
+    },
+    {
+      "id": "recording-settings",
+      "purpose": "Recording settings — Settings → Recording",
+      "navigation": "Settings → Recording",
+      "state": "Current recording options and back navigation",
+      "expected": "Current recording options and back navigation",
+      "capture_role": "Support",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/MainActivity.java"
+      ]
+    },
+    {
+      "id": "subtitles-settings",
+      "purpose": "Subtitles settings — Settings → Subtitles",
+      "navigation": "Settings → Subtitles",
+      "state": "Start action and advanced options",
+      "expected": "Start action and advanced options",
+      "capture_role": "Support",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/MainActivity.java"
+      ]
+    },
+    {
+      "id": "appearance",
+      "purpose": "Appearance — Settings → Appearance",
+      "navigation": "Settings → Appearance",
+      "state": "Actual theme controls and selection",
+      "expected": "Actual theme controls and selection",
+      "capture_role": "Support",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/MainActivity.java"
+      ]
+    },
+    {
+      "id": "privacy",
+      "purpose": "Privacy — Settings → Privacy",
+      "navigation": "Settings → Privacy",
+      "state": "Current privacy options and explanations",
+      "expected": "Current privacy options and explanations",
+      "capture_role": "Support",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/MainActivity.java"
+      ]
+    },
+    {
+      "id": "advanced",
+      "purpose": "Advanced — Settings → Advanced",
+      "navigation": "Settings → Advanced",
+      "state": "Diagnostic and benchmark controls with measured values identified",
+      "expected": "Diagnostic and benchmark controls with measured values identified",
+      "capture_role": "Support",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/MainActivity.java"
+      ]
+    },
+    {
+      "id": "about",
+      "purpose": "About — Settings → About",
+      "navigation": "Settings → About",
+      "state": "Shipped app identity and donation entry",
+      "expected": "Shipped app identity and donation entry",
+      "capture_role": "Support",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/MainActivity.java"
+      ]
+    },
+    {
+      "id": "voice-recognition",
+      "purpose": "Voice recognition — Home → Try voice input",
+      "navigation": "Home → Try voice input",
+      "state": "Actual recognizer state and returned result",
+      "expected": "Actual recognizer state and returned result",
+      "capture_role": "Support",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/RecognizeActivity.java",
+        "app/src/main/java/dev/notune/transcribe/VoiceRecognitionService.java"
+      ]
+    },
+    {
+      "id": "foreground-recording",
+      "purpose": "Foreground recording — Home → foreground recording",
+      "navigation": "Home → foreground recording",
+      "state": "Real recording state and notification controls",
+      "expected": "Real recording state and notification controls",
+      "capture_role": "Support",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/ForegroundRecordingActivity.java",
+        "app/src/main/java/dev/notune/transcribe/ForegroundRecordingService.java"
+      ]
+    },
+    {
+      "id": "recording-result",
+      "purpose": "Recording result — Finish a real foreground recording",
+      "navigation": "Finish a real foreground recording",
+      "state": "Actual transcript, Share and clear, Delete",
+      "expected": "Actual transcript, Share and clear, Delete",
+      "capture_role": "Hero candidate",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/ForegroundResultActivity.java"
+      ]
+    },
+    {
+      "id": "file-transcription",
+      "purpose": "File transcription — Open a task-owned audio file",
+      "navigation": "Open a task-owned audio file",
+      "state": "Actual progress and output; Copy and close",
+      "expected": "Actual progress and output; Copy and close",
+      "capture_role": "Hero candidate",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/TranscribeFileActivity.java",
+        "app/src/main/java/dev/notune/transcribe/TranscribeAudioActivity.java"
+      ]
+    },
+    {
+      "id": "live-subtitles-permission",
+      "purpose": "Live subtitles permission — Start subtitles without overlay permission",
+      "navigation": "Start subtitles without overlay permission",
+      "state": "Android permission route and truthful stopped state",
+      "expected": "Android permission route and truthful stopped state",
+      "capture_role": "Support",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/LiveSubtitleActivity.java"
+      ]
+    },
+    {
+      "id": "live-subtitles-running",
+      "purpose": "Live subtitles running — Grant permission and start with a real sample",
+      "navigation": "Grant permission and start with a real sample",
+      "state": "Actual subtitle overlay and stop controls",
+      "expected": "Actual subtitle overlay and stop controls",
+      "capture_role": "Support",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/LiveSubtitleService.java"
+      ]
+    },
+    {
+      "id": "installed-models",
+      "purpose": "Installed models — Home → Models",
+      "navigation": "Home → Models",
+      "state": "Granite Speech 5 is active and Parakeet v3 is also installed.",
+      "expected": "Both models appear in Installed and the active model is marked In use.",
+      "capture_role": "Hero candidate",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/ModelsActivity.java"
+      ]
+    },
+    {
+      "id": "browse-models",
+      "purpose": "Browse models — Models → Browse",
+      "navigation": "Models → Browse",
+      "state": "Current curated choices and language/size information",
+      "expected": "Current curated choices and language/size information",
+      "capture_role": "Support",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/ModelsActivity.java"
+      ]
+    },
+    {
+      "id": "model-details",
+      "purpose": "Model details — Open a model details entry",
+      "navigation": "Open a model details entry",
+      "state": "Actual size, family and download/import information",
+      "expected": "Actual size, family and download/import information",
+      "capture_role": "Support",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/ModelsActivity.java"
+      ]
+    },
+    {
+      "id": "download-import-active",
+      "purpose": "Show progress and cancellation during a model download or import.",
+      "navigation": "Choose a model to download or import a local model file.",
+      "state": "Actual progress, cancellation and leave guard",
+      "expected": "Actual progress, cancellation and leave guard",
+      "capture_role": "Support; requires separate transfer authorization",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/ModelsActivity.java"
+      ]
+    },
+    {
+      "id": "model-replacement-removal",
+      "purpose": "Model replacement/removal — Existing model menu",
+      "navigation": "Existing model menu",
+      "state": "Real confirmation and preserved current-model contract",
+      "expected": "Real confirmation and preserved current-model contract",
+      "capture_role": "Support; avoid mutating personal models",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/ModelsActivity.java"
+      ]
+    },
+    {
+      "id": "dictionary-words",
+      "purpose": "Add preferred spellings for names and phrases.",
+      "navigation": "Open Dictionary and select Preferred words.",
+      "state": "Two fictional preferred phrases have been saved automatically.",
+      "expected": "The list shows both phrases, with Clear and no separate Save button.",
+      "capture_role": "Hero candidate",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/CustomTermsActivity.java"
+      ]
+    },
+    {
+      "id": "personal-corrections",
+      "purpose": "Group misheard phrases by the spelling they should become.",
+      "navigation": "Open Dictionary and select Corrections.",
+      "state": "Exact corrections are enabled and two replacement groups are saved.",
+      "expected": "The list shows each replacement and its number of heard forms.",
+      "capture_role": "Support",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/CustomTermsActivity.java"
+      ]
+    },
+    {
+      "id": "personal-correction-editor",
+      "purpose": "Enter the mishearings and spelling for one replacement group.",
+      "navigation": "Select a saved group or tap Add correction.",
+      "state": "The Cobalt Field correction is open with three heard forms.",
+      "expected": "Each heard form appears on its own line above the shared spelling.",
+      "capture_role": "Support",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/CustomTermsActivity.java"
+      ]
+    },
+    {
+      "id": "dictionary-info",
+      "purpose": "Dictionary info — Dictionary info button",
+      "navigation": "Dictionary info button",
+      "state": "Shipped explanation and Close",
+      "expected": "Shipped explanation and Close",
+      "capture_role": "Support",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/CustomTermsActivity.java"
+      ]
+    },
+    {
+      "id": "unsaved-clear-guard",
+      "purpose": "Unsaved/clear guard — Edit then leave, or Clear",
+      "navigation": "Edit then leave, or Clear",
+      "state": "Real warning before discarding local text",
+      "expected": "Real warning before discarding local text",
+      "capture_role": "Support",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/CustomTermsActivity.java"
+      ]
+    },
+    {
+      "id": "transcript-recovery",
+      "purpose": "Transcript recovery — Keyboard settings → Recovery",
+      "navigation": "Keyboard settings → Recovery",
+      "state": "Task-owned recovered text or truthful empty state",
+      "expected": "Task-owned recovered text or truthful empty state",
+      "capture_role": "Support",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/ImeTranscriptRecoveryActivity.java"
+      ]
+    },
+    {
+      "id": "recovery-deletion",
+      "purpose": "Recovery deletion — Delete in recovery",
+      "navigation": "Delete in recovery",
+      "state": "Confirm before removal",
+      "expected": "Confirm before removal",
+      "capture_role": "Support",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/ImeTranscriptRecoveryActivity.java"
+      ]
+    },
+    {
+      "id": "donation",
+      "purpose": "Donation — About → Donate",
+      "navigation": "About → Donate",
+      "state": "Actual wallet handoff or fallback address",
+      "expected": "Actual wallet handoff or fallback address",
+      "capture_role": "Document the handoff; payments require separate authorization",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/MainActivity.java"
+      ]
+    }
+  ]
+}

@@ -1,20 +1,32 @@
 package dev.notune.transcribe;
 
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.Editable;
+import android.text.InputFilter;
+import android.text.InputType;
 import android.text.TextWatcher;
+import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ImageButton;
 import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.appcompat.app.AlertDialog;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.materialswitch.MaterialSwitch;
 import com.google.android.material.snackbar.Snackbar;
 import com.google.android.material.textfield.TextInputLayout;
+import com.google.android.material.textfield.TextInputEditText;
 
 import java.io.File;
 import java.io.IOException;
@@ -26,78 +38,98 @@ import java.util.List;
 
 /** Compact editor for model-aware hints and all-model exact corrections. */
 public final class CustomTermsActivity extends AppCompatActivity {
+    private static final long WORDS_SAVE_DELAY_MS = 350;
+
+    private final Handler wordsHandler = new Handler(Looper.getMainLooper());
+    private final Runnable saveWordsAfterTyping = () -> flushWords();
     private EditText editor;
+    private TextInputLayout wordsInput;
     private TextView supportText;
     private TextView countText;
-    private Button saveButton;
     private boolean whisperPromptActive;
-    private LinearLayout correctionsRows;
-    private TextView correctionsCountText;
+    private TextView correctionsLoadError;
+    private TextView correctionsPausedNotice;
     private Button correctionsAddButton;
-    private Button correctionsSaveButton;
     private MaterialSwitch correctionsEnabledSwitch;
-    private View correctionsContent;
-    private Button correctionsToggle;
+    private ListView correctionsList;
+    private CorrectionRows correctionRows;
     private boolean updatingCorrectionsSwitch;
+    private List<PersonalCorrections.Rule> correctionRules = Collections.emptyList();
+    private List<PersonalCorrections.Group> correctionGroups = Collections.emptyList();
+    private String savedWordsText;
+    private String storedWordsText;
+    private int section;
+    private AlertDialog correctionDialog;
+    private TextInputEditText draftHeard;
+    private TextInputEditText draftWritten;
+    private int draftIndex = -1;
+    private boolean correctionsLoaded;
+    private boolean correctionsLoadFailed;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
+            @Override public void handleOnBackPressed() { attemptFinish(); }
+        });
         setContentView(R.layout.activity_custom_terms);
 
-        findViewById(R.id.custom_terms_close).setOnClickListener(view -> finish());
+        findViewById(R.id.custom_terms_close).setOnClickListener(view -> attemptFinish());
+        findViewById(R.id.dictionary_tab_words).setOnClickListener(view -> showSection(0));
+        findViewById(R.id.dictionary_tab_corrections).setOnClickListener(view -> {
+            flushWords();
+            showSection(1);
+        });
+        findViewById(R.id.dictionary_info).setOnClickListener(view -> showSectionInfo());
         editor = findViewById(R.id.custom_terms_editor);
+        wordsInput = findViewById(R.id.custom_terms_input);
         supportText = findViewById(R.id.custom_terms_support);
         countText = findViewById(R.id.custom_terms_count);
-        saveButton = findViewById(R.id.custom_terms_save);
-        saveButton.setOnClickListener(view -> save());
         findViewById(R.id.custom_terms_clear).setOnClickListener(view -> confirmClear());
+        loadWords();
         editor.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
-                updateValidation();
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                wordsHandler.removeCallbacks(saveWordsAfterTyping);
+                wordsHandler.postDelayed(saveWordsAfterTyping, WORDS_SAVE_DELAY_MS);
             }
-            @Override public void afterTextChanged(Editable s) {}
         });
-        correctionsRows = findViewById(R.id.personal_corrections_rows);
-        correctionsCountText = findViewById(R.id.personal_corrections_count);
-        correctionsAddButton = findViewById(R.id.personal_corrections_add);
-        correctionsSaveButton = findViewById(R.id.personal_corrections_save);
-        correctionsEnabledSwitch = findViewById(R.id.personal_corrections_enabled);
-        correctionsContent = findViewById(R.id.personal_corrections_content);
-        correctionsToggle = findViewById(R.id.personal_corrections_toggle);
-        correctionsToggle.setOnClickListener(view -> setCorrectionsVisible(
-                correctionsContent.getVisibility() != View.VISIBLE));
-        correctionsAddButton.setOnClickListener(view -> addEmptyCorrectionRow());
-        correctionsSaveButton.setOnClickListener(view -> saveCorrections());
-        findViewById(R.id.personal_corrections_clear)
+        correctionsList = findViewById(R.id.personal_corrections_rows);
+        View header = getLayoutInflater().inflate(R.layout.personal_corrections_header,
+                correctionsList, false);
+        correctionsList.setItemsCanFocus(true);
+        correctionsList.addHeaderView(header, null, false);
+        correctionRows = new CorrectionRows();
+        correctionsList.setAdapter(correctionRows);
+        correctionsLoadError = header.findViewById(R.id.personal_corrections_load_error);
+        correctionsPausedNotice = header.findViewById(R.id.personal_corrections_paused);
+        correctionsAddButton = header.findViewById(R.id.personal_corrections_add);
+        correctionsEnabledSwitch = header.findViewById(R.id.personal_corrections_enabled);
+        correctionsEnabledSwitch.setSaveEnabled(false);
+        correctionsAddButton.setOnClickListener(view -> showCorrectionEditor(-1, "", ""));
+        header.findViewById(R.id.personal_corrections_clear)
                 .setOnClickListener(view -> confirmClearCorrections());
-        load();
-        loadCorrections();
+        header.findViewById(R.id.dictionary_corrections_info)
+                .setOnClickListener(view -> showSectionInfo());
+        showSection(savedInstanceState == null ? 0 : savedInstanceState.getInt("dictionary_section", 0));
+        if (savedInstanceState != null && savedInstanceState.getBoolean("dictionary_draft_open")) {
+            showCorrectionEditor(savedInstanceState.getInt("dictionary_draft_index", -1),
+                    savedInstanceState.getString("dictionary_draft_heard", ""),
+                    savedInstanceState.getString("dictionary_draft_written", ""));
+        }
         correctionsEnabledSwitch.setOnCheckedChangeListener((button, checked) -> {
             if (updatingCorrectionsSwitch) return;
             try {
-                if (checked) {
-                    PersonalCorrections.Parsed parsed = PersonalCorrections.writePairs(
-                            getFilesDir(), collectCorrectionPairs());
-                    if (parsed.rules.isEmpty()) {
-                        setCorrectionsSwitch(false);
-                        snackbar(getString(R.string.personal_corrections_enable_empty));
-                        return;
-                    }
-                    setCorrectionRows(parsed.rules);
-                }
                 PersonalCorrections.setEnabled(getFilesDir(), checked);
                 snackbar(getString(checked
                         ? R.string.personal_corrections_enabled_notice
                         : R.string.personal_corrections_disabled_notice));
-            } catch (PersonalCorrections.InvalidCorrectionsException error) {
-                setCorrectionsSwitch(false);
-                snackbar(correctionsProblemMessage(error.problem));
             } catch (IOException error) {
                 setCorrectionsSwitch(!checked);
                 snackbar(getString(R.string.personal_corrections_save_failed));
             }
+            updateCorrectionsPausedNotice();
         });
     }
 
@@ -107,13 +139,20 @@ public final class CustomTermsActivity extends AppCompatActivity {
         updateSupport();
     }
 
-    private void load() {
+    @Override
+    protected void onPause() {
+        flushWords();
+        super.onPause();
+    }
+
+    private void loadWords() {
         try {
             CustomTerms.Parsed parsed = CustomTerms.read(getFilesDir());
+            storedWordsText = parsed.storedText;
             editor.setText(parsed.storedText);
             editor.setSelection(editor.length());
         } catch (IOException | CustomTerms.InvalidTermsException error) {
-            snackbar(getString(R.string.custom_terms_load_failed));
+            wordsInput.setError(getString(R.string.custom_terms_load_failed));
             // Preserve recoverability if an older or externally restored file
             // does not meet the current bounds: show its bounded raw contents
             // so the user can edit or clear it, but native code will ignore it.
@@ -126,49 +165,115 @@ public final class CustomTermsActivity extends AppCompatActivity {
                 editor.setText("");
             }
         }
-        updateValidation();
+        savedWordsText = editor.getText().toString();
     }
 
     private void loadCorrections() {
-        boolean hasSavedRules = false;
+        setCorrectionsSwitch(PersonalCorrections.isEnabled(getFilesDir()));
         try {
             PersonalCorrections.Parsed parsed = PersonalCorrections.read(getFilesDir());
+            correctionsLoadFailed = false;
             setCorrectionRows(parsed.rules);
-            hasSavedRules = !parsed.rules.isEmpty();
         } catch (IOException | PersonalCorrections.InvalidCorrectionsException error) {
-            // Native inference also ignores an invalid restored file. Keep it
-            // untouched until the user explicitly saves or clears new pairs.
+            correctionsLoadFailed = true;
+            snackbar(getString(R.string.dictionary_corrections_unreadable));
+            // Preserve unreadable bytes until the explicit Clear confirmation.
             setCorrectionRows(Collections.emptyList());
         }
-        try {
-            correctionsEnabledSwitch.setChecked(
-                    PersonalCorrections.reconcileEnabled(getFilesDir()));
-        } catch (IOException error) {
-            correctionsEnabledSwitch.setChecked(false);
+    }
+
+    private void showSection(int selected) {
+        section = selected == 1 ? 1 : 0;
+        if (section == 1 && !correctionsLoaded) {
+            loadCorrections();
+            correctionsLoaded = true;
         }
-        setCorrectionsVisible(hasSavedRules || correctionsEnabledSwitch.isChecked());
-        updateCorrectionsValidation();
+        findViewById(R.id.dictionary_preferred_section).setVisibility(
+                section == 0 ? View.VISIBLE : View.GONE);
+        findViewById(R.id.dictionary_info).setVisibility(
+                section == 0 ? View.VISIBLE : View.GONE);
+        correctionsList.setVisibility(section == 1 ? View.VISIBLE : View.GONE);
+        com.google.android.material.button.MaterialButton words =
+                findViewById(R.id.dictionary_tab_words);
+        com.google.android.material.button.MaterialButton corrections =
+                findViewById(R.id.dictionary_tab_corrections);
+        words.setCheckable(true);
+        corrections.setCheckable(true);
+        words.setChecked(section == 0);
+        words.setSelected(section == 0);
+        corrections.setChecked(section == 1);
+        corrections.setSelected(section == 1);
     }
 
-    private void setCorrectionsVisible(boolean visible) {
-        correctionsContent.setVisibility(visible ? View.VISIBLE : View.GONE);
-        correctionsToggle.setText(visible
-                ? R.string.personal_corrections_hide : R.string.personal_corrections_show);
+    private void showSectionInfo() {
+        String message = section == 0
+                ? getString(R.string.dictionary_words_explanation) + "\n\n" + supportText.getText()
+                : getString(R.string.dictionary_correction_explanation);
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.dictionary_how_it_works)
+                .setMessage(message)
+                .setPositiveButton(android.R.string.ok, null).show();
     }
 
-    private void save() {
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        outState.putInt("dictionary_section", section);
+        if (correctionDialog != null && correctionDialog.isShowing()) {
+            outState.putBoolean("dictionary_draft_open", true);
+            outState.putInt("dictionary_draft_index", draftIndex);
+            outState.putString("dictionary_draft_heard", draftHeard.getText().toString());
+            outState.putString("dictionary_draft_written", draftWritten.getText().toString());
+        }
+        super.onSaveInstanceState(outState);
+    }
+
+
+    @Override
+    protected void onDestroy() {
+        wordsHandler.removeCallbacks(saveWordsAfterTyping);
+        if (correctionDialog != null) correctionDialog.dismiss();
+        super.onDestroy();
+    }
+
+    private void attemptFinish() {
+        if (flushWords()) {
+            finish();
+        } else {
+            new MaterialAlertDialogBuilder(this)
+                    .setTitle(R.string.dictionary_discard_title)
+                    .setMessage(R.string.dictionary_discard_message)
+                    .setNegativeButton(R.string.dictionary_keep_editing, null)
+                    .setPositiveButton(R.string.dictionary_discard, (dialog, which) -> {
+                        editor.setText(savedWordsText);
+                        finish();
+                    })
+                    .show();
+        }
+    }
+
+    private boolean flushWords() {
+        wordsHandler.removeCallbacks(saveWordsAfterTyping);
+        String text = editor.getText().toString();
+        if (savedWordsText.equals(text)) {
+            if (storedWordsText != null) wordsInput.setError(null);
+            return true;
+        }
         try {
-            CustomTerms.Parsed parsed = CustomTerms.write(
-                    getFilesDir(), editor.getText().toString());
-            editor.setText(parsed.storedText);
-            editor.setSelection(editor.length());
-            snackbar(getString(R.string.custom_terms_saved, parsed.terms.size()));
-            updateSupport();
+            CustomTerms.Parsed parsed = CustomTerms.parse(text);
+            if (!parsed.storedText.equals(storedWordsText)) {
+                CustomTerms.writeParsed(getFilesDir(), parsed);
+                storedWordsText = parsed.storedText;
+            }
+            savedWordsText = text;
+            wordsInput.setError(null);
+            showWordsCount(parsed);
+            return true;
         } catch (CustomTerms.InvalidTermsException error) {
-            snackbar(problemMessage(error.problem));
+            wordsInput.setError(problemMessage(error.problem));
         } catch (IOException error) {
-            snackbar(getString(R.string.custom_terms_save_failed));
+            wordsInput.setError(getString(R.string.custom_terms_save_failed));
         }
+        return false;
     }
 
     private void confirmClear() {
@@ -178,7 +283,10 @@ public final class CustomTermsActivity extends AppCompatActivity {
                 .setPositiveButton(R.string.custom_terms_clear, (dialog, which) -> {
                     try {
                         CustomTerms.write(getFilesDir(), "");
+                        savedWordsText = "";
+                        storedWordsText = "";
                         editor.setText("");
+                        flushWords();
                         snackbar(getString(R.string.custom_terms_cleared));
                         updateSupport();
                     } catch (IOException | CustomTerms.InvalidTermsException error) {
@@ -189,23 +297,6 @@ public final class CustomTermsActivity extends AppCompatActivity {
                 .show();
     }
 
-    private void saveCorrections() {
-        try {
-            PersonalCorrections.Parsed parsed = PersonalCorrections.writePairs(
-                    getFilesDir(), collectCorrectionPairs());
-            setCorrectionRows(parsed.rules);
-            if (parsed.rules.isEmpty()) {
-                PersonalCorrections.setEnabled(getFilesDir(), false);
-                setCorrectionsSwitch(false);
-            }
-            snackbar(getString(R.string.personal_corrections_saved, parsed.rules.size()));
-        } catch (PersonalCorrections.InvalidCorrectionsException error) {
-            snackbar(correctionsProblemMessage(error.problem));
-        } catch (IOException error) {
-            snackbar(getString(R.string.personal_corrections_save_failed));
-        }
-    }
-
     private void confirmClearCorrections() {
         new MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.personal_corrections_clear_title)
@@ -213,8 +304,7 @@ public final class CustomTermsActivity extends AppCompatActivity {
                 .setPositiveButton(R.string.custom_terms_clear, (dialog, which) -> {
                     try {
                         PersonalCorrections.write(getFilesDir(), "");
-                        PersonalCorrections.setEnabled(getFilesDir(), false);
-                        setCorrectionsSwitch(false);
+                        correctionsLoadFailed = false;
                         setCorrectionRows(Collections.emptyList());
                         snackbar(getString(R.string.personal_corrections_cleared));
                     } catch (IOException | PersonalCorrections.InvalidCorrectionsException error) {
@@ -226,77 +316,166 @@ public final class CustomTermsActivity extends AppCompatActivity {
     }
 
     private void setCorrectionRows(List<PersonalCorrections.Rule> rules) {
-        correctionsRows.removeAllViews();
-        if (rules.isEmpty()) {
-            addCorrectionRow("", "", false);
-        } else {
-            for (PersonalCorrections.Rule rule : rules) {
-                addCorrectionRow(rule.heard, rule.written, false);
-            }
-        }
+        correctionRules = rules;
+        correctionGroups = PersonalCorrections.groups(rules);
+        correctionRows.notifyDataSetChanged();
         updateCorrectionsValidation();
     }
 
-    private void addEmptyCorrectionRow() {
-        for (int index = 0; index < correctionsRows.getChildCount(); index++) {
-            View row = correctionsRows.getChildAt(index);
-            EditText original = row.findViewById(R.id.personal_correction_original);
-            EditText replacement = row.findViewById(R.id.personal_correction_replacement);
-            if (original.getText().length() == 0 && replacement.getText().length() == 0) {
-                original.requestFocus();
-                return;
-            }
+    private final class CorrectionRows extends BaseAdapter {
+        @Override public int getCount() {
+            return correctionGroups.size();
         }
-        addCorrectionRow("", "", true);
+
+        @Override public PersonalCorrections.Group getItem(int position) {
+            return correctionGroups.get(position);
+        }
+
+        @Override public long getItemId(int position) {
+            return position;
+        }
+
+        @Override public View getView(int position, View convertView, ViewGroup parent) {
+            PersonalCorrections.Group group = getItem(position);
+            View row = convertView == null ? getLayoutInflater().inflate(
+                    R.layout.item_personal_correction, parent, false) : convertView;
+            Button edit = row.findViewById(R.id.personal_correction_edit);
+            int count = group.heard.size();
+            String label = count == 1
+                    ? getString(R.string.dictionary_correction_item, group.heard.get(0), group.written)
+                    : getString(R.string.dictionary_correction_group, group.written, count);
+            edit.setText(group.hasInactiveRules
+                    ? getString(R.string.dictionary_correction_inactive_group, label) : label);
+            edit.setOnClickListener(view -> showCorrectionEditor(
+                    position, String.join("\n", group.heard), group.written));
+            ImageButton delete = row.findViewById(R.id.personal_correction_delete);
+            delete.setContentDescription(getString(R.string.dictionary_remove_correction, group.written));
+            delete.setOnClickListener(view -> confirmRemoveCorrection(group));
+            return row;
+        }
     }
 
-    private void addCorrectionRow(String originalValue, String replacementValue,
-            boolean focus) {
-        if (correctionsRows.getChildCount() >= PersonalCorrections.MAX_RULES) return;
-        View row = getLayoutInflater().inflate(
-                R.layout.item_personal_correction, correctionsRows, false);
-        EditText original = row.findViewById(R.id.personal_correction_original);
-        EditText replacement = row.findViewById(R.id.personal_correction_replacement);
-        TextInputLayout replacementLayout = row.findViewById(
-                R.id.personal_correction_replacement_layout);
-        TextWatcher watcher = new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
-                updateCorrectionsValidation();
-            }
-            @Override public void afterTextChanged(Editable s) {}
-        };
-        original.addTextChangedListener(watcher);
-        replacement.addTextChangedListener(watcher);
-        original.setText(originalValue);
-        replacement.setText(replacementValue);
-        replacementLayout.setEndIconOnClickListener(view -> {
-            if (correctionsRows.getChildCount() == 1) {
-                original.setText("");
-                replacement.setText("");
-                original.requestFocus();
+    private void showCorrectionEditor(int requestedIndex, String originalValue, String replacementValue) {
+        final int index = requestedIndex >= 0 && requestedIndex < correctionGroups.size()
+                ? requestedIndex : -1;
+        draftIndex = index;
+        PersonalCorrections.Group saved = index < 0 ? null : correctionGroups.get(index);
+        final String savedHeard = saved == null ? "" : String.join("\n", saved.heard);
+        final String savedWritten = saved == null ? "" : saved.written;
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        int padding = (int) (16 * getResources().getDisplayMetrics().density);
+        form.setPadding(padding, padding, padding, 0);
+        TextInputLayout heardLayout = new TextInputLayout(this);
+        heardLayout.setHint(getString(R.string.personal_corrections_original_hint));
+        heardLayout.setHelperText(getString(R.string.dictionary_correction_variants_hint));
+        draftHeard = new TextInputEditText(heardLayout.getContext());
+        draftHeard.setId(R.id.personal_correction_original);
+        draftHeard.setSaveEnabled(false);
+        draftHeard.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        draftHeard.setGravity(Gravity.TOP | Gravity.START);
+        draftHeard.setMinLines(2);
+        draftHeard.setMaxLines(5);
+        draftHeard.setFilters(new InputFilter[] {
+                new InputFilter.LengthFilter(PersonalCorrections.MAX_FILE_BYTES)
+        });
+        draftHeard.setText(originalValue);
+        heardLayout.addView(draftHeard);
+        form.addView(heardLayout);
+        TextInputLayout writtenLayout = new TextInputLayout(this);
+        writtenLayout.setHint(getString(R.string.personal_corrections_replacement_hint));
+        draftWritten = new TextInputEditText(writtenLayout.getContext());
+        draftWritten.setId(R.id.personal_correction_replacement);
+        draftWritten.setSaveEnabled(false);
+        draftWritten.setSingleLine(true);
+        draftWritten.setFilters(new InputFilter[] {
+                new InputFilter.LengthFilter(2 * PersonalCorrections.MAX_SIDE_CODE_POINTS)
+        });
+        draftWritten.setText(replacementValue);
+        writtenLayout.addView(draftWritten);
+        form.addView(writtenLayout);
+        ScrollView scrollForm = new ScrollView(this);
+        scrollForm.addView(form);
+        correctionDialog = new MaterialAlertDialogBuilder(this)
+                .setBackground(androidx.appcompat.content.res.AppCompatResources.getDrawable(
+                        this, R.drawable.bg_dialog_outline))
+                .setTitle(index < 0 ? R.string.dictionary_add_correction
+                        : R.string.dictionary_edit_correction)
+                .setView(scrollForm)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.dictionary_save_correction, null)
+                .setCancelable(false)
+                .create();
+        correctionDialog.show();
+        correctionDialog.getButton(android.content.DialogInterface.BUTTON_NEGATIVE)
+                .setOnClickListener(view -> {
+            boolean changed = !savedHeard.equals(draftHeard.getText().toString())
+                    || !savedWritten.equals(draftWritten.getText().toString());
+            if (changed) {
+                new MaterialAlertDialogBuilder(this)
+                        .setTitle(R.string.dictionary_discard_title)
+                        .setMessage(R.string.dictionary_discard_message)
+                        .setNegativeButton(R.string.dictionary_keep_editing, null)
+                        .setPositiveButton(R.string.dictionary_discard,
+                                (dialog, which) -> correctionDialog.dismiss()).show();
             } else {
-                correctionsRows.removeView(row);
-                updateCorrectionsValidation();
+                correctionDialog.dismiss();
             }
         });
-        correctionsRows.addView(row);
-        updateCorrectionsValidation();
-        if (focus) original.requestFocus();
+        correctionDialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)
+                .setOnClickListener(view -> {
+            if (correctionsLoadFailed) {
+                heardLayout.setError(getString(R.string.dictionary_corrections_unreadable));
+                return;
+            }
+            heardLayout.setError(null);
+            writtenLayout.setError(null);
+            try {
+                List<PersonalCorrections.Rule> next = PersonalCorrections.editGroup(
+                        correctionRules, saved == null ? null : saved.written,
+                        draftHeard.getText().toString(), draftWritten.getText().toString());
+                PersonalCorrections.Parsed parsed = PersonalCorrections.writePairs(
+                        getFilesDir(), next);
+                setCorrectionRows(parsed.rules);
+                correctionDialog.dismiss();
+                if (correctionsEnabledSwitch.isChecked()) {
+                    snackbar(getString(R.string.personal_corrections_saved, parsed.rules.size()));
+                } else {
+                    Snackbar.make(findViewById(android.R.id.content),
+                                    R.string.dictionary_corrections_saved_off, Snackbar.LENGTH_LONG)
+                            .setAction(R.string.dictionary_corrections_turn_on,
+                                    ignored -> correctionsEnabledSwitch.setChecked(true))
+                            .show();
+                }
+            } catch (PersonalCorrections.InvalidCorrectionsException error) {
+                String message = correctionsProblemMessage(error.problem);
+                heardLayout.setError(message);
+                snackbar(message);
+            } catch (IOException error) {
+                snackbar(getString(R.string.personal_corrections_save_failed));
+            }
+        });
     }
 
-    private List<PersonalCorrections.Rule> collectCorrectionPairs() {
-        List<PersonalCorrections.Rule> pairs = new ArrayList<>();
-        for (int index = 0; index < correctionsRows.getChildCount(); index++) {
-            View row = correctionsRows.getChildAt(index);
-            String original = ((EditText) row.findViewById(
-                    R.id.personal_correction_original)).getText().toString();
-            String replacement = ((EditText) row.findViewById(
-                    R.id.personal_correction_replacement)).getText().toString();
-            if (original.trim().isEmpty() && replacement.trim().isEmpty()) continue;
-            pairs.add(new PersonalCorrections.Rule(original, replacement));
-        }
-        return pairs;
+    private void confirmRemoveCorrection(PersonalCorrections.Group group) {
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.personal_corrections_remove)
+                .setMessage(group.heard.size() == 1
+                        ? getString(R.string.dictionary_correction_item, group.heard.get(0), group.written)
+                        : getString(R.string.dictionary_correction_remove_group,
+                                group.heard.size(), group.written))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.personal_corrections_remove, (dialog, which) -> {
+                    List<PersonalCorrections.Rule> next = new ArrayList<>(correctionRules);
+                    next.removeIf(rule -> rule.written.equals(group.written));
+                    try {
+                        PersonalCorrections.Parsed parsed = PersonalCorrections.writePairs(
+                                getFilesDir(), next);
+                        setCorrectionRows(parsed.rules);
+                    } catch (PersonalCorrections.InvalidCorrectionsException | IOException error) {
+                        snackbar(getString(R.string.personal_corrections_save_failed));
+                    }
+                }).show();
     }
 
     private void setCorrectionsSwitch(boolean checked) {
@@ -305,36 +484,33 @@ public final class CustomTermsActivity extends AppCompatActivity {
         updatingCorrectionsSwitch = false;
     }
 
-    private void updateValidation() {
-        try {
-            CustomTerms.Parsed parsed = CustomTerms.parse(editor.getText().toString());
-            countText.setText(whisperPromptActive
-                    ? getString(R.string.custom_terms_count_whisper,
-                            parsed.terms.size(), CustomTerms.MAX_TERMS,
-                            parsed.prompt.getBytes(StandardCharsets.UTF_8).length,
-                            CustomTerms.MAX_PROMPT_UTF8_BYTES)
-                    : getString(R.string.custom_terms_count,
-                            parsed.terms.size(), CustomTerms.MAX_TERMS));
-            saveButton.setEnabled(true);
-        } catch (CustomTerms.InvalidTermsException error) {
-            countText.setText(problemMessage(error.problem));
-            saveButton.setEnabled(false);
-        }
+    private void showWordsCount(CustomTerms.Parsed parsed) {
+        countText.setText(whisperPromptActive
+                ? getString(R.string.custom_terms_count_whisper,
+                        parsed.terms.size(), CustomTerms.MAX_TERMS,
+                        parsed.prompt.getBytes(StandardCharsets.UTF_8).length,
+                        CustomTerms.MAX_PROMPT_UTF8_BYTES)
+                : getString(R.string.custom_terms_count,
+                        parsed.terms.size(), CustomTerms.MAX_TERMS));
+    }
+
+    private void updateCorrectionsPausedNotice() {
+        correctionsPausedNotice.setVisibility(
+                !correctionsLoadFailed && !correctionsEnabledSwitch.isChecked()
+                        ? View.VISIBLE : View.GONE);
     }
 
     private void updateCorrectionsValidation() {
-        try {
-            PersonalCorrections.Parsed parsed = PersonalCorrections.fromPairs(
-                    collectCorrectionPairs());
-            correctionsCountText.setText(getString(R.string.personal_corrections_count,
-                    parsed.rules.size(), PersonalCorrections.MAX_RULES));
-            correctionsSaveButton.setEnabled(true);
-        } catch (PersonalCorrections.InvalidCorrectionsException error) {
-            correctionsCountText.setText(correctionsProblemMessage(error.problem));
-            correctionsSaveButton.setEnabled(false);
-        }
+        updateCorrectionsPausedNotice();
+        correctionsLoadError.setText(correctionsLoadFailed
+                ? R.string.dictionary_corrections_unreadable
+                : R.string.dictionary_corrections_inactive_warning);
+        boolean hasInactiveRules = correctionGroups.stream().anyMatch(group -> group.hasInactiveRules);
+        correctionsLoadError.setVisibility(correctionsLoadFailed || hasInactiveRules
+                ? View.VISIBLE : View.GONE);
+        correctionsEnabledSwitch.setEnabled(!correctionsLoadFailed);
         correctionsAddButton.setEnabled(
-                correctionsRows.getChildCount() < PersonalCorrections.MAX_RULES);
+                !correctionsLoadFailed && correctionRules.size() < PersonalCorrections.MAX_RULES);
     }
 
     private void updateSupport() {
@@ -356,7 +532,11 @@ public final class CustomTermsActivity extends AppCompatActivity {
             whisperPromptActive = false;
             supportText.setText(R.string.custom_terms_support_unavailable);
         }
-        updateValidation();
+        try {
+            showWordsCount(CustomTerms.parse(editor.getText().toString()));
+        } catch (CustomTerms.InvalidTermsException error) {
+            wordsInput.setError(problemMessage(error.problem));
+        }
     }
 
     private String correctionsProblemMessage(PersonalCorrections.Problem problem) {
@@ -371,6 +551,8 @@ public final class CustomTermsActivity extends AppCompatActivity {
             case SIDE_TOO_LONG:
                 return getString(R.string.personal_corrections_error_length,
                         PersonalCorrections.MAX_SIDE_CODE_POINTS);
+            case FILE_TOO_LARGE:
+                return getString(R.string.dictionary_corrections_file_too_large);
             case INVALID_CONTROL:
                 return getString(R.string.personal_corrections_error_unsafe);
             case AMBIGUOUS_SOURCE:

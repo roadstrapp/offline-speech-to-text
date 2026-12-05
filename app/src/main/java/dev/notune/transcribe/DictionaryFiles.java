@@ -9,18 +9,26 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.util.Arrays;
 
 /** Bounded UTF-8 reads and complete atomic publications for private dictionary files. */
 final class DictionaryFiles {
     private DictionaryFiles() {}
 
     static String read(File file, int maximumBytes) throws IOException {
-        byte[] bytes = new byte[maximumBytes + 1];
+        int limit = maximumBytes + 1;
+        byte[] bytes;
         int count = 0;
         try (FileInputStream input = new FileInputStream(file)) {
-            int next;
-            while (count < bytes.length
-                    && (next = input.read(bytes, count, bytes.length - count)) != -1) {
+            long fileBytes = input.getChannel().size();
+            if (fileBytes > maximumBytes) throw new IOException("dictionary exceeds limit");
+            bytes = new byte[(int) fileBytes + 1];
+            while (count < limit) {
+                if (count == bytes.length) {
+                    bytes = Arrays.copyOf(bytes, Math.min(limit, Math.max(256, count * 2)));
+                }
+                int next = input.read(bytes, count, bytes.length - count);
+                if (next == -1) break;
                 count += next;
             }
         }

@@ -120,7 +120,11 @@ final class CustomTerms {
 
     static Parsed write(File filesDir, String raw) throws IOException, InvalidTermsException {
         Parsed parsed = parse(raw);
-        DictionaryFiles.write(filesDir, FILE_NAME, parsed.storedText);
+        writeParsed(filesDir, parsed);
         return parsed;
+    }
+
+    static void writeParsed(File filesDir, Parsed parsed) throws IOException {
+        DictionaryFiles.write(filesDir, FILE_NAME, parsed.storedText);
     }
 }

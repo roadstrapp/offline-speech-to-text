@@ -60,7 +60,7 @@ final class TroubleshootingSession {
 
     void pipeline(long prepareMs, long decodeMs, long postprocessMs, long stopWaitMs, int windows, int family, int warm) {
         if (ended) return;
-        String[] families = {"unknown", "whisper", "parakeet", "moonshine", "gigaam", "medasr"};
+        String[] families = {"unknown", "whisper", "parakeet", "moonshine", "gigaam", "medasr", "granite"};
         DiagnosticLog.troubleshootingEvent(filesDir, "pipeline", prefix()
                 + ",prepare_ms=" + Math.max(0, prepareMs)
                 + ",decode_ms=" + Math.max(0, decodeMs)
@@ -77,6 +77,13 @@ final class TroubleshootingSession {
         resourceSnapshot();
         ended = true;
         handler.removeCallbacks(sample);
+    }
+
+    void windowPlan(long rawLimitMs, int plannedWindows) {
+        if (ended) return;
+        DiagnosticLog.troubleshootingEvent(filesDir, "window_plan", prefix()
+                + ",raw_window_limit_ms=" + Math.max(0, rawLimitMs)
+                + ",planned_windows=" + Math.max(0, plannedWindows));
     }
 
     private String prefix() {
