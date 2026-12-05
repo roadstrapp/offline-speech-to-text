@@ -1,0 +1,23 @@
+{
+  "release": "0.28.1",
+  "images": [
+    {
+      "screen": "installed-models",
+      "image": "images/granite-installed-models.png",
+      "caption": "Switch between installed speech models.",
+      "sha256": "9aa5d9d7940d7fac9f7e70c8ec2abafcdd8e45f8dc92423f70c26dec2e2ed8ec"
+    },
+    {
+      "screen": "personal-corrections",
+      "image": "images/corrections-list.png",
+      "caption": "Group recurring mishearings under one correct spelling.",
+      "sha256": "8eb3830f1677603dcd149a71a2852f67a3db24de65d31a05d20a0dd4ee814e47"
+    },
+    {
+      "screen": "personal-correction-editor",
+      "image": "images/correction-editor.png",
+      "caption": "Put each mishearing on its own line.",
+      "sha256": "e1c3178e0af1f3c9fed8748bc00e29304adf733c643b80b953009f7ea155f97b"
+    }
+  ]
+}

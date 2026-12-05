@@ -71,60 +71,86 @@ struct Word<'a> {
     raw: &'a str,
 }
 
-fn words(text: &str) -> Vec<Word<'_>> {
-    let mut result = Vec::new();
-    let mut start = None;
-    for (index, character) in text.char_indices() {
-        if character.is_whitespace() {
-            if let Some(word_start) = start.take() {
-                push_word(&mut result, text, word_start, index);
-            }
-        } else if start.is_none() {
-            start = Some(index);
-        }
-    }
-    if let Some(word_start) = start {
-        push_word(&mut result, text, word_start, text.len());
-    }
-    result
-}
-
-fn push_word<'a>(result: &mut Vec<Word<'a>>, text: &'a str, start: usize, end: usize) {
-    let raw = &text[start..end];
-    let normalized: String = raw
-        .chars()
-        .filter(|character| character.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect();
-    if !normalized.is_empty() {
-        result.push(Word {
-            start,
+fn words(text: &str) -> impl DoubleEndedIterator<Item = Word<'_>> {
+    text.split_whitespace().filter_map(|raw| {
+        let normalized: String = raw
+            .chars()
+            .filter(|character| character.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect();
+        (!normalized.is_empty()).then(|| Word {
+            // `raw` borrows directly from `text`, so this is its byte offset.
+            start: raw.as_ptr() as usize - text.as_ptr() as usize,
             normalized,
             raw,
-        });
-    }
+        })
+    })
 }
 
 /// Merge two overlapping ASR hypotheses without cutting at an audio sample.
 /// A bounded edit-distance search tolerates a wrong or spurious boundary word.
 /// With no trustworthy alignment, preserve both results rather than silently
 /// dropping speech.
+#[cfg(test)]
 pub(crate) fn stitch(previous: &str, next: &str) -> String {
-    let previous = previous.trim();
+    stitch_with_join(previous, next).0
+}
+
+/// How `stitch_into` combined its inputs, in output byte offsets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StitchOutcome {
+    /// No alignment: both results were kept, joined by a space before `join`.
+    /// Words on either side were recognized independently.
+    Fallback { join: usize },
+    /// The output keeps the trimmed previous text only before `truncated_at`.
+    Aligned { truncated_at: usize },
+}
+
+#[cfg(test)]
+pub(crate) fn stitch_with_join(previous: &str, next: &str) -> (String, StitchOutcome) {
+    let mut text = previous.to_owned();
+    let outcome = stitch_into(&mut text, next);
+    (text, outcome)
+}
+
+pub(crate) fn stitch_into(previous: &mut String, next: &str) -> StitchOutcome {
+    let left = previous.trim_start();
+    let start = previous.len() - left.len();
+    previous.truncate(start + left.trim_end().len());
+    if start != 0 {
+        previous.drain(..start);
+    }
     let next = next.trim();
     if previous.is_empty() {
-        return next.to_string();
+        previous.push_str(next);
+        return StitchOutcome::Aligned { truncated_at: 0 };
     }
     if next.is_empty() {
-        return previous.to_string();
+        return StitchOutcome::Aligned { truncated_at: previous.len() };
     }
 
-    let previous_words = words(previous);
-    let next_words = words(next);
-    let previous_start = previous_words.len().saturating_sub(MAX_OVERLAP_WORDS);
-    let next_end = next_words.len().min(MAX_OVERLAP_WORDS);
+    let Some((truncated_at, contextual_start, replaced_first)) = find_alignment(previous, next)
+    else {
+        previous.push(' ');
+        let join = previous.len();
+        previous.push_str(next);
+        return StitchOutcome::Fallback { join };
+    };
+    previous.truncate(truncated_at);
+    if truncated_at != 0 {
+        previous.push(' ');
+    }
+    append_matched_case(previous, &next[contextual_start..], replaced_first);
+    StitchOutcome::Aligned { truncated_at }
+}
+
+fn find_alignment(previous: &str, next: &str) -> Option<(usize, usize, Option<char>)> {
+    let mut previous_words: Vec<_> = words(previous).rev().take(MAX_OVERLAP_WORDS).collect();
+    previous_words.reverse();
+    let next_words: Vec<_> = words(next).take(MAX_OVERLAP_WORDS).collect();
+    let next_end = next_words.len();
     let mut best: Option<(i32, usize, usize)> = None;
-    for left_start in previous_start..previous_words.len() {
+    for left_start in 0..previous_words.len() {
         let left = &previous_words[left_start..];
         if left.len() < 3 {
             continue;
@@ -134,10 +160,12 @@ pub(crate) fn stitch(previous: &str, next: &str) -> String {
             let max_right = (left.len() + 2).min(next_end.saturating_sub(right_start));
             for right_len in min_right..=max_right {
                 let right = &next_words[right_start..right_start + right_len];
-                let distance = edit_distance(left, right);
-                let max_len = left.len().max(right.len());
                 let exact = exact_matches(left, right);
-                if exact < 2 || distance * 3 > max_len {
+                if exact < 2 {
+                    continue;
+                }
+                let distance = edit_distance(left, right);
+                if distance * 3 > left.len().max(right.len()) {
                     continue;
                 }
                 let score = exact as i32 * 10 - distance as i32 * 6
@@ -150,23 +178,18 @@ pub(crate) fn stitch(previous: &str, next: &str) -> String {
         }
     }
 
-    let Some((_, left_start, right_start)) = best else {
-        return format!("{previous} {next}");
-    };
+    let (_, left_start, right_start) = best?;
     let replaced = &previous_words[left_start];
-    let prefix = previous[..replaced.start].trim_end();
-    let contextual_start = next_words[right_start].start;
-    let contextual = match_case(next[contextual_start..].trim_start(), replaced.raw);
-    if prefix.is_empty() {
-        contextual
-    } else {
-        format!("{prefix} {contextual}")
-    }
+    Some((
+        previous[..replaced.start].trim_end().len(),
+        next_words[right_start].start,
+        replaced.raw.chars().find(|character| character.is_alphabetic()),
+    ))
 }
 
 fn edit_distance(left: &[Word<'_>], right: &[Word<'_>]) -> usize {
-    let mut previous: Vec<usize> = (0..=right.len()).collect();
-    let mut current = vec![0; right.len() + 1];
+    let mut previous: [usize; MAX_OVERLAP_WORDS + 1] = std::array::from_fn(|index| index);
+    let mut current = [0; MAX_OVERLAP_WORDS + 1];
     for (left_index, left_word) in left.iter().enumerate() {
         current[0] = left_index + 1;
         for (right_index, right_word) in right.iter().enumerate() {
@@ -197,31 +220,37 @@ fn exact_matches(left: &[Word<'_>], right: &[Word<'_>]) -> usize {
     best
 }
 
-fn match_case(next: &str, replaced: &str) -> String {
+fn append_matched_case(output: &mut String, next: &str, replaced: Option<char>) {
     let Some(next_first) = next.chars().next() else {
-        return String::new();
+        return;
     };
-    let Some(replaced_first) = replaced.chars().find(|character| character.is_alphabetic()) else {
-        return next.to_string();
-    };
-    if replaced_first.is_lowercase() && next_first.is_uppercase() {
-        let mut result = String::new();
-        result.extend(next_first.to_lowercase());
-        result.push_str(&next[next_first.len_utf8()..]);
-        result
-    } else if replaced_first.is_uppercase() && next_first.is_lowercase() {
-        let mut result = String::new();
-        result.extend(next_first.to_uppercase());
-        result.push_str(&next[next_first.len_utf8()..]);
-        result
+    if replaced.is_some_and(char::is_lowercase) && next_first.is_uppercase() {
+        output.extend(next_first.to_lowercase());
+        output.push_str(&next[next_first.len_utf8()..]);
+    } else if replaced.is_some_and(char::is_uppercase) && next_first.is_lowercase() {
+        output.extend(next_first.to_uppercase());
+        output.push_str(&next[next_first.len_utf8()..]);
     } else {
-        next.to_string()
+        output.push_str(next);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raw_window_threshold_is_independent_of_final_decoder_silence() {
+        let limit = 59 * SAMPLE_RATE + SAMPLE_RATE / 2;
+        for length in [limit - SAMPLE_RATE / 2, limit - 1, limit, limit + 1] {
+            let samples = vec![0.25; length];
+            let plan = windows(&samples, limit);
+            assert_eq!(plan.len(), if length <= limit { 1 } else { 2 });
+            assert_eq!(plan.first().unwrap().start, 0);
+            assert_eq!(plan.last().unwrap().end, length);
+            for span in plan { assert!(span.len() <= limit); }
+        }
+    }
 
     #[test]
     fn background_windows_equal_final_windows_for_every_stop_and_capture_schedule() {
@@ -337,6 +366,24 @@ mod tests {
             ),
             "First point is complete. Now the second point continues here."
         );
+    }
+
+    #[test]
+    fn stitching_reports_utf8_offsets_after_trimming_previous_text() {
+        let mut previous = " \u{2002}α言.\u{2003}Ŋoa dé word.\t".to_owned();
+        assert_eq!(
+            stitch_into(&mut previous, "  ŋoa dé word remains. \n"),
+            StitchOutcome::Aligned {
+                truncated_at: "α言.".len(),
+            }
+        );
+        assert_eq!(previous, "α言. Ŋoa dé word remains.");
+        let join = previous.len() + 1;
+        assert_eq!(
+            stitch_into(&mut previous, "δ dawn."),
+            StitchOutcome::Fallback { join }
+        );
+        assert_eq!(&previous[join..], "δ dawn.");
     }
 
     #[test]

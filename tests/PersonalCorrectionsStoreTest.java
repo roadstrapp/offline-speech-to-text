@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
 
 public final class PersonalCorrectionsStoreTest {
     public static void main(String[] args) throws Exception {
@@ -13,6 +14,10 @@ public final class PersonalCorrectionsStoreTest {
         unsafeAmbiguousAndNumericChangesAreRejected();
         writesAndOptInAreAtomicAndClearable();
         malformedUtf8IsRejectedWithoutChangingRules();
+        legacyRowsCanBeEditedAsOneGroup();
+        legacyNonbreakingOnlySidesCanBeEditedOrRemoved();
+        legacyNumberMismatchesCanBeRepairedWithoutLosingOtherRules();
+        limitsCountEveryAliasAndBoundFileSize();
     }
 
     private static void normalizationPreservesExistingWhitespaceRules() throws Exception {
@@ -24,6 +29,11 @@ public final class PersonalCorrectionsStoreTest {
                 new PersonalCorrections.Rule(heard, "Éclair Name")));
         assertEquals("éclair name => Éclair Name\n", corrections.storedText,
                 "both editors share the same canonical entry text");
+        PersonalCorrections.Parsed nonbreaking = PersonalCorrections.parse(
+                "cedar field => CedarField\ncedar\u00A0field => Cedar\u202FField\n");
+        assertEquals(2, nonbreaking.rules.size(), "nonbreaking spaces are distinct");
+        assertEquals("cedar field => CedarField\ncedar\u00A0field => Cedar\u202FField\n",
+                nonbreaking.storedText, "nonbreaking spaces survive storage");
         assertProblem(PersonalCorrections.Problem.INVALID_CONTROL, "éclair\tname => Éclair Name");
     }
 
@@ -41,6 +51,12 @@ public final class PersonalCorrectionsStoreTest {
         assertEquals(false, PersonalCorrections.isEnabled(root.toFile()), "invalid opt-in reconciled");
         assertEquals(true, Arrays.equals(corrupt, Files.readAllBytes(file)), "corrupt rules retained");
         assertPairProblem(PersonalCorrections.Problem.INVALID_CONTROL, "source", "bad\uD800");
+        PersonalCorrections.writePairs(root.toFile(), List.of(
+                new PersonalCorrections.Rule("cedar field", "CedarField")));
+        assertEquals("cedar field => CedarField\n", Files.readString(file),
+                "a valid replacement can recover a corrupt store");
+        assertEquals(false, PersonalCorrections.isEnabled(root.toFile()),
+                "recovery does not enable corrections");
         Files.delete(file);
         Files.delete(root);
     }
@@ -53,6 +69,7 @@ public final class PersonalCorrectionsStoreTest {
         assertEquals("marmot protocol => Marmot Protocol\néclair => Éclair\n",
                 parsed.storedText, "pair UI keeps canonical compatible storage");
         assertPairProblem(PersonalCorrections.Problem.EMPTY_SIDE, "marmot", "");
+        assertPairProblem(PersonalCorrections.Problem.EMPTY_SIDE, "cedar", " \u2003 ");
         assertPairProblem(PersonalCorrections.Problem.MISSING_SEPARATOR, "a => b", "c");
     }
 
@@ -74,9 +91,161 @@ public final class PersonalCorrectionsStoreTest {
         assertProblem(PersonalCorrections.Problem.AMBIGUOUS_SOURCE,
                 "marmot => Marmot\nMARMOT => another");
         assertProblem(PersonalCorrections.Problem.NUMBER_MISMATCH, "nip 46 => NIP 47");
+        assertPairProblem(PersonalCorrections.Problem.NUMBER_MISMATCH, "roughly ½", "roughly half");
+        assertPairProblem(PersonalCorrections.Problem.NUMBER_MISMATCH, "part Ⅳ", "part V");
         assertProblem(PersonalCorrections.Problem.SIDE_TOO_LONG,
                 repeat("x", 81) + " => short");
-        assertProblem(PersonalCorrections.Problem.TOO_MANY_RULES, numberedRules(33));
+        assertProblem(PersonalCorrections.Problem.TOO_MANY_RULES,
+                shortRules(PersonalCorrections.MAX_RULES + 1));
+    }
+
+    private static void legacyRowsCanBeEditedAsOneGroup() throws Exception {
+        PersonalCorrections.Parsed parsed = PersonalCorrections.parse(
+                "cedar feels => Cedar Field\nipf => IPF\ncedar fields => Cedar Field\n");
+        var groups = PersonalCorrections.groups(parsed.rules);
+        assertEquals(2, groups.size(), "one group per written form");
+        assertEquals(Arrays.asList("cedar feels", "cedar fields"), groups.get(0).heard,
+                "existing aliases keep their order");
+        Path root = Files.createTempDirectory("ostt-correction-groups");
+        try {
+            PersonalCorrections.writePairs(root.toFile(), PersonalCorrections.editGroup(parsed.rules,
+                    "Cedar Field", "cedar felt\r\n\ncedar fields", "Cedar Field"));
+            PersonalCorrections.Parsed reopened = PersonalCorrections.read(root.toFile());
+            assertEquals("cedar felt => Cedar Field\ncedar fields => Cedar Field\nipf => IPF\n",
+                    reopened.storedText, "edits keep compatible storage and unrelated rules");
+            try {
+                PersonalCorrections.writePairs(root.toFile(), PersonalCorrections.editGroup(
+                        reopened.rules, "Cedar Field", "cedar fields\nIPF", "Cedar Field"));
+                throw new AssertionError("an alias already in another group was accepted");
+            } catch (PersonalCorrections.InvalidCorrectionsException error) {
+                assertEquals(PersonalCorrections.Problem.AMBIGUOUS_SOURCE, error.problem,
+                        "duplicates still fail across groups");
+            }
+            assertEquals(reopened.storedText, PersonalCorrections.read(root.toFile()).storedText,
+                    "a failed edit leaves the previous rules intact");
+        } finally {
+            Files.deleteIfExists(root.resolve(PersonalCorrections.FILE_NAME));
+            Files.delete(root);
+        }
+    }
+
+    private static void limitsCountEveryAliasAndBoundFileSize() throws Exception {
+        int max = PersonalCorrections.MAX_RULES;
+        var full = PersonalCorrections.parse(shortRules(max));
+        assertEquals(max, full.rules.size(), "the full correction limit loads");
+        try {
+            PersonalCorrections.editGroup(full.rules, null, "extra phrase", "Extra phrase");
+            throw new AssertionError("an additional alias exceeded the limit");
+        } catch (PersonalCorrections.InvalidCorrectionsException error) {
+            assertEquals(PersonalCorrections.Problem.TOO_MANY_RULES, error.problem,
+                    "each alias uses one slot");
+        }
+        StringBuilder oversized = new StringBuilder();
+        for (int index = 0; index < 1500; index++) {
+            oversized.append(repeat("境", 70)).append(index).append(" => ")
+                    .append(repeat("鳥", 70)).append(index).append('\n');
+        }
+        assertProblem(PersonalCorrections.Problem.FILE_TOO_LARGE, oversized.toString());
+    }
+
+    private static void legacyNonbreakingOnlySidesCanBeEditedOrRemoved() throws Exception {
+        Path root = Files.createTempDirectory("ostt-legacy-nonbreaking-correction");
+        Path file = root.resolve(PersonalCorrections.FILE_NAME);
+        String legacy = "\u00A0 => Nonbreaking Source\nnonbreaking target => \u2007\u202F\n";
+        try {
+            Files.writeString(file, legacy + "cedar field => CedarField\n");
+            PersonalCorrections.setEnabled(root.toFile(), true);
+            var stored = PersonalCorrections.read(root.toFile());
+            assertEquals(true, stored.rules.get(0).inactive, "blank heard form is inactive");
+            assertEquals(true, stored.rules.get(1).inactive, "blank replacement is inactive");
+            assertProblem(PersonalCorrections.Problem.EMPTY_SIDE, "new blank => \u00A0\n");
+            assertProblem(PersonalCorrections.Problem.EMPTY_SIDE, "\u202F => New Blank\n");
+            try {
+                PersonalCorrections.writePairs(root.toFile(), List.of(
+                        new PersonalCorrections.Rule("new blank", "\u00A0")));
+                throw new AssertionError("an edit introduced a new blank side");
+            } catch (PersonalCorrections.InvalidCorrectionsException error) {
+                assertEquals(PersonalCorrections.Problem.EMPTY_SIDE, error.problem,
+                        "reject a new blank side when legacy rows exist");
+            }
+            try {
+                PersonalCorrections.writePairs(root.toFile(), PersonalCorrections.editGroup(
+                        stored.rules, "\u2007\u202F", "nonbreaking target", "\u00A0"));
+                throw new AssertionError("an edit replaced one blank side with another");
+            } catch (PersonalCorrections.InvalidCorrectionsException error) {
+                assertEquals(PersonalCorrections.Problem.EMPTY_SIDE, error.problem,
+                        "reject changes to an inactive blank side");
+            }
+            assertEquals(legacy + "cedar field => CedarField\n", Files.readString(file),
+                    "failed edit did not write");
+            assertEquals(true, PersonalCorrections.isEnabled(root.toFile()),
+                    "failed edit left opt-in intact");
+            assertEquals(3, PersonalCorrections.groups(stored.rules).size(),
+                    "the editor can show both legacy groups and the valid one");
+
+            var edited = PersonalCorrections.writePairs(root.toFile(), PersonalCorrections.editGroup(
+                    stored.rules, "CedarField", "cedar grove", "CedarGrove"));
+            assertEquals(legacy + "cedar grove => CedarGrove\n", Files.readString(file),
+                    "editing another group leaves the legacy sides intact");
+
+            var repaired = PersonalCorrections.editGroup(edited.rules, "\u2007\u202F",
+                    "nonbreaking target", "Nonbreaking Target");
+            repaired.removeIf(rule -> rule.written.equals("Nonbreaking Source"));
+            PersonalCorrections.writePairs(root.toFile(), repaired);
+            assertEquals("nonbreaking target => Nonbreaking Target\ncedar grove => CedarGrove\n",
+                    PersonalCorrections.read(root.toFile()).storedText,
+                    "an individual edit and removal repair the file");
+            assertEquals(true, PersonalCorrections.isEnabled(root.toFile()), "repair keeps opt-in");
+        } finally {
+            PersonalCorrections.setEnabled(root.toFile(), false);
+            Files.deleteIfExists(file);
+            Files.delete(root);
+        }
+    }
+
+    private static void legacyNumberMismatchesCanBeRepairedWithoutLosingOtherRules()
+            throws Exception {
+        Path root = Files.createTempDirectory("ostt-legacy-correction");
+        Path file = root.resolve(PersonalCorrections.FILE_NAME);
+        String oldRules = "roughly ½ => Roughly Half\ncedar field => CedarField\n";
+        try {
+            Files.writeString(file, oldRules);
+            PersonalCorrections.setEnabled(root.toFile(), true);
+            var original = PersonalCorrections.read(root.toFile());
+            assertEquals(oldRules, original.storedText, "legacy row retained");
+            assertEquals(true, PersonalCorrections.groups(original.rules).get(0).hasInactiveRules,
+                    "legacy group is marked inactive");
+            assertEquals(true, PersonalCorrections.reconcileEnabled(root.toFile()),
+                    "legacy row does not discard the opt-in");
+
+            var next = PersonalCorrections.editGroup(original.rules,
+                    "CedarField", "cedar feels", "CedarField");
+            var edited = PersonalCorrections.writePairs(root.toFile(), next);
+            String editedRules = "roughly ½ => Roughly Half\ncedar feels => CedarField\n";
+            assertEquals(editedRules, Files.readString(file), "unrelated edit preserves legacy row");
+            try {
+                PersonalCorrections.writePairs(root.toFile(), PersonalCorrections.editGroup(
+                        edited.rules, "Roughly Half", "roughly ½", "About Half"));
+                throw new AssertionError("an edit introduced another number mismatch");
+            } catch (PersonalCorrections.InvalidCorrectionsException error) {
+                assertEquals(PersonalCorrections.Problem.NUMBER_MISMATCH, error.problem,
+                        "reject a changed mismatch");
+            }
+            assertEquals(editedRules, Files.readString(file), "failed edit did not write");
+
+            var repaired = PersonalCorrections.writePairs(root.toFile(), PersonalCorrections.editGroup(
+                    edited.rules, "Roughly Half", "roughly ½", "Roughly ½"));
+            assertEquals(false, repaired.rules.get(0).inactive, "repaired rule is active");
+            assertEquals(true, PersonalCorrections.isEnabled(root.toFile()), "repair keeps opt-in");
+            PersonalCorrections.setEnabled(root.toFile(), false);
+            PersonalCorrections.writePairs(root.toFile(), List.of(repaired.rules.get(1)));
+            assertEquals(false, PersonalCorrections.isEnabled(root.toFile()), "save preserves explicit off");
+            assertEquals("cedar feels => CedarField\n", Files.readString(file), "only deleted rule removed");
+        } finally {
+            PersonalCorrections.setEnabled(root.toFile(), false);
+            Files.deleteIfExists(file);
+            Files.delete(root);
+        }
     }
 
     private static void writesAndOptInAreAtomicAndClearable() throws Exception {
@@ -132,10 +301,14 @@ public final class PersonalCorrectionsStoreTest {
         }
     }
 
-    private static String numberedRules(int count) {
+    private static String shortRules(int count) {
         StringBuilder result = new StringBuilder();
         for (int index = 0; index < count; index++) {
-            result.append("term").append(index).append(" => term").append(index).append('\n');
+            int key = index;
+            for (int place = 0; place < 4; place++, key /= 26) {
+                result.append((char) ('a' + key % 26));
+            }
+            result.append(" => X\n");
         }
         return result.toString();
     }

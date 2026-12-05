@@ -1,0 +1,20 @@
+{
+  "app": "offline-speech-to-text",
+  "content_origin": "original-fiction",
+  "original_fiction": true,
+  "content": {
+    "installed_models": "Granite Speech 5 selected, with Parakeet v3 Q8 also installed.",
+    "shared_replacement": "Cobalt Field",
+    "heard_forms": [
+      "cobalt felt",
+      "cobalt fields",
+      "cobalt filled"
+    ],
+    "other_correction": {
+      "heard": "ipf",
+      "replacement": "IPF"
+    }
+  },
+  "provenance": "Native screenshots from the 0.28.1 release qualification on a Pixel 6a.",
+  "capture_relationship": "The dictionary test entered a fictional name and three mishearings. The device qualification captured Speech models after downloading Granite and switching models."
+}
