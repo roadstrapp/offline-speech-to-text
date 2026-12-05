@@ -117,10 +117,18 @@ pub(super) fn decode_with_policy(
                 hesitation && !after_number && actions[i] == Action::DeleteFiller
             });
             if !allowed {
-                for action in &mut actions[start..end] {
-                    restored += usize::from(action.is_delete());
-                    *action = Action::Keep;
+                // Case and punctuation heads describe the model's proposed
+                // surviving text. Restoring a deletion can invalidate those
+                // edits (e.g. "We should Put"). Keep this entire input line
+                // byte-identical rather than guessing which edits depend on it.
+                restored += actions.iter().filter(|action| action.is_delete()).count();
+                let mut original = atoms.leading.to_owned();
+                for atom in &atoms.items {
+                    original.push_str(atom.core);
+                    original.push_str(atom.trailing_sep);
                 }
+                states.fill(0);
+                return Ok((original, states, restored));
             }
             start = end;
         }

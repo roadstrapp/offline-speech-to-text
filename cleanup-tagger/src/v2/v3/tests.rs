@@ -362,7 +362,7 @@ fn eos_cannot_add_layout_and_cjk_punctuation_is_locked() {
 }
 
 #[test]
-fn conservative_policy_keeps_meaningful_deletions_and_allows_hesitation() {
+fn conservative_policy_keeps_whole_line_when_meaningful_deletion_is_vetoed() {
     let atoms = Atoms::new("We should put, uh, the folder away.");
     let mut logits = keep(atoms.items.len());
     // Wrong high-confidence restart/opener and real filler are separated
@@ -376,7 +376,10 @@ fn conservative_policy_keeps_meaningful_deletions_and_allows_hesitation() {
     logits[3].action[3] = 30.;
     let mut c = config();
     c.punct_pair.bias[1] = 20.;
-    let (_, states, _) = decode_with_policy(
+    // Model expected "Put" to become the first word of the sentence.
+    logits[2].case[0] = 0.;
+    logits[2].case[1] = 30.;
+    let (text, states, _) = decode_with_policy(
         &atoms,
         &logits,
         &c,
@@ -385,8 +388,8 @@ fn conservative_policy_keeps_meaningful_deletions_and_allows_hesitation() {
         true,
     )
     .unwrap();
-    assert_eq!(states[0..3], [0, 0, 0]);
-    assert_eq!(states[3], 3);
+    assert_eq!(text, "We should put, uh, the folder away.");
+    assert_eq!(states, [0, 0, 0, 0, 0, 0, 0]);
 }
 
 #[test]
