@@ -492,7 +492,7 @@ class ReleaseConfigurationTest(unittest.TestCase):
             "if (snapshot.state == ModelImportLifecycle.State.COMPLETE)"):
             source.index("} else {", source.index(
                 "if (snapshot.state == ModelImportLifecycle.State.COMPLETE)"))]
-        self.assertIn("reloadModelNative", success_branch)
+        self.assertIn("reloadModel(", success_branch)
 
     def test_setup_first_information_architecture_and_recovery_controls(self):
         layout = ET.parse(ROOT / "app/src/main/res/layout/activity_main.xml").getroot()
@@ -827,10 +827,22 @@ class ReleaseConfigurationTest(unittest.TestCase):
                       activity)
         self.assertIn("Browse model websites", values["models_links"])
         self.assertNotIn("Where to get models", values["models_links"])
-        destroy = activity[activity.index("protected void onDestroy()"):
-                           activity.index("private void updateActiveSummary")]
-        self.assertIn("ModelDownloadLifecycle.shouldCancelOnDestroy(isChangingConfigurations())",
-                      destroy)
+        navigation = activity[activity.index("private void handleBackNavigation()"):
+                              activity.index("private void setupDownloadCatalog")]
+        self.assertNotIn("DOWNLOAD_LIFECYCLE.cancel()", navigation)
+        self.assertNotIn("protected void onDestroy()", activity)
+        service = (ROOT / "app/src/main/java/dev/notune/transcribe/ModelDownloadService.java").read_text()
+        self.assertIn("ModelDownloadService.request(this, model, origin)", activity)
+        self.assertIn("android.permission.FOREGROUND_SERVICE_DATA_SYNC", manifest)
+        self.assertIn('android:name=".ModelDownloadService"', manifest)
+        self.assertIn('android:foregroundServiceType="dataSync"', manifest)
+        self.assertIn('android:stopWithTask="false"', manifest)
+        self.assertIn("startForegroundService", service)
+        self.assertIn("startForeground(NOTIFICATION_ID", service)
+        self.assertIn("START_NOT_STICKY", service)
+        self.assertIn("OWNER.restoreInterrupted", service)
+        self.assertIn("request.handle.cancel()", service)
+        self.assertIn("owned.handle.interrupt()", service)
         summary = activity[activity.index("private void updateActiveSummary"):
                            activity.index("private void addModelRow")]
         self.assertNotIn("models_integrity_verified", summary)
@@ -1019,14 +1031,14 @@ class ReleaseConfigurationTest(unittest.TestCase):
                          "card_download_catalog", "card_transfer"):
             self.assertIn("@+id/" + required, by_id)
         self.assertIn("showPage", source)
-        self.assertIn("models_cancel_and_leave", source)
+        self.assertNotIn("models_cancel_and_leave", source)
         self.assertEqual("gone", by_id["@+id/txt_model_status"].attrib[android + "visibility"])
         self.assertEqual("gone", by_id["@+id/btn_model_retry"].attrib[android + "visibility"])
         self.assertIn("private void showModelStatus", source)
         self.assertIn('retryButton.setVisibility(failed ? View.VISIBLE : View.GONE)', source)
         self.assertIn("models_provenance_imported", source)
         self.assertIn("VerifiedModelProvenance.isVerified(", source)
-        self.assertIn("reloadModelNative(this)", source)
+        self.assertIn("reloadModel(this)", source)
 
     def test_custom_terms_are_bounded_private_with_model_gated_hints(self):
         manifest = (ROOT / "app/src/main/AndroidManifest.xml").read_text()

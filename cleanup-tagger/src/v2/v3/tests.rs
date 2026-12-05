@@ -360,3 +360,76 @@ fn eos_cannot_add_layout_and_cjk_punctuation_is_locked() {
         "中文。"
     );
 }
+
+#[test]
+fn conservative_policy_keeps_meaningful_deletions_and_allows_hesitation() {
+    let atoms = Atoms::new("We should put, uh, the folder away.");
+    let mut logits = keep(atoms.items.len());
+    // Wrong high-confidence restart/opener and real filler are separated
+    // by a kept token. Don't reinterpret the weak filler score on "We".
+    logits[0].action = [0.; 15];
+    logits[0].action[1] = 30.;
+    logits[0].action[3] = 5.;
+    logits[1].action = [0.; 15];
+    logits[1].action[2] = 30.;
+    logits[3].action = [0.; 15];
+    logits[3].action[3] = 30.;
+    let mut c = config();
+    c.punct_pair.bias[1] = 20.;
+    let (_, states, _) = decode_with_policy(
+        &atoms,
+        &logits,
+        &c,
+        Asr::Qwen3,
+        &ProtectedTerms::default(),
+        true,
+    )
+    .unwrap();
+    assert_eq!(states[0..3], [0, 0, 0]);
+    assert_eq!(states[3], 3);
+}
+
+#[test]
+fn conservative_policy_keeps_acronyms_quotes_and_entire_mixed_span() {
+    for text in ["ER now", "UM now", "\"um\" now", "um well now", "10 um now"] {
+        let atoms = Atoms::new(text);
+        let mut logits = keep(atoms.items.len());
+        let filler = usize::from(text.starts_with("10 "));
+        logits[filler].action = [0.; 15];
+        logits[filler].action[3] = 30.;
+        if text.starts_with("um well") {
+            // Adjacent non-filler deletion means the complete proposed span
+            // is rejected, even when one atom is an allowed hesitation.
+            logits[1].action = [0.; 15];
+            logits[1].action[3] = 30.;
+        }
+        let mut c = config();
+        c.punct_pair.bias[0] = 20.;
+        let (_, states, _) = decode_with_policy(
+            &atoms,
+            &logits,
+            &c,
+            Asr::Qwen3,
+            &ProtectedTerms::default(),
+            true,
+        )
+        .unwrap();
+        assert!(states.iter().all(|&state| state == 0), "{text}: {states:?}");
+    }
+}
+
+#[test]
+fn conservative_policy_does_not_promote_a_weak_hesitation_prediction() {
+    let atoms = Atoms::new("um now");
+    let mut logits = keep(atoms.items.len());
+    logits[0].action = [0.; 15];
+    logits[0].action[7] = 30.;
+    logits[0].action[3] = 5.;
+    let c = config();
+    let protected = ProtectedTerms::default();
+    let (_, raw, _) = decode(&atoms, &logits, &c, Asr::Qwen3, &protected).unwrap();
+    assert_eq!(raw, [7, 0]);
+    let (_, conservative, _) =
+        decode_with_policy(&atoms, &logits, &c, Asr::Qwen3, &protected, true).unwrap();
+    assert_eq!(conservative, [0, 0]);
+}

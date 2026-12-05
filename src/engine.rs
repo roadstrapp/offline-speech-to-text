@@ -767,6 +767,20 @@ pub fn reset() {
     *state = LoadState::Idle;
 }
 
+/// Non-blocking invalidation for background model installation. The caller
+/// holds the capture-idle reservation; don't hold it while a native load finishes.
+pub(crate) fn try_reset() -> bool {
+    let Ok(mut state) = LOAD_STATE.0.try_lock() else { return false };
+    if *state == LoadState::Loading {
+        return false;
+    }
+    let Ok(mut engine) = GLOBAL_ENGINE.try_lock() else { return false };
+    *engine = None;
+    ACTIVE_THREADS.store(0, Ordering::Relaxed);
+    *state = LoadState::Idle;
+    true
+}
+
 /// Thread count used by the loaded session. Exposed only for content-free,
 /// opt-in performance diagnostics.
 pub fn active_thread_count() -> i32 {

@@ -36,6 +36,7 @@ public final class BehaviorTest {
         modelGuidanceUsesConservativeSizeAndDeviceTiers();
         downloadPolicyIsStrictAboutResumeAndIntegrity();
         configurationChangesKeepDownloadOwnershipAlive();
+        processInterruptedDownloadsRequireExplicitRetry();
         downloadTrustBoundaryRejectsUntrustedHostsAndDiscardsCancelledStaging();
         importedModelNamesStayInsidePrivateModelStorage();
         verifiedInstallerRechecksStagedBytesAndDestinationPath();
@@ -394,6 +395,26 @@ public final class BehaviorTest {
                 "cancel removes the hidden staged model bytes");
         assertEquals(false, Files.exists(validator),
                 "cancel removes the stale resume validator");
+    }
+
+    private static void processInterruptedDownloadsRequireExplicitRetry() {
+        ModelDownloadLifecycle lifecycle = new ModelDownloadLifecycle();
+        lifecycle.restoreInterrupted("model-a", "catalog");
+        assertEquals(ModelDownloadLifecycle.State.FAILED, lifecycle.snapshot().state,
+                "previous process transfer is retryable, not implicitly running");
+        assertEquals("model-a", lifecycle.snapshot().modelId, "restore exact interrupted model");
+        assertEquals("catalog", lifecycle.snapshot().origin, "restore original download card");
+        assertEquals(false, lifecycle.consumeFailureAnnouncement(),
+                "process recovery does not display an unsolicited failure dialog");
+        AtomicBoolean started = new AtomicBoolean();
+        assertEquals(true, lifecycle.start("model-a", "catalog", listener -> {
+            started.set(true);
+            return new ModelDownloadTask.Handle(new AtomicBoolean());
+        }), "explicit retry starts transfer");
+        assertEquals(true, started.get(), "retry uses the existing download starter");
+        lifecycle.restoreInterrupted("other", "recommended");
+        assertEquals("model-a", lifecycle.snapshot().modelId,
+                "restoring stale process state cannot override an active transfer");
     }
 
     private static void configurationChangesKeepDownloadOwnershipAlive() {

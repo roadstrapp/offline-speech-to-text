@@ -131,8 +131,12 @@ final class ModelDownloadLifecycle {
         return snapshot;
     }
 
-    static boolean shouldCancelOnDestroy(boolean changingConfigurations) {
-        return !changingConfigurations;
+    synchronized void restoreInterrupted(String modelId, String origin) {
+        if (snapshot.state != State.IDLE) return;
+        failureAnnouncementPending = false;
+        snapshot = new Snapshot(State.FAILED, 0L, 0L, modelId, origin, null,
+                "Download interrupted. Tap Download to resume.");
+        notifyObserver();
     }
 
     private void notifyObserver() {

@@ -51,6 +51,7 @@ impl Logits {
     }
 }
 
+#[cfg(test)]
 pub(super) fn decode(
     atoms: &Atoms<'_>,
     logits: &[Logits],
@@ -58,10 +59,24 @@ pub(super) fn decode(
     asr: Asr,
     protected: &ProtectedTerms,
 ) -> Result<(String, Vec<usize>, usize), String> {
+    decode_with_policy(atoms, logits, config, asr, protected, false)
+}
+
+pub(super) fn decode_with_policy(
+    atoms: &Atoms<'_>,
+    logits: &[Logits],
+    config: &Config,
+    asr: Asr,
+    protected: &ProtectedTerms,
+    conservative: bool,
+) -> Result<(String, Vec<usize>, usize), String> {
     if atoms.items.len() != logits.len() {
         return Err("cleanup v3 atom count mismatch".into());
     }
-    let settings = config.decode(asr);
+    let mut settings = config.decode(asr);
+    if conservative {
+        settings.use_itn = false;
+    }
     let mut emissions: Vec<_> = logits.iter().map(|l| l.action).collect();
     if !settings.delete_openers {
         for row in &mut emissions {
@@ -75,7 +90,41 @@ pub(super) fn decode(
     let mut actions: Vec<_> = states.iter().map(|&s| action(s)).collect();
     let paired: Vec<_> = states.iter().map(|s| *s >= 11).collect();
     let words: Vec<_> = atoms.items.iter().map(|a| a.core).collect();
-    let restored = safety::enforce(&words, &mut actions, &paired, protected);
+    let mut restored = safety::enforce(&words, &mut actions, &paired, protected);
+    if conservative {
+        // Apply policy AFTER the model's ordinary confidence gate, not by
+        // redistributing probability to the few allowable states. The entire
+        // original contiguous deletion span is kept if any part is unsafe.
+        let mut start = 0;
+        while start < states.len() {
+            if states[start] == 0 {
+                start += 1;
+                continue;
+            }
+            let mut end = start + 1;
+            while end < states.len() && states[end] != 0 {
+                end += 1;
+            }
+            let allowed = (start..end).all(|i| {
+                let word = words[i].trim_end_matches([',', '.', '?', '!', ';', ':']);
+                let hesitation = matches!(
+                    word,
+                    "uh" | "um" | "er" | "erm" | "Uh" | "Um" | "Er" | "Erm"
+                );
+                // "10 um" can be a literal measurement. Do not delete a
+                // hesitation-shaped token after a numeric surface.
+                let after_number = i > 0 && words[i - 1].chars().any(char::is_numeric);
+                hesitation && !after_number && actions[i] == Action::DeleteFiller
+            });
+            if !allowed {
+                for action in &mut actions[start..end] {
+                    restored += usize::from(action.is_delete());
+                    *action = Action::Keep;
+                }
+            }
+            start = end;
+        }
+    }
     for (state, action) in states.iter_mut().zip(&actions) {
         if !action.is_delete() {
             *state = 0;

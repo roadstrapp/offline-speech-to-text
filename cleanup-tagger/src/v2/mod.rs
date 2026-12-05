@@ -42,6 +42,31 @@ impl Tagger {
         protected_terms: &[String],
         deadline: Option<Instant>,
     ) -> Result<CleanupResult, String> {
+        self.cleanup_with_policy(text, asr, casual, protected_terms, deadline, false)
+    }
+
+    /// Shipping suggestion: permit only model-tagged explicit hesitation words to
+    /// be deleted. Keep meaningful restarts, revisions and number spelling intact.
+    pub fn cleanup_conservative(
+        &self,
+        text: &str,
+        asr: Asr,
+        casual: bool,
+        protected_terms: &[String],
+        deadline: Option<Instant>,
+    ) -> Result<CleanupResult, String> {
+        self.cleanup_with_policy(text, asr, casual, protected_terms, deadline, true)
+    }
+
+    fn cleanup_with_policy(
+        &self,
+        text: &str,
+        asr: Asr,
+        casual: bool,
+        protected_terms: &[String],
+        deadline: Option<Instant>,
+        conservative: bool,
+    ) -> Result<CleanupResult, String> {
         let protected = ProtectedTerms::new(protected_terms.iter().map(String::as_str));
         let mut lines = Vec::new();
         let mut actions = Vec::new();
@@ -56,8 +81,14 @@ impl Tagger {
                 continue;
             }
             let logits = self.0.score(&atoms.model_words(), asr, casual, deadline)?;
-            let (rendered, states, vetoed) =
-                v3::decode(&atoms, &logits, &self.0.config, asr, &protected)?;
+            let (rendered, states, vetoed) = v3::decode_with_policy(
+                &atoms,
+                &logits,
+                &self.0.config,
+                asr,
+                &protected,
+                conservative,
+            )?;
             lines.push(rendered);
             actions.push(states);
             restored += vetoed;

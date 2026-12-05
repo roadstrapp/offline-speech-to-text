@@ -25,13 +25,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .nth(1)
             .ok_or("usage: cleanup_tagger MODEL_FOLDER < input.ndjson")?,
     );
+    let conservative = std::env::args_os()
+        .nth(2)
+        .is_some_and(|arg| arg == "--conservative");
     let start = Instant::now();
     let tagger = Tagger::load(&folder)?;
     eprintln!("model_load_ms={:.3}", start.elapsed().as_secs_f64() * 1000.);
     for line in io::stdin().lock().lines() {
         let input: Input = serde_json::from_str(&line?)?;
         let start = Instant::now();
-        let result = tagger.cleanup(
+        let cleanup = if conservative {
+            Tagger::cleanup_conservative
+        } else {
+            Tagger::cleanup
+        };
+        let result = cleanup(
+            &tagger,
             &input.text,
             input.asr,
             input.casual,

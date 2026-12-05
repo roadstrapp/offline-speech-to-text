@@ -15,12 +15,10 @@ val includeBundledModel = providers.gradleProperty("includeBundledModel")
 val isolatedDebugPackage = providers.gradleProperty("isolatedDebugPackage")
     .orNull?.toBooleanStrictOrNull() ?: false
 
-// Experimental, isolated APK only. Ordinary release builds stay unchanged.
+// Explicitly bundled experimental cleanup; both the shipping and isolated validation
+// builds use the same verified assets and native library when enabled.
 val includeCleanupPreview = providers.gradleProperty("includeCleanupPreview")
     .orNull?.toBooleanStrictOrNull() ?: false
-require(!includeCleanupPreview || isolatedDebugPackage) {
-    "Cleanup preview requires the isolated validation package"
-}
 val cleanupPreviewAssets = providers.gradleProperty("cleanupPreviewAssets")
 
 android {
@@ -33,12 +31,12 @@ android {
         applicationId = "app.offlinespeechtotext"
         minSdk = 26
         targetSdk = 36
-        versionCode = 71
-        versionName = "0.29.0"
+        versionCode = 72
+        versionName = "0.30.0"
         testInstrumentationRunner = "dev.notune.transcribe.AutoStopDeviceInstrumentation"
         buildConfigField("boolean", "HAS_BUNDLED_MODEL", includeBundledModel.toString())
-        buildConfigField("boolean", "HAS_CLEANUP_PREVIEW", "false")
-        manifestPlaceholders["cleanupPreviewEnabled"] = "false"
+        buildConfigField("boolean", "HAS_CLEANUP_PREVIEW", includeCleanupPreview.toString())
+        manifestPlaceholders["cleanupPreviewEnabled"] = includeCleanupPreview.toString()
         manifestPlaceholders["appLabel"] = "@string/app_name"
         ndk {
             abiFilters += "arm64-v8a"
@@ -69,8 +67,6 @@ android {
             if (isolatedDebugPackage) {
                 applicationIdSuffix = ".validation"
                 if (includeCleanupPreview) {
-                    buildConfigField("boolean", "HAS_CLEANUP_PREVIEW", "true")
-                    manifestPlaceholders["cleanupPreviewEnabled"] = "true"
                     manifestPlaceholders["appLabel"] = "@string/cleanup_preview_app_name"
                 }
                 isMinifyEnabled = true
@@ -310,11 +306,11 @@ if (includeCleanupPreview) {
         commandLine("cargo", "ndk", "-t", "arm64-v8a", "-o",
             previewDir.get().asFile.resolve("jni").absolutePath, "build", "--release", "--locked")
     }
-    android.sourceSets.getByName("debug") {
+    android.sourceSets.getByName("main") {
         assets.srcDir(previewDir.map { it.dir("assets") })
         jniLibs.srcDir(previewDir.map { it.dir("jni") })
     }
-    tasks.configureEach { if (name == "preDebugBuild") dependsOn(verifyCleanupAssets, cargoCleanupPreview) }
+    tasks.configureEach { if (name == "preBuild") dependsOn(verifyCleanupAssets, cargoCleanupPreview) }
 }
 
 // ---------------------------------------------------------------------------

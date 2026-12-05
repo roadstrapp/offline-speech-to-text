@@ -70,7 +70,7 @@ public class ModelsActivity extends AppCompatActivity {
     /** Keep this much free space beyond the model file itself. */
     private static final long FREE_SPACE_MARGIN = 64L * 1024 * 1024;
     private static final ModelDownloadLifecycle DOWNLOAD_LIFECYCLE =
-            new ModelDownloadLifecycle();
+            ModelDownloadService.OWNER;
     private static final ModelImportLifecycle IMPORT_LIFECYCLE =
             new ModelImportLifecycle();
     private static final String DOWNLOAD_ORIGIN_RECOMMENDED = "recommended";
@@ -147,6 +147,8 @@ public class ModelsActivity extends AppCompatActivity {
     private View transferCard;
     private TextView transferText;
     private ProgressBar transferBar;
+    private boolean observingDownloads;
+    private final java.util.function.Consumer<String> activationObserver = this::onStatusUpdate;
     private final ModelDownloadLifecycle.Observer downloadObserver = this::renderDownloadState;
     private final ModelImportLifecycle.Observer importObserver = this::renderImportState;
     private final AtomicBoolean manualReloadInFlight = new AtomicBoolean(false);
@@ -154,6 +156,7 @@ public class ModelsActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        ModelDownloadService.recoverInterrupted(this);
         getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
             @Override public void handleOnBackPressed() { handleBackNavigation(); }
         });
@@ -255,7 +258,7 @@ public class ModelsActivity extends AppCompatActivity {
             showModelStatus(getString(R.string.models_loading));
             // JNI captures the activity reference and performs model reset/load
             // on its own Rust worker thread; this call itself returns promptly.
-            reloadModelNative(this);
+            reloadModel(this);
         });
 
         setupLanguageSpinner();
@@ -269,7 +272,7 @@ public class ModelsActivity extends AppCompatActivity {
             writeConfig("model_translate", checked ? "1" : "");
             updateRecommendation();
             showModelStatus(getString(R.string.models_loading));
-            reloadModelNative(this);
+            reloadModel(this);
         });
         refreshList();
         updateRecommendation();
@@ -332,17 +335,6 @@ public class ModelsActivity extends AppCompatActivity {
             showPage(PAGE_HOME);
             return;
         }
-        if (DOWNLOAD_LIFECYCLE.isRunning()) {
-            new MaterialAlertDialogBuilder(this)
-                    .setTitle(R.string.models_cancel_leave_title)
-                    .setMessage(R.string.models_cancel_leave_body)
-                    .setNegativeButton(R.string.models_stay, null)
-                    .setPositiveButton(R.string.models_cancel_and_leave, (dialog, which) -> {
-                        DOWNLOAD_LIFECYCLE.cancel();
-                        finish();
-                    }).show();
-            return;
-        }
         if (IMPORT_LIFECYCLE.isRunning()) {
             new MaterialAlertDialogBuilder(this)
                     .setMessage(R.string.models_import_leave_body)
@@ -355,6 +347,8 @@ public class ModelsActivity extends AppCompatActivity {
     @Override
     protected void onStart() {
         super.onStart();
+        observingDownloads = true;
+        ModelDownloadService.observeActivation(activationObserver);
         DOWNLOAD_LIFECYCLE.attach(downloadObserver);
         IMPORT_LIFECYCLE.attach(importObserver);
         refreshList();
@@ -362,6 +356,8 @@ public class ModelsActivity extends AppCompatActivity {
 
     @Override
     protected void onStop() {
+        observingDownloads = false;
+        ModelDownloadService.detachActivation(activationObserver);
         DOWNLOAD_LIFECYCLE.detach(downloadObserver);
         IMPORT_LIFECYCLE.detach(importObserver);
         super.onStop();
@@ -632,7 +628,7 @@ public class ModelsActivity extends AppCompatActivity {
                         ? R.string.models_language_requires_model
                         : R.string.models_language_saved));
                 showModelStatus(getString(R.string.models_loading));
-                reloadModelNative(ModelsActivity.this);
+                reloadModel(ModelsActivity.this);
             }
 
             @Override
@@ -654,7 +650,7 @@ public class ModelsActivity extends AppCompatActivity {
                     SpokenLanguages.write(getFilesDir(), java.util.Collections.emptyList());
                     setupLanguageSpinner();
                     updateSpokenLanguagesUi();
-                    reloadModelNative(ModelsActivity.this);
+                    reloadModel(ModelsActivity.this);
                 } catch (IOException error) { snackbar(getString(R.string.spoken_languages_save_failed)); }
                 return;
             }
@@ -666,7 +662,7 @@ public class ModelsActivity extends AppCompatActivity {
                 setupLanguageSpinner();
                 updateSpokenLanguagesUi();
                 showModelStatus(getString(R.string.models_loading));
-                reloadModelNative(ModelsActivity.this);
+                reloadModel(ModelsActivity.this);
             });
         });
         updateSpokenLanguagesUi();
@@ -752,7 +748,7 @@ public class ModelsActivity extends AppCompatActivity {
                 if (value.equals(readConfig("model_threads"))) return;
                 writeConfig("model_threads", value);
                 showModelStatus(getString(R.string.models_loading));
-                reloadModelNative(ModelsActivity.this);
+                reloadModel(ModelsActivity.this);
             }
 
             @Override
@@ -986,13 +982,12 @@ public class ModelsActivity extends AppCompatActivity {
     private void startDownload(ModelDescriptor model, String origin) {
         if (transferBusy()) { snackbar(getString(R.string.models_busy)); return; }
         setTransferBusy(true);
-        DOWNLOAD_LIFECYCLE.start(model.id, origin, listener ->
-                ModelDownloadTask.start(getFilesDir(), model, listener));
+        ModelDownloadService.request(this, model, origin);
     }
 
     private void renderDownloadState(ModelDownloadLifecycle.Snapshot snapshot) {
         runOnUiThread(() -> {
-            if (isFinishing() || (Build.VERSION.SDK_INT >= 17 && isDestroyed())) return;
+            if (!observingDownloads || isFinishing() || isDestroyed()) return;
             if (snapshot.state == ModelDownloadLifecycle.State.RUNNING) {
                 setTransferBusy(true);
                 renderProgress(snapshot);
@@ -1011,8 +1006,10 @@ public class ModelsActivity extends AppCompatActivity {
                 snackbar(getString(R.string.models_download_done));
                 refreshList();
                 updateRecommendation();
-                showModelStatus(getString(R.string.models_loading));
-                reloadModelNative(ModelsActivity.this);
+                if (!ModelDownloadService.hasActivation(snapshot.installedName)) {
+                    showModelStatus(getString(R.string.models_loading));
+                    reloadDownloadedModelNative();
+                }
                 // Network controls remain on demand in Model preferences.
             } else {
                 String failure = snapshot.failure == null || snapshot.failure.trim().isEmpty()
@@ -1154,15 +1151,6 @@ public class ModelsActivity extends AppCompatActivity {
         startActivity(settings);
     }
 
-    @Override
-    protected void onDestroy() {
-        if (DOWNLOAD_LIFECYCLE.isRunning()
-                && ModelDownloadLifecycle.shouldCancelOnDestroy(isChangingConfigurations())) {
-            DOWNLOAD_LIFECYCLE.cancel();
-        }
-        super.onDestroy();
-    }
-
     private void updateActiveSummary(String active, List<String> names) {
         boolean selected = (active.isEmpty() && hasBuiltInModelAvailable())
                 || (!active.isEmpty() && names.contains(active));
@@ -1232,7 +1220,7 @@ public class ModelsActivity extends AppCompatActivity {
         refreshList();
         updateRecommendation();
         showModelStatus(getString(R.string.models_loading));
-        reloadModelNative(this);
+        reloadModel(this);
     }
 
     private void confirmDelete(String fileName) {
@@ -1373,7 +1361,7 @@ public class ModelsActivity extends AppCompatActivity {
                 refreshList();
                 updateRecommendation();
                 showModelStatus(getString(R.string.models_loading));
-                reloadModelNative(this);
+                reloadModel(this);
             } else {
                 snackbar(getString(snapshot.failure
                         == ModelImportTask.Failure.DEFAULT_MODEL_MISMATCH
@@ -1434,5 +1422,12 @@ public class ModelsActivity extends AppCompatActivity {
     private native String loadedModelPathNative();
     private native String loadedModelConfigurationNative();
 
+    private void reloadModel(ModelsActivity activity) {
+        ModelDownloadService.clearActivation();
+        reloadModelNative(activity);
+    }
+
     private native void reloadModelNative(ModelsActivity activity);
+
+    private native void reloadDownloadedModelNative();
 }

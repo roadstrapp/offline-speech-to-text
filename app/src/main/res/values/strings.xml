@@ -413,7 +413,7 @@
     <!-- Experimental on-device cleanup preview. -->
     <string name="cleanup_preview_app_name">Offline Speech to Text Preview</string>
     <string name="cleanup_preview_title">AI cleanup preview</string>
-    <string name="cleanup_preview_explanation">Try English text or dictation. The original stays available; this does not change other dictation results.</string>
+    <string name="cleanup_preview_explanation">Try English text or dictation. Suggestions remove likely hesitation words and adjust punctuation; they do not correct general typos. Review suggestions before copying. The original and other dictation results stay unchanged.</string>
     <string name="cleanup_preview_record">Dictate</string>
     <string name="cleanup_preview_stop">Stop dictation</string>
     <string name="cleanup_preview_listening">Listening locally…</string>

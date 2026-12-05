@@ -8,6 +8,7 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <!-- keyboard dictation keeps the CPU awake while the screen is off -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
@@ -167,6 +168,12 @@
         <service
             android:name=".ForegroundRecordingService"
             android:foregroundServiceType="microphone|shortService"
+            android:stopWithTask="false"
+            android:exported="false" />
+
+        <service
+            android:name=".ModelDownloadService"
+            android:foregroundServiceType="dataSync"
             android:stopWithTask="false"
             android:exported="false" />
 

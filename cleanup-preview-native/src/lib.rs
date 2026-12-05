@@ -28,21 +28,37 @@ pub extern "system" fn Java_dev_notune_transcribe_CleanupPreviewModel_cleanNativ
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Option<String> {
         let folder: String = env.get_string(&folder).ok()?.into();
         let text: String = env.get_string(&text).ok()?.into();
-        if text.is_empty() || text.len() > 32_768 { return None; }
+        if text.is_empty() || text.len() > 32_768 {
+            return None;
+        }
         let deadline = Instant::now() + Duration::from_secs(15);
         let mut slot = model_slot();
-        if slot.is_none() { *slot = Some(Tagger::load(Path::new(&folder)).ok()?); }
+        if slot.is_none() {
+            *slot = Some(Tagger::load(Path::new(&folder)).ok()?);
+        }
         let model = slot.as_ref()?;
-        let asr = if parakeet != 0 { Asr::Parakeet } else { Asr::Qwen3 };
-        let output = model.cleanup(&text, asr, false, &[], Some(deadline)).ok()?;
-        if Instant::now() >= deadline { return None; }
+        let asr = if parakeet != 0 {
+            Asr::Parakeet
+        } else {
+            Asr::Qwen3
+        };
+        let output = model
+            .cleanup_conservative(&text, asr, false, &[], Some(deadline))
+            .ok()?;
+        if Instant::now() >= deadline {
+            return None;
+        }
         Some(output.text)
     }));
     match result {
-        Ok(Some(candidate)) => env.new_string(candidate).map_or(std::ptr::null_mut(), |s| s.into_raw()),
+        Ok(Some(candidate)) => env
+            .new_string(candidate)
+            .map_or(std::ptr::null_mut(), |s| s.into_raw()),
         Err(_) => {
             // Reset a possibly poisoned/broken model before any later attempt.
-            let _ = std::panic::catch_unwind(|| { *model_slot() = None; });
+            let _ = std::panic::catch_unwind(|| {
+                *model_slot() = None;
+            });
             std::ptr::null_mut()
         }
         _ => std::ptr::null_mut(),

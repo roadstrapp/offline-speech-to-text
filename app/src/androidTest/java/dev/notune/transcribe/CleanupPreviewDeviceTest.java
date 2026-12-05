@@ -23,6 +23,7 @@ final class CleanupPreviewDeviceTest {
     private static final String CANARY = "We can, uh, ship today.";
     private static final String CANARY_EXPECTED = "We can ship today.";
     private static final String UNCHANGED = "Keep useState and --no-verify unchanged.";
+    private static final String MEANINGFUL = "We should put the blue folder on the top shelf.";
     private static final String CRITICAL = "Do not send $17.90 to the old address.";
     private static final String MEDIUM = "I wanted to ask you, um, about the missing receipt. "
             + "We should leave the original copy at the front desk and bring the blue folder home. "
@@ -56,6 +57,9 @@ final class CleanupPreviewDeviceTest {
             report.put("cold_output", cold);
             require(cold != null && !cold.trim().isEmpty(), "empty cold result");
             report.put("pss_cold_kib", Debug.getPss());
+            report.put("meaningful_output", CleanupPreviewModel.clean(context, MEANINGFUL, false));
+            check(failures, MEANINGFUL.equals(report.getString("meaningful_output")),
+                    "meaningful complete sentence was changed");
             check(failures, CANARY_EXPECTED.equals(cold), "filler canary did not produce the exact edit");
 
             String longText = repeatedParagraph();

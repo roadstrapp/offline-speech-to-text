@@ -245,15 +245,60 @@ final class ModelQualificationDeviceTest {
         });
         check(lifecycle.snapshot().state == ModelDownloadLifecycle.State.RUNNING
                 && model.id.equals(lifecycle.snapshot().modelId), "download did not start for requested model; check network/busy UI");
+        // Exercise a real pinned transfer without retaining the initiating Activity.
+        // The instrumentation process stays alive but the target UI is gone and HOME
+        // backgrounds the app, just as it would during an ordinary user download.
+        test.runOnMainSync(models::finish);
+        test.getUiAutomation().performGlobalAction(
+                android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME);
+        test.waitForIdleSync();
+        long destroyDeadline = SystemClock.elapsedRealtime() + 5000;
+        while (!models.isDestroyed() && SystemClock.elapsedRealtime() < destroyDeadline) {
+            test.waitForIdleSync();
+            SystemClock.sleep(50);
+        }
+        check(models.isDestroyed(), "initiating model picker was not destroyed");
+        long backgroundStartBytes = lifecycle.snapshot().downloaded;
+        check(lifecycle.isRunning(), "transfer ended before background scenario could be exercised");
+        android.app.ActivityManager activities = test.getTargetContext().getSystemService(android.app.ActivityManager.class);
+        long foregroundDeadline = SystemClock.elapsedRealtime() + 10000;
+        boolean foreground = false;
+        while (!foreground && SystemClock.elapsedRealtime() < foregroundDeadline) {
+            for (android.app.ActivityManager.RunningServiceInfo info : activities.getRunningServices(30)) {
+                if (info.foreground && info.service.getClassName().equals(ModelDownloadService.class.getName())) {
+                    foreground = true;
+                    break;
+                }
+            }
+            if (!foreground) SystemClock.sleep(100);
+        }
+        check(foreground, "model transfer is not a foreground service after activity destruction");
+        report.put("download_background_foreground_service_" + model.id, true);
+        report.put("download_background_start_bytes_" + model.id, backgroundStartBytes);
+        long backgroundMaxBytes = backgroundStartBytes;
         long lastProgress = 0;
         while (SystemClock.elapsedRealtime() - started < 1200000) {
             ModelDownloadLifecycle.Snapshot snapshot = lifecycle.snapshot();
+            backgroundMaxBytes = Math.max(backgroundMaxBytes, snapshot.downloaded);
             if (snapshot.state == ModelDownloadLifecycle.State.FAILED) throw new AssertionError("download: " + snapshot.failure);
             if (!lifecycle.isRunning() && VerifiedModelProvenance.isVerified(directory, file, model)) {
                 stage("hash " + model.fileName);
                 check(hash(file).equals(model.sha256), "downloaded bytes do not match pinned digest");
                 report.put("download_ms_" + model.id, SystemClock.elapsedRealtime() - started);
                 report.put("download_bytes_" + model.id, file.length());
+                check(backgroundMaxBytes > backgroundStartBytes || file.length() > backgroundStartBytes,
+                        "no download progress observed after picker destruction");
+                report.put("download_background_completed_" + model.id, true);
+                report.put("download_background_max_bytes_" + model.id, backgroundMaxBytes);
+                stage("load downloaded in background " + model.fileName);
+                long loadDeadline = SystemClock.elapsedRealtime() + 300000;
+                while (!file.getAbsolutePath().equals(loadedPath())
+                        && SystemClock.elapsedRealtime() < loadDeadline) SystemClock.sleep(100);
+                check(file.getAbsolutePath().equals(loadedPath()),
+                        "background installation did not update native engine");
+                report.put("download_background_native_loaded_" + model.id, true);
+                models = test.startActivitySync(new Intent(test.getTargetContext(), ModelsActivity.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                 stage("select downloaded " + model.fileName);
                 awaitLoaded(model.fileName);
                 return;

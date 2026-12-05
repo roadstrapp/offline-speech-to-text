@@ -29,6 +29,7 @@ public final class ModelDownloadBoundaryTest {
         ignoredRangeAndMismatchedValidatorRestartFromZero();
         truncatedAndOversizedBodiesNeverActivate();
         midStreamCancellationDiscardsStaging();
+        interruptionPreservesValidatedStagingForExplicitResume();
         concurrentOwnershipFailsWithoutTouchingStaging();
         conflictingDestinationIsRecoverableAndAtomicActivationSucceeds();
         staleStagingIsSweptButFreshResumeStateSurvives();
@@ -130,6 +131,29 @@ public final class ModelDownloadBoundaryTest {
                 "mid-stream cancellation discards staged bytes");
         assertFalse(Files.exists(files.resolve("models/.downloads/test-model.validator")),
                 "mid-stream cancellation discards validator state");
+    }
+
+    private static void interruptionPreservesValidatedStagingForExplicitResume() throws Exception {
+        String prefix = new String(APPROVED, StandardCharsets.UTF_8).substring(0, 9);
+        byte[] tail = java.util.Arrays.copyOfRange(APPROVED, prefix.length(), APPROVED.length);
+        Path files = staged("ostt-background-interrupt-test", prefix, "stable-tag");
+        Map<String, String> range = headers("Content-Range", "bytes " + prefix.length() + "-"
+                + (APPROVED.length - 1) + "/" + APPROVED.length, "ETag", "stable-tag");
+        ModelDownloadTask.Handle handle = new ModelDownloadTask.Handle(new AtomicBoolean());
+        Result interrupted = new Result();
+        ModelDownloadTask.runForTest(files.toFile(), descriptor(APPROVED), interrupted, handle,
+                new ScriptedConnections().add(206, tail, range, handle::interrupt));
+        assertEquals("Download interrupted. Tap Download to resume.", interrupted.failure,
+                "OS interruption gives a retryable terminal state without treating it as user cancellation");
+        assertFileBytes(files.resolve("models/.downloads/test-model.part"),
+                prefix.getBytes(StandardCharsets.UTF_8), "interruption retains resumable prefix");
+        assertEquals("stable-tag", Files.readString(files.resolve("models/.downloads/test-model.validator")),
+                "interruption retains resume validator");
+        Result resumed = run(files, descriptor(APPROVED), new ScriptedConnections().add(206, tail, range),
+                new AtomicBoolean());
+        assertEquals("verified.gguf", resumed.complete, "explicit retry resumes and installs");
+        assertFileBytes(files.resolve("models/verified.gguf"), APPROVED,
+                "resumed installation still verifies the complete pinned artifact");
     }
 
     private static void concurrentOwnershipFailsWithoutTouchingStaging() throws Exception {

@@ -39,6 +39,28 @@ fn real_model_changes_text_and_keeps_structured_surfaces() {
             }
         }
     }
+    for asr in [Asr::Qwen3, Asr::Parakeet] {
+        for raw in [
+            "We should put the blue folder on the top shelf.",
+            "Do not send $17.90 to the old address.",
+            "Keep useState and --no-verify unchanged.",
+        ] {
+            assert_eq!(
+                model
+                    .cleanup_conservative(raw, asr, false, &[], None)
+                    .unwrap()
+                    .text,
+                raw
+            );
+        }
+        assert_eq!(
+            model
+                .cleanup_conservative("We can, uh, ship today.", asr, false, &[], None)
+                .unwrap()
+                .text,
+            "We can ship today."
+        );
+    }
     assert!(changed > 0, "real inference must exercise edits");
     let whitespace = " \n\t  \n ";
     assert_eq!(

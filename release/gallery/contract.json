@@ -53,6 +53,19 @@
       ]
     },
     {
+      "id": "cleanup-preview",
+      "purpose": "Compare an original English transcript with a local AI cleanup suggestion.",
+      "navigation": "Settings → Advanced → AI cleanup preview",
+      "state": "Original text and manually requested suggestion are separate; original is editable.",
+      "expected": "Copy suggestion is available after successful inference; automatic recognition remains unchanged.",
+      "capture_role": "Omitted from public gallery because the transcript screen is intentionally protected against screenshot capture.",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/CleanupPreviewActivity.java",
+        "app/src/main/res/layout/activity_cleanup_preview.xml",
+        "app/src/main/java/dev/notune/transcribe/CleanupPreviewModel.java"
+      ]
+    },
+    {
       "id": "keyboard-settings",
       "purpose": "Keyboard settings — Settings → Keyboard",
       "navigation": "Settings → Keyboard",
@@ -247,11 +260,12 @@
       "id": "download-import-active",
       "purpose": "Show progress and cancellation during a model download or import.",
       "navigation": "Choose a model to download or import a local model file.",
-      "state": "Actual progress, cancellation and leave guard",
-      "expected": "Actual progress, cancellation and leave guard",
-      "capture_role": "Support; requires separate transfer authorization",
+      "state": "Actual model download progress and cancellation; transfer can continue outside the screen.",
+      "expected": "Reopening Speech models shows current progress. A foreground notification offers cancellation.",
+      "capture_role": "Support; download progress is transient, omit if no stable captured transfer.",
       "sources": [
-        "app/src/main/java/dev/notune/transcribe/ModelsActivity.java"
+        "app/src/main/java/dev/notune/transcribe/ModelsActivity.java",
+        "app/src/main/java/dev/notune/transcribe/ModelDownloadService.java"
       ]
     },
     {
