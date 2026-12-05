@@ -267,10 +267,10 @@
     },
     {
       "id": "dictionary-words",
-      "purpose": "Dictionary words — Open custom terms",
-      "navigation": "Open custom terms",
-      "state": "Useful original terms, Save and clear controls",
-      "expected": "Useful original terms, Save and clear controls",
+      "purpose": "Add preferred spellings for names and phrases.",
+      "navigation": "Open Dictionary and select Preferred words.",
+      "state": "Two fictional preferred phrases have been saved automatically.",
+      "expected": "The list shows both phrases, with Clear and no separate Save button.",
       "capture_role": "Hero candidate",
       "sources": [
         "app/src/main/java/dev/notune/transcribe/CustomTermsActivity.java"
