@@ -57,6 +57,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
     private boolean fileAdmission;
     private boolean imeContinuity;
     private boolean soundAlikeProbe;
+    private boolean cleanupPreview;
     private boolean preferredTermsTiming;
     private int fileApiMinutes;
     private int callerAudioMinutes;
@@ -90,6 +91,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         fileApi = arguments != null && "true".equals(arguments.getString("file_api"));
         fileAdmission = arguments != null && "true".equals(arguments.getString("file_admission"));
         imeContinuity = arguments != null && "true".equals(arguments.getString("ime_continuity"));
+        cleanupPreview = arguments != null && "true".equals(arguments.getString("cleanup_preview"));
         soundAlikeProbe = arguments != null && "true".equals(arguments.getString("sound_alike_probe"));
         preferredTermsTiming = arguments != null && "true".equals(arguments.getString("preferred_terms_timing"));
         fileApiMinutes = 25;
@@ -116,6 +118,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
 
     @Override
     public void onStart() {
+        if (cleanupPreview) { CleanupPreviewDeviceTest.run(this); return; }
         if (soundAlikeProbe) { SoundAlikeDeviceTest.runProbe(this); return; }
         if (preferredTermsTiming) { SoundAlikeDeviceTest.runTiming(this); return; }
         if (imeContinuity) {

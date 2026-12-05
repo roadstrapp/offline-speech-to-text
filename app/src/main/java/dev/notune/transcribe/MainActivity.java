@@ -131,6 +131,13 @@ public class MainActivity extends AppCompatActivity {
 
         findViewById(R.id.btn_donate).setOnClickListener(v -> openDonationWallet());
 
+        View cleanupPreview = findViewById(R.id.btn_cleanup_preview);
+        if (BuildConfig.HAS_CLEANUP_PREVIEW) {
+            cleanupPreview.setVisibility(View.VISIBLE);
+            cleanupPreview.setOnClickListener(v ->
+                    startActivity(new Intent(this, CleanupPreviewActivity.class)));
+        }
+
         benchButton = findViewById(R.id.btn_benchmark);
         benchResultText = findViewById(R.id.text_bench_result);
         benchButton.setOnClickListener(v -> runBenchmark());

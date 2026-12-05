@@ -15,6 +15,14 @@ val includeBundledModel = providers.gradleProperty("includeBundledModel")
 val isolatedDebugPackage = providers.gradleProperty("isolatedDebugPackage")
     .orNull?.toBooleanStrictOrNull() ?: false
 
+// Experimental, isolated APK only. Ordinary release builds stay unchanged.
+val includeCleanupPreview = providers.gradleProperty("includeCleanupPreview")
+    .orNull?.toBooleanStrictOrNull() ?: false
+require(!includeCleanupPreview || isolatedDebugPackage) {
+    "Cleanup preview requires the isolated validation package"
+}
+val cleanupPreviewAssets = providers.gradleProperty("cleanupPreviewAssets")
+
 android {
     namespace = "dev.notune.transcribe"
     compileSdk = 36
@@ -29,6 +37,9 @@ android {
         versionName = "0.29.0"
         testInstrumentationRunner = "dev.notune.transcribe.AutoStopDeviceInstrumentation"
         buildConfigField("boolean", "HAS_BUNDLED_MODEL", includeBundledModel.toString())
+        buildConfigField("boolean", "HAS_CLEANUP_PREVIEW", "false")
+        manifestPlaceholders["cleanupPreviewEnabled"] = "false"
+        manifestPlaceholders["appLabel"] = "@string/app_name"
         ndk {
             abiFilters += "arm64-v8a"
         }
@@ -57,6 +68,11 @@ android {
         debug {
             if (isolatedDebugPackage) {
                 applicationIdSuffix = ".validation"
+                if (includeCleanupPreview) {
+                    buildConfigField("boolean", "HAS_CLEANUP_PREVIEW", "true")
+                    manifestPlaceholders["cleanupPreviewEnabled"] = "true"
+                    manifestPlaceholders["appLabel"] = "@string/cleanup_preview_app_name"
+                }
                 isMinifyEnabled = true
                 isShrinkResources = true
                 proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -247,6 +263,58 @@ val cargoNdkBuild by tasks.registering {
 // Wire the cargo-ndk build into the Android build lifecycle
 tasks.named("preBuild") {
     dependsOn(cargoNdkBuild)
+}
+
+// Build just one additional baseline ARM64 library, separately from both speech backends.
+if (includeCleanupPreview) {
+    val previewDir = layout.buildDirectory.dir("cleanup-preview")
+    val verifyCleanupAssets by tasks.registering {
+        doLast {
+            val folder = file(cleanupPreviewAssets.get()).resolve("cleanup-v3")
+            val pinned = mapOf(
+                "cleanup_tagger_v3.int8.onnx" to "432c7dcecd4e28af0f6a54af746636ba760f087ccdd08b239cd8485c68e927b7",
+                "runtime.json" to "257880bae3920c19d96a77b5e81ed3024762b5f26c0d88775b7bc529e80b4d3c",
+                "tokenizer.json" to "688b8465db1b50e35d32988347ece2923244b57f4f00db0dffde1b51940ffcbe"
+            )
+            val destination = previewDir.get().asFile.resolve("assets/cleanup-v3")
+            destination.mkdirs()
+            for ((name, expected) in pinned) {
+                val source = folder.resolve(name)
+                require(source.isFile) { "Missing exact preview model: $name" }
+                val digest = MessageDigest.getInstance("SHA-256")
+                source.inputStream().use { stream ->
+                    val bytes = ByteArray(32768)
+                    while (true) {
+                        val n = stream.read(bytes)
+                        if (n < 0) break
+                        digest.update(bytes, 0, n)
+                    }
+                }
+                require(digest.digest().joinToString("") { "%02x".format(it) } == expected) {
+                    "Preview model digest mismatch: $name"
+                }
+                source.copyTo(destination.resolve(name), overwrite = true)
+            }
+            rootProject.file("cleanup-tagger/LICENSE-HEX").copyTo(destination.resolve("LICENSE-HEX"), overwrite = true)
+            rootProject.file("cleanup-preview-native/LICENSE-model-APACHE-2.0").copyTo(destination.resolve("LICENSE-model-APACHE-2.0"), overwrite = true)
+            rootProject.file("cleanup-preview-native/MODEL-NOTICE").copyTo(destination.resolve("MODEL-NOTICE"), overwrite = true)
+        }
+    }
+    val cargoCleanupPreview by tasks.registering(Exec::class) {
+        workingDir = rootProject.file("cleanup-preview-native")
+        environment("ANDROID_NDK_HOME", ndkDir)
+        environment("ANDROID_NDK_ROOT", ndkDir)
+        environment("ANDROID_NDK", ndkDir)
+        environment("CARGO_TARGET_DIR", previewDir.get().asFile.resolve("rust"))
+        environment("RUSTFLAGS", "-C link-arg=-Wl,-z,max-page-size=16384")
+        commandLine("cargo", "ndk", "-t", "arm64-v8a", "-o",
+            previewDir.get().asFile.resolve("jni").absolutePath, "build", "--release", "--locked")
+    }
+    android.sourceSets.getByName("debug") {
+        assets.srcDir(previewDir.map { it.dir("assets") })
+        jniLibs.srcDir(previewDir.map { it.dir("jni") })
+    }
+    tasks.configureEach { if (name == "preDebugBuild") dependsOn(verifyCleanupAssets, cargoCleanupPreview) }
 }
 
 // ---------------------------------------------------------------------------

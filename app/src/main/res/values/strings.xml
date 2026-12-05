@@ -410,4 +410,24 @@
     <string name="ime_dictation_title">Dictation in progress</string>
     <string name="ime_dictation_text">Keeps recording with the screen off. Stop to insert the text.</string>
     <string name="ime_dictation_stop">Stop</string>
+    <!-- Experimental on-device cleanup preview. -->
+    <string name="cleanup_preview_app_name">Offline Speech to Text Preview</string>
+    <string name="cleanup_preview_title">AI cleanup preview</string>
+    <string name="cleanup_preview_explanation">Try English text or dictation. The original stays available; this does not change other dictation results.</string>
+    <string name="cleanup_preview_record">Dictate</string>
+    <string name="cleanup_preview_stop">Stop dictation</string>
+    <string name="cleanup_preview_listening">Listening locally…</string>
+    <string name="cleanup_preview_transcribing">Transcribing locally…</string>
+    <string name="cleanup_preview_record_error">Dictation unavailable. You can still enter text.</string>
+    <string name="cleanup_preview_input">Original text</string>
+    <string name="cleanup_preview_clean">Try cleanup</string>
+    <string name="cleanup_preview_output">Suggested text</string>
+    <string name="cleanup_preview_copy">Copy suggestion</string>
+    <string name="cleanup_preview_running">Cleaning locally…</string>
+    <string name="cleanup_preview_busy">Cleanup is still running. Try again shortly.</string>
+    <string name="cleanup_preview_error">Cleanup unavailable. Your original text is unchanged.</string>
+    <string name="cleanup_preview_too_long">Use at most %1$d characters for this experiment.</string>
+    <string name="cleanup_preview_elapsed">Completed in %1$d ms (including startup, if needed)</string>
+    <string name="cleanup_preview_asr">Parakeet input (turn off for other speech models)</string>
+    <string name="cleanup_preview_copied">Suggestion copied</string>
 </resources>
