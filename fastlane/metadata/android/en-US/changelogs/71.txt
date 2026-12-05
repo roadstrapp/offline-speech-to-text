@@ -1,0 +1,3 @@
+Long dictations can keep their sentences flowing across audio chunks when the calling app supports the new context option. Actual pauses still matter, and neighbouring audio is never added to the transcript.
+
+Preferred words save as you edit. Exact corrections start enabled and remember your choice. Dictionary controls explain capitalization and confirm clearing saved entries.
