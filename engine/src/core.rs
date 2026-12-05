@@ -3,7 +3,9 @@
 use std::path::Path;
 use std::time::Instant;
 
-use transcribe_cpp::{CancelToken, Error as NativeError, Model, RunOptions, Session, SessionOptions};
+use transcribe_cpp::{
+    CancelToken, Error as NativeError, Model, ModelOptions, RunOptions, Session, SessionOptions, Transcript,
+};
 
 /// The only sample rate the engine accepts (mono, f32, -1.0..=1.0).
 pub const SAMPLE_RATE: usize = 16_000;
@@ -73,8 +75,11 @@ impl SttEngine {
         if !model_path.is_file() {
             return Err(EngineError::ModelMissing(model_path.display().to_string()));
         }
+        // The weights are copied into memory instead of mapped: a mapped file can be paged out
+        // under memory pressure and read back in the middle of a decode.
+        let options = ModelOptions { no_mmap: true, ..Default::default() };
         // The GGUF is untrusted input: contain a panic in the loader.
-        let model = std::panic::catch_unwind(|| Model::load(model_path))
+        let model = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Model::load_with(model_path, &options)))
             .map_err(|_| EngineError::ModelRejected("the model loader panicked".to_string()))?
             .map_err(|e| EngineError::ModelRejected(e.to_string()))?;
         let threads = if threads == 0 { crate::threads::auto_threads() } else { threads };
@@ -128,10 +133,10 @@ impl SttEngine {
     /// One model run. A rejected language hint is degraded rather than failing
     /// the transcription: `de-DE` retries as `de`, then with no hint (each model
     /// knows a different tag set). The degraded value is kept for later runs.
-    fn run(&mut self, samples: &[f32]) -> Result<transcribe_cpp::Transcript, EngineError> {
+    fn run(&mut self, samples: &[f32]) -> Result<Transcript, EngineError> {
         loop {
             let options = RunOptions { language: self.language.clone(), ..Default::default() };
-            match self.session.run(samples, &options) {
+            match keep_partial(self.session.run(samples, &options)) {
                 Ok(transcript) => return Ok(transcript),
                 Err(NativeError::Unsupported(reason)) if self.language.is_some() => {
                     let hint = self.language.take().unwrap_or_default();
@@ -142,6 +147,20 @@ impl SttEngine {
                 Err(other) => return Err(EngineError::Inference(other.to_string())),
             }
         }
+    }
+}
+
+/// A decode the runtime cut short, because it ran out of its output budget or started repeating
+/// itself, still carries the text heard up to that point (repeats already dropped). That text is
+/// worth more to the caller than an error.
+fn keep_partial(result: Result<Transcript, NativeError>) -> Result<Transcript, NativeError> {
+    match result {
+        Err(NativeError::OutputTruncated { partial: Some(transcript), .. })
+        | Err(NativeError::OutputRepetition { partial: Some(transcript), .. }) => {
+            log::warn!("decode stopped early; keeping the partial transcript");
+            Ok(*transcript)
+        }
+        other => other,
     }
 }
 
@@ -181,6 +200,18 @@ mod tests {
         assert!(matches!(validate(&bad, max), Err(EngineError::InvalidAudio(_))));
         bad[7] = f32::INFINITY;
         assert!(matches!(validate(&bad, max), Err(EngineError::InvalidAudio(_))));
+    }
+
+    #[test]
+    fn a_decode_cut_short_keeps_what_was_heard() {
+        let heard = || Some(Box::new(Transcript { text: "via Roma".to_string(), ..Default::default() }));
+        let truncated = NativeError::OutputTruncated { message: String::new(), partial: heard() };
+        let repeating = NativeError::OutputRepetition { message: String::new(), partial: heard() };
+        for cut in [truncated, repeating] {
+            assert_eq!(keep_partial(Err(cut)).unwrap().text, "via Roma");
+        }
+        let empty_handed = NativeError::OutputTruncated { message: String::new(), partial: None };
+        assert!(keep_partial(Err(empty_handed)).is_err());
     }
 
     #[test]

@@ -17,6 +17,7 @@ and no Google component in it.
 | Picks an energy-conscious thread count | Checks free RAM before loading, closes the engine when idle |
 | Degrades a language hint the model rejects (`de-DE` → `de` → none) | Asks for the microphone permission |
 | Contains a panic or a hostile GGUF instead of killing the process | Decides what to do with the text |
+| Returns the partial text when the runtime cuts a decode short | |
 
 ## Kotlin API
 
@@ -78,7 +79,7 @@ The loader fails closed: if the probe cannot be loaded it uses the baseline buil
 
 ## Models
 
-No model ships in this repository. Any GGUF that transcribe.cpp 0.2.3 can load works. The reference
+No model ships in this repository. Any GGUF that transcribe.cpp 0.5.2 can load works. The reference
 configuration is Parakeet TDT 0.6B v3 (Q4_K_M), 25 European languages including Italian, German,
 French, Spanish, Portuguese and English:
 

@@ -19,7 +19,7 @@ lto = "thin"
 strip = "symbols"
 
 [dependencies]
-transcribe-cpp = "=0.2.3"
+transcribe-cpp = "=0.5.2"
 jni = "0.21"
 log = "0.4"
 android_logger = "0.13"

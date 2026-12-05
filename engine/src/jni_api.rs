@@ -239,7 +239,7 @@ pub extern "system" fn Java_app_roadstr_offlinestt_OfflineSttNative_version<'l>(
     _class: JClass<'l>,
 ) -> jstring {
     guard(&mut env, std::ptr::null_mut(), |env| {
-        let text = format!("offlinestt {} (transcribe.cpp 0.2.3)", env!("CARGO_PKG_VERSION"));
+        let text = format!("offlinestt {} (transcribe.cpp {})", env!("CARGO_PKG_VERSION"), transcribe_cpp::version());
         Ok(env.new_string(text)?.into_raw())
     })
 }
