@@ -26,6 +26,10 @@ command -v cargo-ndk >/dev/null || { echo "cargo-ndk is required (cargo install 
 export SOURCE_DATE_EPOCH=1
 build="$here/build"
 mkdir -p "$out" "$build"
+cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+# rustc's --remap-path-prefix does not reach the C and C++ built by crates, and ggml's assertions
+# record __FILE__: map those paths too, so the output does not depend on where it is built.
+path_maps="-ffile-prefix-map=$here=/engine -ffile-prefix-map=$cargo_home=/cargo"
 
 build_variant() {
     local name="$1" arch="$2"
@@ -34,13 +38,14 @@ build_variant() {
         "-C" "link-arg=-Wl,-z,max-page-size=16384"
         "-C" "link-arg=-Wl,--build-id=none"
         "--remap-path-prefix=$here=/engine"
-        "--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
+        "--remap-path-prefix=$cargo_home=/cargo"
     )
     (
         cd "$here"
         export CARGO_TARGET_DIR="$build/rust-$name"
         export TRANSCRIBE_CMAKE_ARGS="-DGGML_CPU_ARM_ARCH=$arch"
         export RUSTFLAGS="${flags[*]}"
+        export CFLAGS="$path_maps" CXXFLAGS="$path_maps"
         cargo ndk -t arm64-v8a --platform "$platform" -o "$build/jni-$name" build --release --locked
     )
     cp "$build/jni-$name/arm64-v8a/libofflinestt.so" "$out/libofflinestt_${name}.so"
@@ -54,5 +59,13 @@ clang="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
     -Wl,-soname,libofflinestt_cpu_probe.so -Wl,-z,max-page-size=16384 -Wl,--build-id=none \
     "$here/cpp/cpu_probe.c" -o "$out/libofflinestt_cpu_probe.so"
 cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$out/"
+
+# Fail if the output still depends on the directories of this build.
+for dir in "$HOME/" "$cargo_home/" "$here/"; do
+    if grep -qaF -- "$dir" "$out"/lib*.so; then
+        echo "a built library depends on the build directory: $dir" >&2
+        exit 1
+    fi
+done
 
 (cd "$out" && sha256sum lib*.so > SHA256SUMS && cat SHA256SUMS)
