@@ -103,6 +103,7 @@ public final class TranscriptDiagnostics {
             try {
                 Files.write(temp.toPath(), leaseData);
                 Files.deleteIfExists(logFile(filesDir).toPath());
+                Files.deleteIfExists(new File(filesDir, LOG_FILE + ".tmp").toPath());
                 replaceAtomic(temp, leaseFile(filesDir));
             } catch (IOException e) {
                 Files.deleteIfExists(leaseFile(filesDir).toPath());
@@ -116,7 +117,11 @@ public final class TranscriptDiagnostics {
     public static void stop(File filesDir) throws IOException {
         Objects.requireNonNull(filesDir, "filesDir");
         if (!filesDir.isDirectory()) return;
-        withLock(filesDir, () -> Files.deleteIfExists(leaseFile(filesDir).toPath()));
+        withLock(filesDir, () -> {
+            Files.deleteIfExists(leaseFile(filesDir).toPath());
+            Files.deleteIfExists(new File(filesDir, LOG_FILE + ".tmp").toPath());
+            Files.deleteIfExists(new File(filesDir, LEASE_FILE + ".tmp").toPath());
+        });
     }
 
     public static void clear(File filesDir) throws IOException {
@@ -135,6 +140,8 @@ public final class TranscriptDiagnostics {
         if (!filesDir.isDirectory()) return new byte[0];
         byte[][] out = new byte[][] {new byte[0]};
         withLock(filesDir, () -> {
+            // Only the canonical file is committed. Discard a crashed rotation sidecar.
+            Files.deleteIfExists(new File(filesDir, LOG_FILE + ".tmp").toPath());
             File target = logFile(filesDir);
             if (!target.isFile()) return;
             try (FileChannel ch = FileChannel.open(target.toPath(), StandardOpenOption.READ)) {
@@ -298,6 +305,7 @@ public final class TranscriptDiagnostics {
 
     private static void appendOrRotateLocked(File filesDir, byte[] line) throws IOException {
         if (line.length == 0 || line.length > MAX_BYTES) return;
+        Files.deleteIfExists(new File(filesDir, LOG_FILE + ".tmp").toPath());
         File target = logFile(filesDir);
         long existingSize = target.isFile() ? target.length() : 0L;
         if (existingSize + line.length <= MAX_BYTES) {

@@ -24,6 +24,7 @@ public final class TranscriptDiagnosticsTest {
         testMalformedLeasesFailClosed();
         testBootAndElapsedExpiry();
         testPartialAppendRecovery();
+        testCrashSidecarCleanup();
         testNewlineControlBidiUnicodeEscapingAndCaps();
         testRotationByCompleteRecordAndSnapshotBound();
         testQueueBoundAndDefensiveHandling();
@@ -348,6 +349,29 @@ public final class TranscriptDiagnosticsTest {
             String text = new String(TranscriptDiagnostics.snapshot(dir), StandardCharsets.UTF_8);
             check(text.contains("first") && text.contains("second") && !text.contains("partial"),
                     "append preserves both full records and removes torn tail");
+        } finally {
+            deleteTree(dir);
+        }
+    }
+
+    private static void testCrashSidecarCleanup() throws Exception {
+        File dir = createTempDir();
+        try {
+            TranscriptDiagnostics.enable(dir);
+            File abandoned = new File(dir, TranscriptDiagnostics.LOG_FILE + ".tmp");
+            byte[] old = "prior sensitive fixture".getBytes(StandardCharsets.UTF_8);
+            Files.write(abandoned.toPath(), old);
+            TranscriptDiagnostics.enable(dir);
+            check(!abandoned.exists(), "new consent deletes previous rotation sidecar");
+            Files.write(abandoned.toPath(), old);
+            TranscriptDiagnostics.stop(dir);
+            check(!abandoned.exists(), "stop discards uncommitted sidecar");
+            Files.write(abandoned.toPath(), old);
+            check(TranscriptDiagnostics.snapshot(dir).length == 0 && !abandoned.exists(),
+                    "snapshot discards uncommitted sidecar");
+            Files.write(abandoned.toPath(), old);
+            TranscriptDiagnostics.clear(dir);
+            check(!abandoned.exists(), "clear removes sidecar");
         } finally {
             deleteTree(dir);
         }
