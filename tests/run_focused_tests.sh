@@ -52,6 +52,8 @@ javac -d "$OUT" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/EmergencyTranscriptBuffer.java" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/SettingsSchema.java" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/DiagnosticLog.java" \
+  "$ROOT/app/src/main/java/dev/notune/transcribe/TranscriptDiagnostics.java" \
+  "$ROOT/tests/TranscriptDiagnosticsTest.java" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/NativeStatus.java" \
   "$ROOT/tests/BehaviorTest.java" \
   "$ROOT/tests/TroubleshootingLeaseTest.java" \
@@ -73,6 +75,7 @@ java -ea -cp "$OUT" dev.notune.transcribe.BehaviorTest
 java -ea -cp "$OUT" dev.notune.transcribe.ImeKeepAliveStateTest
 java -ea -cp "$OUT" dev.notune.transcribe.TroubleshootingLeaseTest
 java -ea -cp "$OUT" dev.notune.transcribe.DiagnosticRegressionTest
+java -ea -cp "$OUT" dev.notune.transcribe.TranscriptDiagnosticsTest
 java -ea -cp "$OUT" dev.notune.transcribe.AutoStopDelayTest
 java -ea -cp "$OUT" dev.notune.transcribe.ModelDownloadBoundaryTest
 java -ea -cp "$OUT" dev.notune.transcribe.ModelImportTaskTest

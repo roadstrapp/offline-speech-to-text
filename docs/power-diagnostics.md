@@ -1,6 +1,6 @@
 # Power and performance diagnostics
 
-OSTT keeps diagnostics off by default and excludes audio and recognized text from logs. Enable **More settings → Diagnostic logging** only while investigating. The bounded private log then records content-free fields such as capture duration, paused duration, inference duration, and inference thread count.
+OSTT keeps diagnostics off by default. Ordinary diagnostic logging excludes audio and recognized text. Enable **More settings → Diagnostic logging** only while investigating. The bounded private log then records content-free fields such as capture duration, paused duration, inference duration, and inference thread count.
 
 ## Detailed troubleshooting and battery reports
 
@@ -46,6 +46,14 @@ is unavailable or the runtime owns its windowing, as with Whisper.
 reused ones, rather than native calls or Whisper's internal windows. These fields
 contain no audio or transcript. Computing the plan adds diagnostic overhead only
 while detailed consent is active.
+
+## Sensitive transcript diagnostics
+
+Use this separate option in Privacy only to investigate recognition or correction errors with non-sensitive test speech. Detailed troubleshooting does not enable it. Read and confirm its separate warning to start a one-hour session. Only caller-provided audio recognition requests that start and finish during this session can be recorded; the keyboard, recorder, file transcription and manual cleanup are excluded.
+
+The private trace contains the assembled recognition text before exact corrections, the text after exact corrections, after preferred-word cleanup, after caller-term cleanup and the final result. It includes the loaded model filename (basename only), output language and term counts, not audio, full dictionary lists, prompts or caller identity. Recognized and corrected text can itself contain private words. Individual text fields are bounded, and the separate log retains at most 256 KiB.
+
+An active banner links to the controls. Stop revokes consent and retains the trace; Clear stops recording and deletes it. Consent expires automatically after an elapsed hour or on reboot, regardless of changes to the wall clock. Starting a new session discards the previous trace. Save sensitive transcript diagnostics requires a separate explicit warning and destination choice; there is no automatic upload or sharing. The selected document provider may upload or synchronize the saved copy. A saved copy may remain outside the app after clearing the private log. Stop, review the exported file before sharing it, and clear the local trace when finished.
 
 ## Safe background preparation
 

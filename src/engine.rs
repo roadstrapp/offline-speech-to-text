@@ -78,6 +78,110 @@ impl TranscriptionJob {
             &self.request_terms,
         )
     }
+
+    /// As `finish`, also capturing an opt-in bounded diagnostic trace for a
+    /// caller-audio request. Output text is unchanged.
+    pub(crate) fn finish_with_trace(self, model: String) -> (String, TranscriptDiagnosticTrace) {
+        let output_language = self.output_language;
+        let corrections = self.corrections.as_ref().map_or(0, Vec::len);
+        let preferred = self.preferred_terms.as_ref().map_or(0, Vec::len);
+        let request_terms = self.request_terms.len();
+        let vocabulary = self.vocabulary.len();
+        let (text, stages) = crate::transcript_cleanup::finish_request_with_trace(
+            self.text,
+            output_language,
+            self.preferred_terms.as_deref(),
+            self.corrections.as_deref(),
+            &self.joins,
+            &self.request_terms,
+        );
+        let trace = TranscriptDiagnosticTrace {
+            model,
+            output_language,
+            corrections,
+            preferred,
+            request_terms,
+            vocabulary,
+            stages,
+        };
+        (text, trace)
+    }
+}
+
+/// Opt-in diagnostic trace of one caller-audio transcription's cleanup pass.
+/// Holds only the loaded model filename basename, output language, term counts,
+/// and bounded stage text — never file paths, dictionary contents, prompts, or audio.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct TranscriptDiagnosticTrace {
+    pub(crate) model: String,
+    pub(crate) output_language: crate::transcript_cleanup::OutputLanguage,
+    pub(crate) corrections: usize,
+    pub(crate) preferred: usize,
+    pub(crate) request_terms: usize,
+    pub(crate) vocabulary: usize,
+    pub(crate) stages: crate::transcript_cleanup::CleanupTrace,
+}
+
+fn model_filename_basename(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "unknown".to_string())
+}
+
+#[cfg(test)]
+mod transcript_diagnostic_tests {
+    use super::*;
+
+    #[test]
+    fn model_filename_basename_strips_directory_path() {
+        assert_eq!(
+            model_filename_basename(Path::new(
+                "/data/user/0/dev.notune.transcribe/files/models/ggml-small.en-q5_1.gguf"
+            )),
+            "ggml-small.en-q5_1.gguf"
+        );
+        assert_eq!(model_filename_basename(Path::new("bundled.gguf")), "bundled.gguf");
+        assert_eq!(model_filename_basename(Path::new("")), "unknown");
+        assert_eq!(model_filename_basename(Path::new("/")), "unknown");
+        assert_eq!(model_filename_basename(Path::new("/files/models/..")), "unknown");
+    }
+
+    #[test]
+    fn finish_file_job_with_trace_matches_untraced_and_records_counts() {
+        let job = TranscriptionJob {
+            run_ext: None,
+            vocabulary: vec!["boosted".to_string()],
+            preferred_terms: Some(vec!["OpenAI".to_string(), "GitHub".to_string()]),
+            request_terms: vec![
+                "Alpha".to_string(),
+                "Beta".to_string(),
+                "Gamma".to_string(),
+            ],
+            corrections: None,
+            text: String::new(),
+            output_language: crate::transcript_cleanup::OutputLanguage::Other,
+            prepared_windows: 0,
+            prepared_text: String::new(),
+            window_joins: Vec::new(),
+            joins: Vec::new(),
+        };
+
+        let raw = "hello openai alpha".to_string();
+        let untraced = Engine::finish_file_job(job.clone(), raw.clone());
+        let (traced, trace) =
+            Engine::finish_file_job_with_trace(job, raw.clone(), "ggml-base.gguf".to_string());
+
+        assert_eq!(traced, untraced);
+        assert_eq!(trace.model, "ggml-base.gguf");
+        assert_eq!(trace.output_language, crate::transcript_cleanup::OutputLanguage::Other);
+        assert_eq!(trace.corrections, 0);
+        assert_eq!(trace.preferred, 2);
+        assert_eq!(trace.request_terms, 3);
+        assert_eq!(trace.vocabulary, 1);
+        assert_eq!(trace.stages.raw_before_cleanup, raw);
+        assert_eq!(trace.stages.result, traced);
+    }
 }
 
 /// Picks the spoken language among the user's own languages, which plain automatic detection
@@ -445,6 +549,23 @@ impl Engine {
         job.joins.retain(|&join| join < text.len());
         job.text = text;
         job.finish()
+    }
+
+    /// As `finish_file_job`, also capturing an opt-in diagnostic trace for caller-audio requests.
+    pub(crate) fn finish_file_job_with_trace(
+        mut job: TranscriptionJob,
+        text: String,
+        model: String,
+    ) -> (String, TranscriptDiagnosticTrace) {
+        job.joins = std::mem::take(&mut job.window_joins);
+        job.joins.retain(|&join| join < text.len());
+        job.text = text;
+        job.finish_with_trace(model)
+    }
+
+    /// Filename basename of this engine's actually loaded model, without any directory path.
+    pub(crate) fn loaded_model_basename(&self) -> String {
+        model_filename_basename(&self.model_path)
     }
 
     pub(crate) fn diagnostic_family(&self) -> i32 {

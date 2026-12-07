@@ -280,7 +280,7 @@
     <string name="custom_terms_error_special">Whisper special-token syntax is not allowed.</string>
     <string name="custom_terms_error_control">Control characters are not allowed.</string>
     <string name="custom_terms_error_budget">The dictionary is too large to save.</string>
-    <string name="custom_terms_privacy">Stored only in this app. Terms are never added to diagnostic logs, and changing them does not reload the model.</string>
+    <string name="custom_terms_privacy">Stored only in this app. Your term list is never added to ordinary diagnostic logs or dumped into a separately consented transcript trace (only term counts are recorded there, though recognized or corrected speech can contain matching words), and changing terms does not reload the model.</string>
     <string name="personal_corrections_title">Advanced: exact corrections</string>
     <string name="personal_corrections_show">Show exact corrections</string>
     <string name="personal_corrections_hide">Hide exact corrections</string>
@@ -305,7 +305,7 @@
     <string name="personal_corrections_error_unsafe">Quotes and control characters are not allowed in correction rules.</string>
     <string name="personal_corrections_error_duplicate">Each heard phrase can appear only once.</string>
     <string name="personal_corrections_error_number">A correction must keep the same numeric characters in the same order.</string>
-    <string name="personal_corrections_privacy">Stored only in this app and snapshotted once per transcription. Rules and corrected text are never added to diagnostic logs.</string>
+    <string name="personal_corrections_privacy">Stored only in this app and snapshotted once per transcription. Rules and corrected text are never added to ordinary diagnostic logs. If you separately enable sensitive transcript diagnostics, your rule list is never dumped (only rule counts are recorded), but before-and-after corrected speech output can contain words produced by your rules.</string>
 
     <string name="section_benchmark">Benchmark</string>
     <string name="desc_benchmark">Measures how fast the active model transcribes on this device, using a built-in English test recording (11 s).</string>
@@ -341,10 +341,10 @@
     <string name="voice_help_body">How to use it\n• Open any app and tap the microphone on a supported keyboard/app. A small panel slides up, you speak, tap to stop, and the text is inserted. (Enable “Auto-stop after silence” in the settings to have it stop by itself.)\n\nWhich keyboards open the voice panel\n• Microsoft SwiftKey (not open source) and website voice search open the panel directly.\n• AnySoftKeyboard is the open-source way to get the panel: its mic key opens it as long as no voice keyboard is enabled on your system.\n\nOther open-source keyboards\n• HeliBoard, FlorisBoard, OpenBoard, Fossify Keyboard and Unexpected Keyboard don\'t open the panel: their mic key switches to the “Offline Speech to Text” keyboard instead. Enable it once under Setup → Voice keyboard, speak there, and use its keyboard-switch key to go back. FUTO Keyboard ships its own voice input.\n• Gboard only uses Google\'s own voice typing and can\'t use this app at all.\n\nIf SwiftKey\'s own voice typing opens instead\n• Settings → Rich input → turn off “Multi-modal voice typing”.\n• Then tap the mic again and pick “Offline Speech to Text”.\n\nIf Android asks which app to use\n• Choose “Offline Speech to Text” and tap “Always”.\n\nIf another app always opens instead\n• Open Settings → Apps → that app → “Open by default” → Clear defaults, then try again.</string>
 
     <string name="section_privacy_about">Privacy &amp; About</string>
-    <string name="privacy_about_body">Audio and transcription stay on this device. No transcription history is kept and no analytics is used. Network access begins only after you choose a model download or open a source link.</string>
+    <string name="privacy_about_body">Speech recognition runs on this device. Exported files can leave the device through the destination you choose. No transcription history is kept unless you separately enable 1-hour sensitive transcript diagnostics, and no analytics is used. Network access begins only after you choose a model download or open a source link.</string>
     <string name="setting_diagnostic_logging">Diagnostic logging</string>
-    <string name="setting_diagnostic_logging_desc">Off by default. When enabled, stores only app, model, capture/pause duration, inference duration, CPU-thread count, resource, error-code, lifecycle, keyboard, and notification metadata in private app storage, capped at 64 KiB for basic logging or 1 MiB while detailed troubleshooting is active. It never includes audio, recognized text, editor text, prompts, or dictionary content.</string>
-    <string name="diagnostic_log_export_desc">Save or share a read-only snapshot when troubleshooting. The export contains only the content-free metadata described above.</string>
+    <string name="setting_diagnostic_logging_desc">Off by default. When enabled, stores only app, model, capture/pause duration, inference duration, CPU-thread count, resource, error-code, lifecycle, keyboard, and notification metadata in private app storage, capped at 64 KiB for basic logging or 1 MiB while detailed troubleshooting is active. Ordinary diagnostic logging and detailed troubleshooting never include audio, recognized text, editor text, prompts, or dictionary content, and never enable the separate sensitive transcript diagnostics mode.</string>
+    <string name="diagnostic_log_export_desc">Save or share a read-only snapshot of ordinary diagnostic metadata when troubleshooting. This export is content-free and never includes the separate sensitive transcript trace.</string>
     <string name="diagnostic_log_save">Save file</string>
     <string name="diagnostic_log_share">Share</string>
     <string name="diagnostic_log_share_chooser">Share OSTT diagnostics</string>
@@ -363,6 +363,28 @@
     <string name="troubleshooting_enable_forever">Enable forever</string>
     <string name="troubleshooting_enable_day">Enable for 24 hours</string>
     <string name="troubleshooting_active">Detailed troubleshooting active</string>
+    <string name="transcript_diagnostics_section_title">Sensitive transcript diagnostics</string>
+    <string name="transcript_diagnostics_desc">Off by default and separate from ordinary diagnostic logs. Records spoken text for 1 hour only after separate confirmation. Never enabled by diagnostic logging or detailed troubleshooting.</string>
+    <string name="transcript_diagnostics_status_inactive">Status: inactive</string>
+    <string name="transcript_diagnostics_status_active">Status: ACTIVE — recording spoken text (max 1 hour)</string>
+    <string name="transcript_diagnostics_active_banner">Sensitive transcript diagnostics ACTIVE — recording spoken text from external caller-audio requests. Tap to manage or stop.</string>
+    <string name="transcript_diagnostics_enable_button">Enable sensitive transcript diagnostics (1 hour)</string>
+    <string name="transcript_diagnostics_stop_button">Stop transcript diagnostics</string>
+    <string name="transcript_diagnostics_save_button">Save sensitive transcript diagnostics</string>
+    <string name="transcript_diagnostics_clear_button">Clear transcript diagnostics</string>
+    <string name="transcript_diagnostics_enable_title">Warning: record sensitive spoken text?</string>
+    <string name="transcript_diagnostics_enable_message">• Active for 1 hour only (stops automatically after 1 hour, on reboot, or sooner if you tap Stop or Clear).\n• Records raw recognition text and text after each correction stage from external apps using OSTT caller-provided audio, plus model file basename and dictionary/correction term counts.\n• Recorded text can include sensitive or private speech.\n• Does not record audio, editor content, prompts, or full dictionary/correction lists (though corrected output can contain words produced by your rules).\n• Never uploads or transmits data automatically.\n• Stored separately in private app storage until you tap Clear or start a new transcript diagnostic session (which clears any prior transcript trace). If you later export a copy, that saved file can persist outside OSTT even after you clear the log here.\n\nUse only with non-sensitive test utterances.</string>
+    <string name="transcript_diagnostics_enable_confirm">Record spoken text (1 hour)</string>
+    <string name="transcript_diagnostics_enabled">Sensitive transcript diagnostics enabled for 1 hour</string>
+    <string name="transcript_diagnostics_stopped">Transcript diagnostics stopped. Retained trace stays until cleared.</string>
+    <string name="transcript_diagnostics_cleared">Transcript diagnostics stopped and deleted</string>
+    <string name="transcript_diagnostics_error">Could not update transcript diagnostics</string>
+    <string name="transcript_diagnostics_export_title">Warning: export sensitive transcript trace?</string>
+    <string name="transcript_diagnostics_export_message">This file contains raw and post-correction spoken text captured during sensitive transcript diagnostics, along with model basename and term counts.\n\nSaving creates a copy outside OSTT\'s private storage that can persist even after you clear the log in OSTT. The selected destination may upload or synchronize the file. Save only to a trusted location and share only with someone you trust.</string>
+    <string name="transcript_diagnostics_export_confirm">Save sensitive file</string>
+    <string name="transcript_diagnostics_saved">Sensitive transcript diagnostics saved</string>
+    <string name="transcript_diagnostics_empty">No transcript diagnostics to export</string>
+    <string name="transcript_diagnostics_export_error">Could not export transcript diagnostics</string>
     <string name="background_predecode_title">Prepare long dictation while recording</string>
     <string name="background_predecode_description">Experimental, off by default. For long voice-keyboard recordings with compatible non-Whisper models, decodes existing overlapping windows early. Never splits at a brief pause or inserts partial text. May increase heat while recording; shorter final waiting time is not guaranteed. Applies from the next recording.</string>
     <string name="source_link">Source</string>

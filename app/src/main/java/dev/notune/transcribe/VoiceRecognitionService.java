@@ -801,6 +801,7 @@ public class VoiceRecognitionService extends RecognitionService {
         private final Callback callback;
         private final long sessionId;
         private final long generation;
+        private final String transcriptDiagnosticToken;
         private boolean readyDelivered;
         NativeCallbacks(Slot slot, Callback callback) {
             super(VoiceRecognitionService.this);
@@ -808,17 +809,71 @@ public class VoiceRecognitionService extends RecognitionService {
             this.callback = callback;
             this.generation = slot.generation;
             this.sessionId = troubleshootingId(slot);
+            this.transcriptDiagnosticToken =
+                    slot == caller ? captureTranscriptDiagnosticToken() : null;
+        }
+        private String captureTranscriptDiagnosticToken() {
+            try {
+                return TranscriptDiagnostics.captureToken(getFilesDir());
+            } catch (RuntimeException ignored) {
+                return null;
+            }
         }
         private void deliver(Runnable action) {
             mainHandler.post(() -> {
                 if (slot.callback == callback && slot.generation == generation) action.run();
             });
         }
+        public boolean wantsTranscriptDiagnostic() { return transcriptDiagnosticToken != null; }
         public void onReadyForSpeech() { deliver(() -> { readyDelivered = true; deliverReadyForSpeech(callback); }); }
         public void onBeginningOfSpeech() { deliver(() -> deliverBeginningOfSpeech(callback)); }
         public void onEndOfSpeech() { deliver(() -> deliverEndOfSpeech(slot, callback)); }
         public void onRmsChanged(float value) { deliver(() -> deliverRmsChanged(callback, value)); }
         public void onResults(String text) { deliver(() -> deliverResults(slot, callback, text)); }
+        /**
+         * Single main-handler delivery for an opted-in caller-audio request: enqueues the
+         * bounded stage trace (raw text is assembled pre-cleanup after context-edge
+         * punctuation settlement) immediately before delivering the full recognition result.
+         */
+        public void onResultsWithTranscriptDiagnostic(
+                String text,
+                String model,
+                String outputLanguage,
+                int corrections,
+                int preferred,
+                int requestTerms,
+                int vocabulary,
+                String raw,
+                String afterCorrections,
+                String afterPreferred,
+                String afterRequest,
+                String traceResult) {
+            deliver(() -> {
+                if (slot == caller && transcriptDiagnosticToken != null) {
+                    long diagnosticSessionId = sessionId != 0L ? sessionId : generation;
+                    try {
+                        TranscriptDiagnostics.enqueue(
+                                getFilesDir(),
+                                transcriptDiagnosticToken,
+                                diagnosticSessionId,
+                                model,
+                                outputLanguage,
+                                corrections,
+                                preferred,
+                                requestTerms,
+                                vocabulary,
+                                raw,
+                                afterCorrections,
+                                afterPreferred,
+                                afterRequest,
+                                traceResult);
+                    } catch (RuntimeException ignored) {
+                        // Never allow optional diagnostics to interfere with result delivery.
+                    }
+                }
+                deliverResults(slot, callback, text);
+            });
+        }
         public void onError(int code) { deliver(() -> deliverError(slot, callback, code)); }
         public void onStatusUpdate(String status) { deliver(() -> VoiceRecognitionService.this.onStatusUpdate(status)); }
         public void onTranscriptionMetrics(long audio, long compute, int threads) { deliver(() -> VoiceRecognitionService.this.onTranscriptionMetrics(audio, compute, threads)); }

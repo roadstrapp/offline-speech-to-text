@@ -139,6 +139,8 @@ struct CallerJob {
     request_terms: Vec<String>,
     /// Audio from neighbouring requests the caller declared as context only.
     edges: Mutex<crate::context_edges::EdgeAudio>,
+    /// Whether the request's Java callback captured an opt-in transcript diagnostic token.
+    trace_transcript: bool,
     started_at: Instant,
     jvm: Arc<jni::JavaVM>,
     target: GlobalRef,
@@ -175,6 +177,90 @@ fn call_outcome(env: &mut JNIEnv, obj: &JObject, reason: i32, audio_ms: u64) {
 fn call_results(env: &mut JNIEnv, obj: &JObject, text: &str) {
     if let Ok(jtxt) = env.new_string(text) {
         let _ = env.call_method(obj, "onResults", "(Ljava/lang/String;)V", &[(&jtxt).into()]);
+    }
+}
+
+fn call_wants_transcript_diagnostic(env: &mut JNIEnv, obj: &JObject) -> bool {
+    let result = env
+        .call_method(obj, "wantsTranscriptDiagnostic", "()Z", &[])
+        .and_then(|value| value.z());
+    if env.exception_check().unwrap_or(true) {
+        let _ = env.exception_clear();
+        return false;
+    }
+    match result {
+        Ok(flag) => flag,
+        Err(_) => {
+            let _ = env.exception_clear();
+            false
+        }
+    }
+}
+
+fn saturating_jint(count: usize) -> jint {
+    jint::try_from(count).unwrap_or(jint::MAX)
+}
+
+/// Delivers the opt-in transcript diagnostic trace and final result in one JNI call
+/// (one main-handler delivery). Returns `false` if JNI failed before invocation so
+/// the caller can fall back to plain `onResults`.
+fn call_results_with_transcript_diagnostic(
+    env: &mut JNIEnv,
+    obj: &JObject,
+    text: &str,
+    trace: &engine::TranscriptDiagnosticTrace,
+) -> bool {
+    let called = env.with_local_frame(16, |env| -> jni::errors::Result<()> {
+        let jtext = env.new_string(text)?;
+        let jmodel = env.new_string(&trace.model)?;
+        let jlang = env.new_string(trace.output_language.as_str())?;
+        let jraw = env.new_string(&trace.stages.raw_before_cleanup)?;
+        let jafter_corrections = env.new_string(&trace.stages.after_corrections)?;
+        let jafter_preferred = env.new_string(&trace.stages.after_preferred)?;
+        let jafter_request = env.new_string(&trace.stages.after_request)?;
+        let jtrace_result_owned = if trace.stages.result != text {
+            Some(env.new_string(&trace.stages.result)?)
+        } else {
+            None
+        };
+        let jtrace_result = jtrace_result_owned.as_ref().unwrap_or(&jtext);
+        env.call_method(
+            obj,
+            "onResultsWithTranscriptDiagnostic",
+            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IIIILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+            &[
+                (&jtext).into(),
+                (&jmodel).into(),
+                (&jlang).into(),
+                JValue::Int(saturating_jint(trace.corrections)),
+                JValue::Int(saturating_jint(trace.preferred)),
+                JValue::Int(saturating_jint(trace.request_terms)),
+                JValue::Int(saturating_jint(trace.vocabulary)),
+                (&jraw).into(),
+                (&jafter_corrections).into(),
+                (&jafter_preferred).into(),
+                (&jafter_request).into(),
+                jtrace_result.into(),
+            ],
+        )?;
+        Ok(())
+    });
+    if called.is_err() || env.exception_check().unwrap_or(true) {
+        let _ = env.exception_clear();
+        return false;
+    }
+    true
+}
+
+#[cfg(test)]
+mod transcript_diagnostic_tests {
+    use super::saturating_jint;
+
+    #[test]
+    fn saturating_jint_clamps_overflow() {
+        assert_eq!(saturating_jint(0), 0);
+        assert_eq!(saturating_jint(42), 42);
+        assert_eq!(saturating_jint(usize::MAX), jni::sys::jint::MAX);
     }
 }
 
@@ -415,6 +501,7 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_VoiceRecognitionService
     let Some(edges) = crate::context_edges::EdgeAudio::new(leading_context_ms, trailing_context_ms) else {
         return deliver_start_error(&jvm, &target, ERROR_AUDIO);
     };
+    let trace_transcript = call_wants_transcript_diagnostic(&mut env, target.as_obj());
 
     let job = {
         let mut slot = CALLER_JOB.lock().unwrap();
@@ -436,6 +523,7 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_VoiceRecognitionService
             end_reason: AtomicU8::new(0),
             request_terms,
             edges: Mutex::new(edges),
+            trace_transcript,
             started_at: Instant::now(),
             jvm: jvm.clone(),
             target,
@@ -905,14 +993,22 @@ fn decode_caller_audio(job: Arc<CallerJob>) {
             call_outcome(&mut env, target, 3, job.queue.total_samples().saturating_mul(1000) / 16000);
             call_error(&mut env, target, ERROR_SERVER);
         }
-        CallerDecode::Text { text, audio_ms } => {
+        CallerDecode::Text { text, audio_ms, trace } => {
             call_metrics(&mut env, target, audio_ms, timing.decode_ms.unwrap_or(0));
             if text.trim().is_empty() {
                 call_outcome(&mut env, target, 2, audio_ms);
                 call_error(&mut env, target, ERROR_NO_MATCH);
             } else {
                 call_outcome(&mut env, target, 0, audio_ms);
-                call_results(&mut env, target, &text);
+                let delivered = match trace {
+                    Some(trace) if !job.cancelled.load(Ordering::SeqCst) => {
+                        call_results_with_transcript_diagnostic(&mut env, target, &text, &trace)
+                    }
+                    _ => false,
+                };
+                if !delivered {
+                    call_results(&mut env, target, &text);
+                }
             }
         }
     }
@@ -940,6 +1036,7 @@ enum CallerDecode {
     Text {
         text: String,
         audio_ms: u64,
+        trace: Option<engine::TranscriptDiagnosticTrace>,
     },
 }
 
@@ -985,14 +1082,23 @@ fn run_caller_decode(job: &Arc<CallerJob>, timing: &mut CallerTiming) -> CallerD
         let eng = engine::get_engine().ok_or_else(|| "model not loaded".to_string())?;
         let setup = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let guard = eng.lock().unwrap_or_else(|p| p.into_inner());
-            (guard.file_window_limit(), guard.begin_request_transcription(&job.request_terms))
+            let model_basename = if job.trace_transcript {
+                Some(guard.loaded_model_basename())
+            } else {
+                None
+            };
+            (
+                guard.file_window_limit(),
+                guard.begin_request_transcription(&job.request_terms),
+                model_basename,
+            )
         }))
         .map_err(|_| "transcription setup failed unexpectedly".to_string())?;
         Ok((eng, setup))
     })();
     // Recorded on failure too, so a slow failed load is visible.
     add_stage(&mut timing.warmup_ms, warmup_started);
-    let (eng, (limit, mut transcription)) = match warm {
+    let (eng, (limit, mut transcription, model_basename)) = match warm {
         Ok(warm) => warm,
         Err(error) => return CallerDecode::Failed(error),
     };
@@ -1048,11 +1154,22 @@ fn run_caller_decode(job: &Arc<CallerJob>, timing: &mut CallerTiming) -> CallerD
                     return CallerDecode::Stopped;
                 }
                 let started = Instant::now();
-                let text = engine::Engine::finish_file_job(transcription, assembled);
+                let (text, trace) = match model_basename {
+                    Some(model) => {
+                        let (text, trace) = engine::Engine::finish_file_job_with_trace(
+                            transcription,
+                            assembled,
+                            model,
+                        );
+                        (text, Some(trace))
+                    }
+                    None => (engine::Engine::finish_file_job(transcription, assembled), None),
+                };
                 add_stage(&mut timing.decode_ms, started);
                 return CallerDecode::Text {
                     text,
                     audio_ms: total.saturating_mul(1000) / 16000,
+                    trace,
                 };
             }
         }

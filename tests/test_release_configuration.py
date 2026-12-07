@@ -457,7 +457,7 @@ class ReleaseConfigurationTest(unittest.TestCase):
         android = "{http://schemas.android.com/apk/res/android}"
         headings = [node for node in root.iter()
                     if node.attrib.get(android + "accessibilityHeading") == "true"]
-        self.assertEqual(9, len(headings))
+        self.assertEqual(10, len(headings))
         self.assertTrue(all(node.attrib.get(android + "id", "").startswith("@+id/")
                             for node in headings))
 
@@ -685,7 +685,7 @@ class ReleaseConfigurationTest(unittest.TestCase):
         strings = ET.parse(ROOT / "app/src/main/res/values/strings.xml").getroot()
         values = {item.attrib["name"]: "".join(item.itertext()) for item in strings.findall("string")}
         description = values["setting_diagnostic_logging_desc"].lower()
-        for phrase in ("off by default", "never includes audio", "recognized text", "64 kib", "1 mib"):
+        for phrase in ("off by default", "never include audio", "recognized text", "64 kib", "1 mib"):
             self.assertIn(phrase, description)
         self.assertIn("deletes", values["diagnostic_log_clear_desc"].lower())
         self.assertIn("content-free", values["diagnostic_log_export_desc"].lower())
