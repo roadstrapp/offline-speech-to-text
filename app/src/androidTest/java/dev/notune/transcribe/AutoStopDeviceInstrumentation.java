@@ -179,6 +179,24 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                 code = Activity.RESULT_CANCELED;
                 String msg = error instanceof AssertionError ? error.getMessage() : null;
                 result.putString("failure", msg != null && msg.startsWith("td_") ? msg : error.getClass().getSimpleName());
+                if (transcriptDiagnosticsUi) {
+                    // The fixture uses only synthetic content. Never return exception messages or
+                    // runtime arguments; retain test source locations even for wrapped failures.
+                    StringBuilder location = new StringBuilder();
+                    Throwable failure = error;
+                    for (int depth = 0; depth < 4 && failure != null; depth++, failure = failure.getCause()) {
+                        if (depth != 0) location.append(" <- ");
+                        location.append(failure.getClass().getSimpleName());
+                        int frames = 0;
+                        for (StackTraceElement frame : failure.getStackTrace()) {
+                            if (frame.getClassName().startsWith("dev.notune.transcribe.") && frames++ < 4) {
+                                location.append(' ').append(frame.getClassName()).append('.')
+                                        .append(frame.getMethodName()).append(':').append(frame.getLineNumber());
+                            }
+                        }
+                    }
+                    result.putString("failure_location", location.toString());
+                }
             }
             finish(code, result); return;
         }
