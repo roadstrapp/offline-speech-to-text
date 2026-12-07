@@ -123,10 +123,10 @@
     },
     {
       "id": "privacy",
-      "purpose": "Privacy — Settings → Privacy",
+      "purpose": "Manage privacy and explicitly consent to temporary sensitive transcript diagnostics.",
       "navigation": "Settings → Privacy",
-      "state": "Current privacy options and explanations",
-      "expected": "Current privacy options and explanations",
+      "state": "Sensitive transcript diagnostics are off by default. The consent dialog describes the contents and one-hour capture limit.",
+      "expected": "An active capture has a visible warning and stop control. Saving sensitive text requires a separate explicit warning; clearing stops and deletes the local trace.",
       "capture_role": "Support",
       "sources": [
         "app/src/main/java/dev/notune/transcribe/MainActivity.java"
