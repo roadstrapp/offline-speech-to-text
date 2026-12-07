@@ -187,21 +187,27 @@ final class CallerAudioProviderDeviceTest {
     static void runTranscriptDiagnostics(Instrumentation fixture) throws Exception {
         File dir = fixture.getTargetContext().getFilesDir(), lease = new File(dir, "diagnostic_troubleshooting");
         File rules = new File(dir, PersonalCorrections.FILE_NAME), marker = new File(dir, PersonalCorrections.DISABLED_FILE_NAME);
+        File preferredFile = new File(dir, CustomTerms.FILE_NAME);
         boolean basic = DiagnosticLog.isEnabled(dir);
         byte[] origLease = lease.isFile() && lease.length() == 16 ? Files.readAllBytes(lease.toPath()) : null;
+        byte[] origPreferred = preferredFile.isFile() ? Files.readAllBytes(preferredFile.toPath()) : null;
         if (!fixture.getTargetContext().getPackageName().equals("app.offlinespeechtotext.validation")
                 || rules.exists() || marker.exists() || (lease.exists() && origLease == null)
+                || (preferredFile.exists() && origPreferred == null)
                 || TranscriptDiagnostics.captureToken(dir) != null || TranscriptDiagnostics.snapshot(dir).length != 0)
             throw new AssertionError("td_fixture");
         byte[] pcm = benchmarkPcm(fixture);
-        String heard = "your country", written = "CedarField";
+        String heard = "your country", written = "CedarField", preferredTerm = "QuartzHarbor";
         Pattern phrase = Pattern.compile("\\b" + heard + "\\b", Pattern.CASE_INSENSITIVE);
         SpeechRecognizer[] rec = new SpeechRecognizer[1];
+        boolean wrotePreferred = false;
         try {
             DiagnosticLog.setEnabled(dir, true); DiagnosticLog.setTroubleshootingEnabled(dir, true);
             if (!DiagnosticLog.isTroubleshootingEnabled(dir) || TranscriptDiagnostics.captureToken(dir) != null)
                 throw new AssertionError("td_coupled");
             long start = System.currentTimeMillis();
+            wrotePreferred = true;
+            CustomTerms.write(dir, preferredTerm);
             fixture.runOnMainSync(() -> rec[0] = SpeechRecognizer.createSpeechRecognizer(
                     fixture.getTargetContext(), new ComponentName(fixture.getTargetContext(), VoiceRecognitionService.class)));
             if (!phrase.matcher(recognize(fixture, rec[0], pcm, false, 0)).find()) throw new AssertionError("td_baseline");
@@ -226,7 +232,7 @@ final class CallerAudioProviderDeviceTest {
             recognize(fixture, rec[0], pcm, true, 0);
             if (!TranscriptDiagnostics.awaitIdleForTest(5000) || !Arrays.equals(recorded, TranscriptDiagnostics.snapshot(dir)))
                 throw new AssertionError("td_stop_mutated");
-            verifyOrdinaryDiagnostics(dir, start, heard, written);
+            verifyOrdinaryDiagnostics(dir, start, heard, written, preferredTerm);
             TranscriptDiagnostics.clear(dir);
             if (TranscriptDiagnostics.snapshot(dir).length != 0) throw new AssertionError("td_clear");
         } finally {
@@ -234,7 +240,14 @@ final class CallerAudioProviderDeviceTest {
             finally { try { TranscriptDiagnostics.stop(dir); } finally { try { TranscriptDiagnostics.clear(dir); } finally {
                 try { DiagnosticLog.setEnabled(dir, basic);
                     if (origLease == null) Files.deleteIfExists(lease.toPath()); else Files.write(lease.toPath(), origLease);
-                } finally { try { Files.deleteIfExists(marker.toPath()); } finally { Files.deleteIfExists(rules.toPath()); } }
+                } finally {
+                    try {
+                        if (wrotePreferred) {
+                            if (origPreferred == null) Files.deleteIfExists(preferredFile.toPath());
+                            else Files.write(preferredFile.toPath(), origPreferred);
+                        }
+                    } finally { try { Files.deleteIfExists(marker.toPath()); } finally { Files.deleteIfExists(rules.toPath()); } }
+                }
             } } }
         }
     }
@@ -256,8 +269,11 @@ final class CallerAudioProviderDeviceTest {
             if (!tsOk || o.isNull("session") || o.optString("session").trim().isEmpty() || model.trim().isEmpty()
                     || model.contains("/") || model.contains("\\") || ".".equals(model) || "..".equals(model)
                     || !(o.get("lang") instanceof String)) throw new AssertionError("td_meta");
-            if (o.getInt("corrections") != 1 || o.getInt("preferred") != 0
-                    || o.getInt("request_terms") != 0 || o.getInt("vocabulary") != 0) throw new AssertionError("td_counts");
+            int corrections = o.getInt("corrections"), preferred = o.getInt("preferred"),
+                    requestTerms = o.getInt("request_terms"), vocabulary = o.getInt("vocabulary");
+            if (corrections != 1 || preferred != 1 || requestTerms != 0 || vocabulary != 1)
+                throw new AssertionError("td_counts:corrections=" + corrections + ",preferred=" + preferred
+                        + ",request_terms=" + requestTerms + ",vocabulary=" + vocabulary);
             String raw = o.getString("raw"), afterCorr = o.getString("after_corrections");
             Matcher m = phrase.matcher(raw);
             if (!m.find() || raw.equals(afterCorr) || !m.replaceAll(written).equals(afterCorr)
@@ -266,17 +282,18 @@ final class CallerAudioProviderDeviceTest {
         } catch (org.json.JSONException e) { throw new AssertionError("td_json"); }
     }
 
-    private static void verifyOrdinaryDiagnostics(File dir, long start, String heard, String written) throws Exception {
+    private static void verifyOrdinaryDiagnostics(File dir, long start, String heard, String written, String preferredTerm) throws Exception {
         if (!DiagnosticLog.awaitIdleForTest(5000)) throw new AssertionError("td_diag_drain");
         String log = new String(DiagnosticLog.snapshot(dir), java.nio.charset.StandardCharsets.UTF_8);
-        String h = heard.toLowerCase(java.util.Locale.ROOT), w = written.toLowerCase(java.util.Locale.ROOT);
+        String h = heard.toLowerCase(java.util.Locale.ROOT), w = written.toLowerCase(java.util.Locale.ROOT),
+                p = preferredTerm.toLowerCase(java.util.Locale.ROOT);
         boolean timing = false, session = false;
         for (String row : log.split("\n")) {
             int sp = row.indexOf(' ');
             if (sp <= 0) continue;
             try { if (Long.parseLong(row.substring(0, sp)) < start) continue; } catch (NumberFormatException e) { continue; }
             String low = row.toLowerCase(java.util.Locale.ROOT);
-            if (low.contains(h) || low.contains(w)) throw new AssertionError("td_diag_leak");
+            if (low.contains(h) || low.contains(w) || low.contains(p)) throw new AssertionError("td_diag_leak");
             timing |= row.contains(" timing ") && row.contains("process=service,audio_ms=");
             session |= row.contains("route=caller_audio") && row.contains("phase=capture,reason=start,elapsed_ms=");
         }

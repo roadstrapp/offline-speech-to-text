@@ -617,6 +617,9 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         if (!getTargetContext().getPackageName().equals("app.offlinespeechtotext.validation")
                 || TranscriptDiagnostics.captureToken(dir) != null
                 || TranscriptDiagnostics.snapshot(dir).length != 0) throw new AssertionError("td_ui_fixture");
+        java.lang.reflect.Field queueField = MainActivity.class.getDeclaredField("transcriptDiagnosticsIo");
+        queueField.setAccessible(true);
+        java.util.concurrent.ExecutorService queue = (java.util.concurrent.ExecutorService) queueField.get(null);
         java.util.concurrent.atomic.AtomicReference<Intent> exportIntent = new java.util.concurrent.atomic.AtomicReference<>();
         ActivityMonitor monitor = new ActivityMonitor() {
             @Override public ActivityResult onStartActivity(Intent intent) {
@@ -626,6 +629,8 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             }
         };
         addMonitor(monitor);
+        Activity prior = null;
+        Throwable primary = null;
         try {
             launchMain();
             java.lang.reflect.Field dlgF = MainActivity.class.getDeclaredField("transcriptDiagnosticsDialog"),
@@ -673,9 +678,6 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             runSafelyOnMainSync(() -> invokeTd(clearFn));
             awaitTd(() -> TranscriptDiagnostics.snapshot(dir).length == 0, "td_ui_clear");
             // Hold the process-wide control queue so a confirmed enable is pending at recreation.
-            java.lang.reflect.Field queueField = MainActivity.class.getDeclaredField("transcriptDiagnosticsIo");
-            queueField.setAccessible(true);
-            java.util.concurrent.ExecutorService queue = (java.util.concurrent.ExecutorService) queueField.get(null);
             java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
             queue.execute(() -> {
                 try { release.await(15, java.util.concurrent.TimeUnit.SECONDS); }
@@ -685,6 +687,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                 runSafelyOnMainSync(enableBtn::performClick);
                 androidx.appcompat.app.AlertDialog pending = awaitTdDialog(dlgF, d4, "td_ui_recreate_enable");
                 clickTd(pending, android.content.DialogInterface.BUTTON_POSITIVE);
+                prior = current;
                 closeCurrent();
                 launchMain();
                 View replacementEnable = (View) enF.get(current), replacementBanner = (View) banF.get(current);
@@ -696,9 +699,55 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                         && replacementEnable.isEnabled()) && TranscriptDiagnostics.captureToken(dir) == null,
                         "td_ui_recreate_clear");
             } finally { release.countDown(); }
+        } catch (Throwable t) {
+            primary = t;
+            throw t;
         } finally {
-            removeMonitor(monitor);
-            try { TranscriptDiagnostics.stop(dir); } finally { TranscriptDiagnostics.clear(dir); }
+            Throwable cleanup = null;
+            boolean interrupted = false;
+            try {
+                removeMonitor(monitor);
+            } catch (Throwable t) {
+                cleanup = t;
+            }
+            try {
+                Activity closing = current;
+                closeCurrent();
+                awaitTdDestroyed(closing, "td_ui_close");
+                if (prior != closing) awaitTdDestroyed(prior, "td_ui_close_prior");
+            } catch (Throwable t) {
+                cleanup = recordCleanupError(cleanup, t);
+            }
+            try {
+                queue.submit(() -> {}).get(5, java.util.concurrent.TimeUnit.SECONDS);
+                waitForIdleSync();
+            } catch (Throwable t) {
+                if (t instanceof InterruptedException) interrupted = true;
+                cleanup = recordCleanupError(cleanup, t);
+            }
+            try {
+                TranscriptDiagnostics.stop(dir);
+            } catch (Throwable t) {
+                cleanup = recordCleanupError(cleanup, t);
+            } finally {
+                try {
+                    TranscriptDiagnostics.clear(dir);
+                } catch (Throwable t) {
+                    cleanup = recordCleanupError(cleanup, t);
+                }
+            }
+            if (interrupted) Thread.currentThread().interrupt();
+            if (cleanup != null) {
+                if (primary != null) {
+                    primary.addSuppressed(cleanup);
+                } else if (cleanup instanceof Error) {
+                    throw (Error) cleanup;
+                } else if (cleanup instanceof Exception) {
+                    throw (Exception) cleanup;
+                } else {
+                    throw new AssertionError("td_ui_cleanup", cleanup);
+                }
+            }
         }
     }
 
@@ -706,10 +755,21 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
     private boolean uiTest(java.util.function.BooleanSupplier p) { boolean[] r = new boolean[1]; runSafelyOnMainSync(() -> r[0] = p.getAsBoolean()); return r[0]; }
     private void clickTd(androidx.appcompat.app.AlertDialog d, int w) { runSafelyOnMainSync(() -> d.getButton(w).performClick()); waitForIdleSync(); }
     private void awaitTd(java.util.concurrent.Callable<Boolean> ok, String code) throws Exception {
-        for (long end = SystemClock.uptimeMillis() + 5000; SystemClock.uptimeMillis() < end; SystemClock.sleep(25)) {
+        awaitTd(ok, 5000L, code);
+    }
+    private void awaitTd(java.util.concurrent.Callable<Boolean> ok, long timeoutMs, String code) throws Exception {
+        for (long end = SystemClock.uptimeMillis() + timeoutMs; SystemClock.uptimeMillis() < end; SystemClock.sleep(25)) {
             if (Boolean.TRUE.equals(ok.call())) return; waitForIdleSync();
         }
         throw new AssertionError(code);
+    }
+    private void awaitTdDestroyed(Activity activity, String code) throws Exception {
+        if (activity != null) awaitTd(() -> uiTest(activity::isDestroyed), 12000L, code);
+    }
+    private static Throwable recordCleanupError(Throwable first, Throwable next) {
+        if (first == null) return next;
+        first.addSuppressed(next);
+        return first;
     }
     private androidx.appcompat.app.AlertDialog awaitTdDialog(java.lang.reflect.Field f, Object prev, String code) throws Exception {
         androidx.appcompat.app.AlertDialog[] box = new androidx.appcompat.app.AlertDialog[1];
