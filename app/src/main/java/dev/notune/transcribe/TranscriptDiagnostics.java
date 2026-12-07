@@ -23,7 +23,7 @@ import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Separate, opt-in, one-hour-bounded transcript stage diagnostics store.
- * Independent of {@code DiagnosticLog}; host-compatible Java 17 with no external deps.
+ * Independent of {@code DiagnosticLog}; Java 8-compatible with no external deps.
  */
 public final class TranscriptDiagnostics {
     public static final long LEASE_DURATION_MS = 60L * 60L * 1000L;
@@ -501,20 +501,19 @@ public final class TranscriptDiagnostics {
     }
 
     private static String escapeCodePoint(int cp) {
-        return switch (cp) {
-            case '"' -> "\\\"";
-            case '\\' -> "\\\\";
-            case '\b' -> "\\b";
-            case '\f' -> "\\f";
-            case '\n' -> "\\n";
-            case '\r' -> "\\r";
-            case '\t' -> "\\t";
-            default -> {
-                if (!shouldEscapeUnicode(cp)) yield null;
-                if (cp <= 0xFFFF) yield unicodeEscape(cp);
-                yield unicodeEscape(Character.highSurrogate(cp)) + unicodeEscape(Character.lowSurrogate(cp));
-            }
-        };
+        switch (cp) {
+            case '"': return "\\\"";
+            case '\\': return "\\\\";
+            case '\b': return "\\b";
+            case '\f': return "\\f";
+            case '\n': return "\\n";
+            case '\r': return "\\r";
+            case '\t': return "\\t";
+            default:
+                if (!shouldEscapeUnicode(cp)) return null;
+                if (cp <= 0xFFFF) return unicodeEscape(cp);
+                return unicodeEscape(Character.highSurrogate(cp)) + unicodeEscape(Character.lowSurrogate(cp));
+        }
     }
 
     private static boolean shouldEscapeUnicode(int cp) {

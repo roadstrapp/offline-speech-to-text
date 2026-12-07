@@ -14,6 +14,10 @@ PYTHON=${PYTHON_BIN:-python3}
     tests.test_audio_lifecycle_regressions -v
   "$PYTHON" -m unittest tests.test_ime_service_lifecycle -v
 )
+# Compile the pure Java transcript store at the Android production language level.
+javac --release 8 -d "$OUT" \
+  "$ROOT/app/src/main/java/dev/notune/transcribe/TranscriptDiagnostics.java"
+
 javac -d "$OUT" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/HomeNavigation.java" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/ModelPresentation.java" \
