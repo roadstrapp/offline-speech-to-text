@@ -771,7 +771,18 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
 
     private void invokeTd(java.lang.reflect.Method m) { try { m.invoke(current); } catch (Exception e) { throw new AssertionError("td_ui_invoke"); } }
     private boolean uiTest(java.util.function.BooleanSupplier p) { boolean[] r = new boolean[1]; runSafelyOnMainSync(() -> r[0] = p.getAsBoolean()); return r[0]; }
-    private void clickTd(androidx.appcompat.app.AlertDialog d, int w) { runSafelyOnMainSync(() -> d.getButton(w).performClick()); waitForIdleSync(); }
+    private void clickTd(androidx.appcompat.app.AlertDialog d, int w) {
+        int id = w == android.content.DialogInterface.BUTTON_POSITIVE ? android.R.id.button1
+                : w == android.content.DialogInterface.BUTTON_NEGATIVE ? android.R.id.button2
+                : w == android.content.DialogInterface.BUTTON_NEUTRAL ? android.R.id.button3 : 0;
+        if (id == 0) throw new AssertionError("td_ui_btn_id");
+        runSafelyOnMainSync(() -> {
+            View b = d.findViewById(id);
+            if (b == null || b.getVisibility() != View.VISIBLE || !b.isEnabled() || !b.performClick())
+                throw new AssertionError("td_ui_click");
+        });
+        waitForIdleSync();
+    }
     private void awaitTd(java.util.concurrent.Callable<Boolean> ok, String code) throws Exception {
         awaitTd(ok, 5000L, code);
     }
