@@ -495,11 +495,11 @@ Order is priority, so send the most important words first:
 
 - A Whisper model receives one prompt of at most 200 bytes per request. The user's own words fill it first, exactly as without the extra; the caller's words follow in the caller's order while they fit, which is usually the first 15 to 25 words when the user's list is short and none when it already fills the prompt.
 - A Parakeet transducer model (v3, primeLine, Ultra) receives every accepted word, after the user's own, as a phrase-boosting term: while decoding, a word it has begun to hear as one of the terms gets a small bonus to finish that way. Other models take neither a prompt nor terms.
-- After decoding, with every model, the first 128 words are matched like the user's own preferred words: the exact spelling and case are restored, and the same conservative close-spelling cleanup of single words applies. Words after the first 128 only restore their exact spelling and case. With a thousand words listed, a correctly recognized word is too often one letter away from some other listed word.
+- After decoding, with every model, the first 128 entries can repair close misspellings when the recognized word is not a known common English word. If the request contains more than 128 distinct ordinary single words, only distinctive identifiers can trigger close-spelling repairs. Later entries can only match exactly. This limits accidental changes to correctly recognized words in large vocabulary lists.
 - A caller's word is never matched by sound. The English sound-alike matching can join ordinary words into a listed name and stays reserved for the list the user wrote.
-- A word sent without capital letters never changes capitalization, so the start of a sentence stays capitalized and sending ordinary lowercase dictionary words does no harm. A word sent with capitals replaces every whole-word occurrence whatever its case: send `Nostr` or `iPhone`, not `The`.
+- Ordinary lowercase, titlecase, uppercase and mixed ordinary phrases leave recognition casing unchanged. Distinctive spellings such as `GitHub`, `iPhone` and `GPT-4o` can restore casing without rewriting an existing all-uppercase token. Explicitly configured personal words and corrections still take priority, including ordinary names and acronyms.
 
-This is the same bounded cleanup after recognition that the user's own list gets, plus the Whisper prompt or Parakeet phrase boosting. Neither forces a word: one the model did not hear in a close form is not produced.
+These are conservative request-scoped hints, not explicit corrections. Whisper prompting and Parakeet phrase boosting still use the caller vocabulary as described above.
 
 The recognition service declares how many words a request may carry, so a caller knows before it builds the list whether sending one is worth it:
 

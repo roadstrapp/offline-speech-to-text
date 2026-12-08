@@ -306,18 +306,18 @@ fn request(input: &str, terms: &[&str]) -> String {
 }
 
 #[test]
-fn request_words_restore_spelling_and_fix_close_spellings_like_the_users_own() {
+fn caller_words_fix_close_spellings_without_forcing_ordinary_case() {
     assert_eq!(
         request("we met at droneboard and zapsore in kosice", &["Droneboard", "Zapstore", "Košice"]),
-        "we met at Droneboard and Zapstore in kosice"
+        "we met at droneboard and zapstore in kosice"
     );
-    assert_eq!(request("send it to satoshi nakamoto", &["Satoshi Nakamoto"]), "send it to Satoshi Nakamoto");
+    assert_eq!(request("send it to satoshi nakamoto", &["Satoshi Nakamoto"]), "send it to satoshi nakamoto");
     assert_eq!(request("my enpub is public", &["npub"]), "my npub is public");
 }
 
 #[test]
 fn request_words_are_never_matched_by_sound() {
-    let terms = ["Nostr", "Tailscale"];
+    let terms = ["Nostr", "TailScale"];
     assert_eq!(request("I use no stir and tail scale daily", &terms), "I use no stir and tail scale daily");
 }
 
@@ -334,11 +334,11 @@ fn lowercase_request_words_never_lower_a_capital() {
 #[test]
 fn request_words_after_the_first_128_only_restore_their_exact_spelling() {
     let mut terms: Vec<String> = (0..preferred_terms::REQUEST_GUESSED_TERMS).map(|index| format!("Filler{index}x")).collect();
-    terms.push("Droneboard".to_string());
+    terms.push("DroneBoard".to_string());
     let terms: Vec<&str> = terms.iter().map(String::as_str).collect();
-    assert_eq!(request("droneboard and droneboad", &terms), "Droneboard and droneboad");
+    assert_eq!(request("droneboard and droneboad", &terms), "DroneBoard and droneboad");
     // The same word among the first 128 also fixes the close spelling.
-    assert_eq!(request("droneboard and droneboad", &["Droneboard"]), "Droneboard and Droneboard");
+    assert_eq!(request("droneboard and droneboad", &["DroneBoard"]), "DroneBoard and DroneBoard");
 }
 
 #[test]
@@ -367,11 +367,13 @@ fn request_words_never_change_what_the_users_list_or_a_correction_matched() {
     let (text, protected) = preferred_terms::apply_with_ranges("i like noster and nostr", &own, &[]);
     assert_eq!(text, "i like Nostr and Nostr");
     // The request spells the same word differently and lists a near miss of it.
-    let request_terms = vec!["NOSTR".to_string(), "Nostra".to_string()];
+    let request_terms = vec!["NoStr".to_string(), "Nostra".to_string()];
     let (text, _) = preferred_terms::apply_request(&text, &request_terms, &protected);
     assert_eq!(text, "i like Nostr and Nostr");
     // Without the user's list the request's spelling applies.
-    assert_eq!(request("i like nostr", &["NOSTR"]), "i like NOSTR");
+    assert_eq!(request("i like Nostr", &["NoStr"]), "i like NoStr");
+    assert_eq!(request("i like nostr", &["NOSTR"]), "i like nostr");
+    assert_eq!(apply("i like nostr", &["NOSTR"]), "i like NOSTR");
 }
 
 #[test]
@@ -380,11 +382,53 @@ fn a_lowercase_request_word_after_the_first_128_still_blocks_a_close_spelling_gu
     terms.extend((1..preferred_terms::REQUEST_GUESSED_TERMS).map(|index| format!("Filler{index}x")));
     terms.push("nostar".to_string());
     let terms: Vec<&str> = terms.iter().map(String::as_str).collect();
-    assert_eq!(request("nostar and noster", &terms), "nostar and Nostr");
+    assert_eq!(request("nostar and noster", &terms), "nostar and nostr");
 }
 
 #[test]
 fn a_lowercase_request_word_never_lowers_a_capital_inside_a_word() {
     assert_eq!(request("my macBoook broke", &["macbook"]), "my macBoook broke");
     assert_eq!(request("my macboook broke", &["macbook"]), "my macbook broke");
+}
+
+#[test]
+fn large_caller_dictionary_does_not_recase_or_replace_ordinary_prose() {
+    let mut terms = ["To", "It", "And", "US", "Places", "Traits", "Stehlen", "Kauften", "GitHub", "Zapstore"]
+        .map(str::to_owned).to_vec();
+    for i in 0..297 {
+        terms.push(format!("Vocab{}{}{}", (b'a' + (i / 676) as u8) as char,
+            (b'a' + ((i / 26) % 26) as u8) as char, (b'a' + (i % 26) as u8) as char));
+    }
+    let input = "To be clear, we want to check it and discuss planes and trains. Wir stellen Fragen; sie kauten.";
+    assert_eq!(preferred_terms::apply_request(input, &terms, &[]), (input.to_owned(), vec![]));
+    assert_eq!(preferred_terms::apply_request("use githb and GITHUB with zapsore", &terms, &[]).0,
+        "use GitHub and GITHUB with zapsore");
+    assert_eq!(request("planes and trains", &["Places", "Traits"]), "planes and trains");
+    assert_eq!(request("try zapsore", &["Zapstore"]), "try zapstore");
+}
+
+#[test]
+fn caller_case_is_not_an_instruction_to_capitalize_every_match() {
+    assert_eq!(request("i will mark the bill with grace. tell us who and it works.",
+        &["Will", "Mark", "Bill", "Grace", "US", "WHO", "AND", "IT"]),
+        "i will mark the bill with grace. tell us who and it works.");
+    assert_eq!(request("sign in with github on iphone 15 and gpt-4o",
+        &["Sign In With GitHub", "iPhone 15", "GPT-4o"]),
+        "sign in with github on iPhone 15 and GPT-4o");
+    assert_eq!(request("GitHub and GITHUB", &["GitHub"]), "GitHub and GITHUB");
+    assert_eq!(request("über die straße und überapp", &["Über", "Straße", "ÜberApp"]),
+        "über die straße und ÜberApp");
+    assert_eq!(apply("send it to satoshi nakamoto", &["Satoshi Nakamoto"]),
+        "send it to Satoshi Nakamoto");
+}
+
+#[test]
+fn caller_function_word_case_typos_and_lowercase_aliases_preserve_source_case() {
+    assert_eq!(request("this and that, the one you saw", &["aND", "tHe", "yOU"]),
+        "this and that, the one you saw");
+    assert_eq!(request("and github", &["aND GitHub"]), "and github");
+    assert_eq!(request("En pub is my key; send en pub", &["NPUB"]),
+        "En pub is my key; send npub");
+    assert_eq!(apply("En pub is my key", &["npub"]), "npub is my key");
+    assert_eq!(request("use github and ios", &["GitHub", "iOS"]), "use GitHub and iOS");
 }

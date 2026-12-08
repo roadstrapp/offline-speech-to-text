@@ -92,7 +92,7 @@ fn filler_chains_leave_dictionary_and_caller_spellings_intact() {
     assert_eq!(finish("status Um. brand works."), "Ready. iOS works.");
     let terms = vec!["iOS".to_owned()];
     assert_eq!(transcript_cleanup::finish("Ready. Um. IOS works.".to_owned(), OutputLanguage::English, Some(&terms), None), "Ready. iOS works.");
-    assert_eq!(transcript_cleanup::finish_request("Ready!Uh Um uh. IOS works.".to_owned(), OutputLanguage::English, None, None, &[], &terms), "Ready! iOS works.");
+    assert_eq!(transcript_cleanup::finish_request("Ready!Uh Um uh. IOS works.".to_owned(), OutputLanguage::English, None, None, &[], &terms), "Ready! IOS works.");
 }
 
 #[test]
@@ -188,14 +188,14 @@ fn recapitalization_preserves_later_offsets_and_comma_case() {
 fn request_words_apply_after_corrections_and_the_users_words_and_before_fillers() {
     let rules = personal_corrections::parse("brand => iOS\n").unwrap();
     let own = vec!["Nostr".to_string()];
-    let request = vec!["IOS".to_string(), "NOSTR".to_string(), "Droneboard".to_string(), "UM".to_string()];
+    let request = vec!["IOS".to_string(), "NOSTR".to_string(), "DroneBoard".to_string(), "UM".to_string()];
     let finish = |text: &str, request: &[String]| {
         transcript_cleanup::finish_request(
             text.to_string(), OutputLanguage::English, Some(&own), Some(&rules), &[], request)
     };
     // The user's correction and word keep their spelling; the request adds its own word,
-    // and a request word protects its match from filler removal like the user's would.
-    assert_eq!(finish("brand uh noster and droneboard um", &request), "iOS Nostr and Droneboard UM");
+    // while an ordinary caller hint cannot protect a spoken filler from removal.
+    assert_eq!(finish("brand uh noster and droneboard um", &request), "iOS Nostr and DroneBoard");
     // No request words: the result is the ordinary one.
     assert_eq!(
         finish("brand uh noster and droneboard um", &[]),
@@ -207,6 +207,6 @@ fn request_words_apply_after_corrections_and_the_users_words_and_before_fillers(
     assert_eq!(
         transcript_cleanup::finish_request(
             "open droneboard".to_string(), OutputLanguage::Other, None, None, &[], &request),
-        "open Droneboard"
+        "open DroneBoard"
     );
 }

@@ -27,10 +27,13 @@ pub(crate) const REQUEST_GUESSED_TERMS: usize = 128;
 struct Word<'a> {
     written: &'a str,
     folded: Vec<char>,
+    /// Lowercase spelling used when a `keeps_case` request term fixes a close
+    /// spelling on a lowercase token without injecting untrusted capitalization.
+    folded_str: String,
     /// A close spelling of this word may be replaced, not only its exact form.
     guessed: bool,
-    /// A request word written without capitals: it never changes the capitalization
-    /// the recognizer chose (a sentence start stays capitalized).
+    /// A caller-request word without orthographically distinctive casing: never
+    /// rewrites the capitalization the recognizer chose.
     keeps_case: bool,
 }
 
@@ -39,12 +42,14 @@ struct Word<'a> {
 struct Policy {
     /// Only this many leading terms may replace anything but their exact form.
     guessed_terms: usize,
-    /// Terms written without capitals leave capitalization alone.
-    lowercase_keeps_case: bool,
+    /// Only orthographically distinctive terms may rewrite capitalization; plain
+    /// lowercase, simple Titlecase, ALL-CAPS, and non-distinctive phrases leave
+    /// the recognizer's capitalization alone.
+    distinctive_case_only: bool,
 }
 
-const OWN_LIST: Policy = Policy { guessed_terms: usize::MAX, lowercase_keeps_case: false };
-const REQUEST: Policy = Policy { guessed_terms: REQUEST_GUESSED_TERMS, lowercase_keeps_case: true };
+const OWN_LIST: Policy = Policy { guessed_terms: usize::MAX, distinctive_case_only: false };
+const REQUEST: Policy = Policy { guessed_terms: REQUEST_GUESSED_TERMS, distinctive_case_only: true };
 
 struct Phrase<'a> {
     written: &'a str,
@@ -79,12 +84,14 @@ pub(crate) fn apply_with_ranges(
 /// Words another app sent for this one request. Applied after the user's own list,
 /// whose matches arrive in `protected`, so a request can add spellings but never
 /// change or weaken what the user's list did. The first `REQUEST_GUESSED_TERMS`
-/// words are matched like the user's own words and names (exact form, close
-/// spelling, known spoken forms); the rest restore only their exact spelling and
-/// case. No request word is matched by sound: that guess joins ordinary words into a
-/// listed name and is kept for the list the user wrote. A keyboard's dictionary is
-/// mostly ordinary lowercase words, so a word sent without capitals never lowers a
-/// capital the recognizer wrote, for example at the start of a sentence.
+/// words may also repair close misspellings and known spoken aliases; later words
+/// only match their exact form (and still block close-spelling guesses). No request
+/// word is matched by sound: that guess joins ordinary words into a listed name and
+/// is kept for the list the user wrote. Caller vocabularies are not trusted casing
+/// instructions, so only orthographically distinctive identifiers (such as CamelCase
+/// words, letter-leading alphanumeric identifiers, or exact multiword phrases whose
+/// cased tokens are all distinctive) rewrite capitalization; plain lowercase,
+/// Titlecase, ALL-CAPS, and ordinary phrases leave the recognizer's case alone.
 pub(crate) fn apply_request(
     text: &str,
     terms: &[String],
@@ -127,27 +134,32 @@ fn apply_inner<'a>(
             continue;
         }
         let guessed = index < policy.guessed_terms;
-        let keeps_case = policy.lowercase_keeps_case && !term.chars().any(char::is_uppercase);
-        // A lowercase word past the guessed tier changes nothing itself, but it stays
-        // listed so that its exact form still blocks a close-spelling guess.
-        if keeps_case && !term.chars().all(char::is_alphabetic) {
-            // Its exact form is already written as the caller wants it.
+        let is_word = !term.is_empty() && term.chars().all(char::is_alphabetic);
+        let keeps_case = policy.distinctive_case_only && !has_distinctive_case(term);
+        // A non-distinctive request word past the guessed tier changes nothing itself,
+        // but stays listed so its exact form still blocks a close-spelling guess.
+        if keeps_case && !is_word {
+            // Non-distinctive phrase casing is left to the recognizer.
             continue;
         }
-        if term.chars().all(char::is_alphabetic) {
+        if is_word {
+            let is_npub = folded == "npub";
+            let folded_chars = folded.chars().collect();
             words.push(Word {
                 written: term,
-                folded: folded.chars().collect(),
+                folded: folded_chars,
+                folded_str: folded,
                 guessed,
                 keeps_case,
             });
             eligible.push(term.as_str());
-            if folded == "npub" && guessed {
+            if is_npub && guessed {
+                let alias_written = if keeps_case { "npub" } else { term.as_str() };
                 // Decoder output may split the spoken prefix into two words.
                 // Keep these forms tied to the user's explicit npub entry.
                 for heard in ["en pub", "en pop", "n pub", "n pop", "m pups"] {
                     phrases.push(Phrase {
-                        written: term,
+                        written: alias_written,
                         folded: heard.to_string(),
                         char_count: heard.chars().count(),
                         is_alias: true,
@@ -165,6 +177,16 @@ fn apply_inner<'a>(
             });
             eligible.push(term.as_str());
         }
+    }
+    // A bulk dictionary is particularly likely to contain ordinary words
+    // that are one edit from other valid words. Keep only distinctive guesses.
+    if policy.distinctive_case_only
+        && words.iter().filter(|word| word.keeps_case).count() > policy.guessed_terms
+    {
+        for word in &mut words {
+            if word.keeps_case { word.guessed = false; }
+        }
+        phrases.retain(|phrase| !phrase.is_alias);
     }
     if words.is_empty() && phrases.is_empty() {
         return (text.to_string(), protected.to_vec());
@@ -187,7 +209,7 @@ fn apply_inner<'a>(
         // Exact names may contain digits (or start with one). Match the whole
         // name before the alphabetic fuzzy-word scan; digits are never guessed.
         if ch.is_alphanumeric() && left_boundary(text, offset) {
-            if let Some((end, written)) = match_phrase(text, offset, &phrases, &guard) {
+            if let Some((end, written)) = match_phrase(text, offset, &phrases, &guard, policy.distinctive_case_only) {
                 hard.push(Candidate { range: offset..end, written });
                 offset = end;
                 continue;
@@ -220,27 +242,32 @@ fn apply_inner<'a>(
             continue;
         }
         folded.clear();
-        folded.extend(text[start..offset].to_lowercase().chars());
+        let lower = text[start..offset].to_lowercase();
+        folded.extend(lower.chars());
+        let preserve_caps = policy.distinctive_case_only && is_all_caps(&text[start..offset]);
+        let common = policy.distinctive_case_only && sound_alike::is_common_word(&lower);
         let first_fuzzy = fuzzy.len();
         for word in &words {
             if word.folded == folded {
                 fuzzy.truncate(first_fuzzy);
-                if !word.keeps_case {
+                if !word.keeps_case && !preserve_caps {
                     hard.push(Candidate { range: start..offset, written: word.written });
                 }
                 break;
             }
-            if !word.guessed
-                || (word.keeps_case && text[start..offset].chars().any(char::is_uppercase))
+            if !word.guessed || preserve_caps || common
+                || (word.keeps_case && text[start..offset].chars().any(is_upper_or_title))
             {
                 continue;
             }
+            let guess_written =
+                if word.keeps_case { word.folded_str.as_str() } else { word.written };
             // A few spoken identifier forms are too different from their
             // spelling for edit distance to recover. Keep these aliases
             // explicit and conditional on the user listing that identifier;
             // a general phonetic rewrite would change ordinary words.
             if known_spoken_alias(&folded, &word.folded) {
-                fuzzy.push(Candidate { range: start..offset, written: word.written });
+                fuzzy.push(Candidate { range: start..offset, written: guess_written });
                 continue;
             }
             // Three common leading letters and the same ending make a one-
@@ -257,7 +284,7 @@ fn apply_inner<'a>(
             {
                 continue;
             }
-            fuzzy.push(Candidate { range: start..offset, written: word.written });
+            fuzzy.push(Candidate { range: start..offset, written: guess_written });
         }
         // A guessed spelling must be a whole word: letters joined to a
         // combining mark, symbol or another script are left alone.
@@ -388,6 +415,7 @@ fn match_phrase<'a>(
     start: usize,
     phrases: &[Phrase<'a>],
     guard: &ProtectedText,
+    preserve_caps: bool,
 ) -> Option<(usize, &'a str)> {
     for phrase in phrases {
         let Some(end) = match_folded(text, start, &phrase.folded) else {
@@ -396,6 +424,9 @@ fn match_phrase<'a>(
         if right_boundary(text, end)
             && guard.allows(start, end)
             && !compound_component(text, start, end)
+            && (!preserve_caps || (!overwrites_all_caps(&text[start..end], phrase.written)
+                && !(phrase.is_alias && phrase.written == "npub"
+                    && text[start..end].chars().any(is_upper_or_title))))
         {
             return Some((end, phrase.written));
         }
@@ -414,6 +445,72 @@ fn exact_name(term: &str) -> bool {
                     && chars[index - 1].is_alphanumeric()
                     && chars[index + 1].is_alphanumeric())
         })
+}
+
+fn is_all_caps(text: &str) -> bool {
+    text.chars().any(is_upper_or_title) && !text.chars().any(char::is_lowercase)
+}
+
+fn overwrites_all_caps(text: &str, written: &str) -> bool {
+    text.split_whitespace().zip(written.split_whitespace())
+        .any(|(source, target)| is_all_caps(source) && source != target)
+}
+
+fn is_upper_or_title(ch: char) -> bool {
+    ch.is_uppercase() || (!ch.is_lowercase() && ch.to_lowercase().ne(std::iter::once(ch)))
+}
+
+/// True when a caller term has orthographically distinctive casing across every
+/// cased token: CamelCase words (`GitHub`, `iOS`, `McDonald's`, `ÜberApp`,
+/// `МоскваСити`) or letter-leading alphanumeric codes (`GPT-4o`, `UTF-8`,
+/// `OAuth2`, `K8s`). Rejects lowercase, Titlecase, ALL-CAPS, pluralized
+/// acronyms (`ITs`), sticky-shift typos (`THis`), 2-char typos (`tO`, `iT`),
+/// and digit-leading ordinals/times (`1ST`, `5PM`).
+fn has_distinctive_case(term: &str) -> bool {
+    let is_cased = |ch: char| ch.is_lowercase() || is_upper_or_title(ch);
+    let is_camel = |seg: &str| {
+        let mut seen_lower = false;
+        seg.chars().count() >= 3
+            && seg.chars().all(char::is_alphabetic)
+            // Never interpret mistyped casing of an ordinary English function
+            // word as a distinctive identifier (e.g. aND or tHe).
+            && !sound_alike::is_function_word(&seg.to_lowercase())
+            && seg.chars().any(|ch| {
+                seen_lower |= ch.is_lowercase();
+                seen_lower && ch.is_uppercase()
+            })
+    };
+    let is_distinctive_token = |token: &str| {
+        let base = ["'s", "’s", "‘s"]
+            .into_iter()
+            .find_map(|suffix| token.strip_suffix(suffix))
+            .unwrap_or(token);
+        if !base.chars().any(|ch| matches!(ch, '\'' | '‘' | '’'))
+            && base.chars().next().is_some_and(char::is_alphabetic)
+            && base.chars().any(|ch| ch.is_ascii_digit())
+            && base.chars().any(char::is_uppercase)
+        {
+            return true;
+        }
+        let mut saw = false;
+        for seg in base.split('-') {
+            if is_camel(seg) {
+                saw = true;
+            } else if seg.chars().any(is_cased) {
+                return false;
+            }
+        }
+        saw
+    };
+    let mut saw = false;
+    for token in term.split(' ') {
+        if is_distinctive_token(token) {
+            saw = true;
+        } else if token.chars().any(is_cased) {
+            return false;
+        }
+    }
+    saw
 }
 
 fn compound_component(text: &str, start: usize, end: usize) -> bool {

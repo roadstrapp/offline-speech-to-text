@@ -83,7 +83,7 @@ final class CallerAudioProviderDeviceTest {
     /** Words sent with one request ({@code EXTRA_BIASING_STRINGS}) spell that request's
      * result and no later one. The spellings are ones no model produces by itself, and
      * the list also carries entries that must be dropped without failing the request. */
-    static void runBiasingWords(Instrumentation fixture) throws Exception {
+    static void runBiasingWords(Instrumentation fixture, boolean checkOrdinaryCase) throws Exception {
         byte[] pcm = benchmarkPcm(fixture);
         android.content.pm.ServiceInfo service = fixture.getTargetContext().getPackageManager().getServiceInfo(
                 new ComponentName(fixture.getTargetContext(), VoiceRecognitionService.class),
@@ -94,7 +94,16 @@ final class CallerAudioProviderDeviceTest {
         words.add("AmeriCANS");
         words.add("");
         words.add("<|notimestamps|>");
-        words.add("COUNtry");
+        words.add("CounTry");
+        words.add("And");
+        words.add("So");
+        words.add("Your");
+        words.add("tHe");
+        // Ordinary titlecase alphabetic entries exercise the bulk safety policy.
+        for (int index = 0; index < 300; index++) {
+            words.add("Vocab" + (char) ('a' + index / 676)
+                    + (char) ('a' + index / 26 % 26) + (char) ('a' + index % 26));
+        }
         for (int index = 0; index < 5000; index++) words.add("filler" + index);
         SpeechRecognizer[] recognizer = new SpeechRecognizer[1];
         fixture.runOnMainSync(() -> recognizer[0] = SpeechRecognizer.createSpeechRecognizer(
@@ -105,13 +114,22 @@ final class CallerAudioProviderDeviceTest {
             Outcome biased = attempt(fixture, recognizer[0], pcm, false, words);
             if (biased.error != 0 || biased.text == null)
                 throw new AssertionError("biased request error=" + biased.error);
-            if (!biased.text.contains("AmeriCANS") || !biased.text.contains("COUNtry"))
+            if (!biased.text.contains("AmeriCANS") || !biased.text.contains("CounTry"))
                 throw new AssertionError("request words did not spell the result");
             Outcome plain = attempt(fixture, recognizer[0], pcm, false);
             if (plain.error != 0 || plain.text == null)
                 throw new AssertionError("plain request error=" + plain.error);
-            if (plain.text.contains("AmeriCANS") || plain.text.contains("COUNtry"))
+            if (plain.text.contains("AmeriCANS") || plain.text.contains("CounTry"))
                 throw new AssertionError("request words outlived their request");
+            // Granite has no native vocabulary bias. Its caller cleanup must
+            // match the plain model casing for ordinary words, even in bulk.
+            if (checkOrdinaryCase) {
+                if (!plain.text.matches("(?s).*\\byour\\b.*"))
+                    throw new AssertionError("fixture must recognize an ordinary lowercase word");
+                if (biased.text.matches("(?s).*\\bYour\\b.*")
+                        || biased.text.contains("tHe"))
+                    throw new AssertionError("caller vocabulary changed ordinary word casing");
+            }
         } finally {
             fixture.runOnMainSync(() -> recognizer[0].destroy());
             fixture.waitForIdleSync();

@@ -67,6 +67,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
     private boolean lengthSweep;
     private boolean callerAudioLateStart;
     private boolean biasingWords;
+    private boolean checkOrdinaryCase;
     private boolean transcriptDiagnostics;
     private boolean transcriptDiagnosticsUi;
     private static final class InjectedFixtureFailure extends Exception {}
@@ -115,6 +116,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         lengthSweep = arguments != null && "true".equals(arguments.getString("length_sweep"));
         callerAudioLateStart = arguments != null && "true".equals(arguments.getString("caller_audio_late_start"));
         biasingWords = arguments != null && "true".equals(arguments.getString("biasing_words"));
+        checkOrdinaryCase = arguments != null && "true".equals(arguments.getString("check_ordinary_case"));
         transcriptDiagnostics = arguments != null && "true".equals(arguments.getString("transcript_diagnostics"));
         transcriptDiagnosticsUi = arguments != null && "true".equals(arguments.getString("transcript_diagnostics_ui"));
         start();
@@ -154,7 +156,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         }
         if (biasingWords) {
             Bundle result = new Bundle(); int code = Activity.RESULT_OK;
-            try { CallerAudioProviderDeviceTest.runBiasingWords(this); result.putBoolean("biasing_words", true); }
+            try { CallerAudioProviderDeviceTest.runBiasingWords(this, checkOrdinaryCase); result.putBoolean("biasing_words", true); }
             catch (Throwable error) { code = Activity.RESULT_CANCELED; result.putString("failure", error.toString()); }
             finish(code, result); return;
         }
