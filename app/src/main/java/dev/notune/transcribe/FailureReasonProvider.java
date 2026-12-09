@@ -26,6 +26,11 @@ public final class FailureReasonProvider extends ContentProvider {
         STORE.record(uid, reason, SystemClock.elapsedRealtime());
     }
 
+    /** A new request from this app supersedes its earlier failure, so a stale reason is never reused. */
+    static void clear(int uid) {
+        STORE.clear(uid);
+    }
+
     @Override
     public boolean onCreate() {
         return true;

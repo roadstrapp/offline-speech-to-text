@@ -186,8 +186,10 @@ the OSTT package on Android 11+). A caller sees only its own latest failure, for
 no row means none. Columns: `reason`, `fixable_in_app` (1 when opening OSTT can resolve it),
 `model_installed` (1 or 0), `age_ms`. The reason is never text or audio.
 
-Android itself refuses a second simultaneous session on one recognizer connection before OSTT
-sees it, so that `ERROR_RECOGNIZER_BUSY` has no row; the code alone already says it is busy.
+A new request from an app clears its earlier row. Android itself refuses a second simultaneous
+session before OSTT sees it, so that `ERROR_RECOGNIZER_BUSY` has no row and the code alone says
+it is busy. The row is the latest failure OSTT recorded for the app, not a per-request answer:
+read it right after `onError` and check `age_ms`.
 
 | `reason` | Meaning | Code sent |
 | --- | --- | --- |

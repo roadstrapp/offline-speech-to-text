@@ -36,7 +36,8 @@ final class FailureReasonStore {
     synchronized Entry latest(int uid, long nowMs) {
         Entry e = byUid.get(uid);
         if (e == null) return null;
-        if (nowMs - e.atMs > TTL_MS || nowMs < e.atMs) {
+        // A query that sampled its clock just before a concurrent record sees age zero, not a miss.
+        if (nowMs - e.atMs > TTL_MS) {
             byUid.remove(uid);
             return null;
         }

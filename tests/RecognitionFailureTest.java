@@ -31,7 +31,9 @@ public final class RecognitionFailureTest {
         store.record(-1, Reason.BUSY, 5000);
         check(store.latest(-1, 5001) == null, "unknown uid stored");
         store.record(10123, Reason.BUSY, 9000);
-        check(store.latest(10123, 8000) == null, "clock went backwards");
+        check(store.latest(10123, 8000) != null, "a record just after the query clock was dropped");
+        store.clear(10123);
+        check(store.latest(10123, 9001) == null, "clear kept the entry");
         System.out.println("RecognitionFailureTest passed");
     }
 

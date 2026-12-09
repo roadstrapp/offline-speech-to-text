@@ -114,6 +114,7 @@ public class VoiceRecognitionService extends RecognitionService {
             try { callback.error(SpeechRecognizer.ERROR_CLIENT); } catch (RemoteException ignored) {}
             return;
         }
+        FailureReasonProvider.clear(callingUid(callback));
         // The caller's own words for this request; handed to its native job and nowhere else.
         String biasingWords = biasingWords(recognizerIntent);
         ParcelFileDescriptor callerAudio = callerAudioSource(recognizerIntent);
