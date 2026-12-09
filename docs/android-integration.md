@@ -177,6 +177,30 @@ Send the extras only to a build whose service declares the capability; an older 
 
 ### Caller-audio completion and errors
 
+#### Why a request failed
+
+`onError` carries one framework code. When it is `ERROR_SERVER`, `ERROR_LANGUAGE_UNAVAILABLE`,
+`ERROR_AUDIO` or `ERROR_RECOGNIZER_BUSY`, the app that made the request can ask for the cause by
+querying `content://<applicationId>.failure/last` (no permission; needs a `<queries>` entry for
+the OSTT package on Android 11+). A caller sees only its own latest failure, for 60 seconds, and
+no row means none. Columns: `reason`, `fixable_in_app` (1 when opening OSTT can resolve it),
+`model_installed` (1 or 0), `age_ms`. The reason is never text or audio.
+
+| `reason` | Meaning | Code sent |
+| --- | --- | --- |
+| `no_model` | No speech model is installed or selected | `ERROR_LANGUAGE_UNAVAILABLE` |
+| `model_load_failed`, `language_not_supported` | Reserved; model or language cannot be used | `ERROR_LANGUAGE_UNAVAILABLE` / `ERROR_LANGUAGE_NOT_SUPPORTED` |
+| `engine_failed` | Recognition failed to start or run | `ERROR_SERVER` |
+| `job_lost` | The background job ended without a result | `ERROR_SERVER` |
+| `service_stopped` | OSTT's service was destroyed | `ERROR_SERVER_DISCONNECTED` (`ERROR_SERVER` before Android 12) |
+| `busy` | Another request holds the slot | `ERROR_RECOGNIZER_BUSY` |
+| `mic_unavailable`, `input_failed` | Capture never became ready, or the supplied audio failed | `ERROR_AUDIO` |
+| `invalid_request`, `permission_denied` | Malformed request, or `RECORD_AUDIO` missing | `ERROR_CLIENT`, `ERROR_INSUFFICIENT_PERMISSIONS` |
+
+Microphone and caller-audio requests now fail with `ERROR_LANGUAGE_UNAVAILABLE` (earlier
+versions: `ERROR_SERVER` or a 15 s `ERROR_AUDIO`) when no model is installed, as file requests
+already did.
+
 #### Concurrency and busy answers
 
 Caller audio opens no microphone, so it does not take OSTT's single microphone

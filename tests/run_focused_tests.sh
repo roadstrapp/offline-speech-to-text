@@ -162,8 +162,12 @@ rustc --edition 2021 --test "$ROOT/tests/CallerAudioJobTest.rs" -o "$OUT/caller_
 
 javac -d "$OUT" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/RecognitionSessionPolicy.java" \
-  "$ROOT/tests/RecognitionSessionPolicyTest.java"
+  "$ROOT/tests/RecognitionSessionPolicyTest.java" \
+  "$ROOT/app/src/main/java/dev/notune/transcribe/RecognitionFailure.java" \
+  "$ROOT/app/src/main/java/dev/notune/transcribe/FailureReasonStore.java" \
+  "$ROOT/tests/RecognitionFailureTest.java"
 java -ea -cp "$OUT" dev.notune.transcribe.RecognitionSessionPolicyTest
+java -ea -cp "$OUT" dev.notune.transcribe.RecognitionFailureTest
 rustc --edition 2021 --test "$ROOT/src/capture_health.rs" -o "$OUT/capture_health_test"
 "$OUT/capture_health_test"
 

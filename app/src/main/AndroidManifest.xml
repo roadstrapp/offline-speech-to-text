@@ -238,6 +238,13 @@
                 android:resource="@xml/method" />
         </service>
 
+        <!-- Read-only: lets the app that just got a recognition error ask why (reason only,
+             never text or audio, own failures only; docs/android-integration.md). -->
+        <provider
+            android:name=".FailureReasonProvider"
+            android:authorities="${applicationId}.failure"
+            android:exported="true" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

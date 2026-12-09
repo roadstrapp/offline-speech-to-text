@@ -177,6 +177,7 @@ public class VoiceRecognitionService extends RecognitionService {
         if (action == RecognitionSessionPolicy.Action.REPLACE_MICROPHONE) {
             Log.i(TAG, "service microphone: replacing the previous request (busy sent to it)");
             DiagnosticLog.recognizerError(getFilesDir(), SpeechRecognizer.ERROR_RECOGNIZER_BUSY);
+            FailureReasonProvider.record(callingUid(previous), RecognitionFailure.Reason.BUSY);
             try { previous.error(SpeechRecognizer.ERROR_RECOGNIZER_BUSY); } catch (RemoteException ignored) {}
         }
         NativeCallbacks target = claim(mic, callback);
@@ -190,12 +191,19 @@ public class VoiceRecognitionService extends RecognitionService {
             return;
         }
 
+        if (modelMissing()) {
+            safeError(mic, RecognitionFailure.codeFor(RecognitionFailure.Reason.NO_MODEL),
+                    RecognitionFailure.Reason.NO_MODEL);
+            return;
+        }
         try {
             startListening(target, biasingWords);
             mainHandler.postDelayed(() -> {
                 if (mic.callback == callback && mic.generation == target.generation && !target.readyDelivered) {
                     try { cancelNative(); } catch (Throwable ignored) { }
-                    safeError(mic, SpeechRecognizer.ERROR_AUDIO);
+                    // Never ready within 15 s: the cause (capture or engine) is not known here, so
+                    // the code stays ERROR_AUDIO and no cause is claimed beyond the capture.
+                    safeError(mic, SpeechRecognizer.ERROR_AUDIO, RecognitionFailure.Reason.MIC_UNAVAILABLE);
                 }
             }, 15_000L);
         } catch (Throwable t) {
@@ -209,6 +217,7 @@ public class VoiceRecognitionService extends RecognitionService {
         int requesterUid = callingUid(requester);
         Log.i(TAG, "service " + route + ": busy, refusing a second request; held by " + holder.route
                 + " for " + appLabel(holder.uid) + ", requested by " + appLabel(requesterUid));
+        FailureReasonProvider.record(requesterUid, RecognitionFailure.Reason.BUSY);
         try { requester.error(SpeechRecognizer.ERROR_RECOGNIZER_BUSY); } catch (RemoteException ignored) {}
         DiagnosticLog.recognizerError(getFilesDir(), SpeechRecognizer.ERROR_RECOGNIZER_BUSY);
     }
@@ -253,7 +262,8 @@ public class VoiceRecognitionService extends RecognitionService {
             }
             if (missing && missedOnce) {
                 Log.w(TAG, "service caller_audio: native job ended without a callback");
-                deliverError(caller, callback, SpeechRecognizer.ERROR_SERVER);
+                deliverError(caller, callback, SpeechRecognizer.ERROR_SERVER,
+                        RecognitionFailure.Reason.JOB_LOST);
                 return;
             }
             watchCallerJob(callback, generation, missing);
@@ -354,6 +364,11 @@ public class VoiceRecognitionService extends RecognitionService {
             return;
         }
 
+        if (modelMissing()) {
+            safeError(caller, RecognitionFailure.codeFor(RecognitionFailure.Reason.NO_MODEL),
+                    RecognitionFailure.Reason.NO_MODEL);
+            return;
+        }
         try {
             boolean started = startListeningFromAudioSource(
                     target,
@@ -370,7 +385,7 @@ public class VoiceRecognitionService extends RecognitionService {
                     contextDuration(recognizerIntent, EXTRA_TRAILING_CONTEXT_MS));
             if (!started) {
                 Log.e(TAG, "service caller_audio: native start failed before any callback");
-                safeError(caller, SpeechRecognizer.ERROR_SERVER);
+                safeError(caller, SpeechRecognizer.ERROR_SERVER, RecognitionFailure.Reason.ENGINE_FAILED);
             }
         } catch (Throwable t) {
             Log.e(TAG, "startListeningFromAudioSource failed", t);
@@ -670,6 +685,7 @@ public class VoiceRecognitionService extends RecognitionService {
             retire(slot, "destroy");
             if (cb != null) {
                 Log.i(TAG, "service " + slot.route + ": error " + gone + " (service destroyed)");
+                FailureReasonProvider.record(callingUid(cb), RecognitionFailure.Reason.SERVICE_STOPPED);
                 try { cb.error(gone); } catch (RemoteException ignored) {}
             }
         }
@@ -717,7 +733,13 @@ public class VoiceRecognitionService extends RecognitionService {
     }
 
     private void deliverError(Slot slot, Callback cb, int errorCode) {
-        Log.i(TAG, "service " + slot.route + ": error " + errorCode);
+        deliverError(slot, cb, errorCode, RecognitionFailure.forCode(errorCode));
+    }
+
+    /** Sends the framework code and records the finer reason the caller may query afterwards. */
+    private void deliverError(Slot slot, Callback cb, int errorCode, RecognitionFailure.Reason reason) {
+        FailureReasonProvider.record(callingUid(cb), reason);
+        Log.i(TAG, "service " + slot.route + ": error " + errorCode + " (" + reason.wire + ")");
         DiagnosticLog.recognizerError(getFilesDir(), errorCode);
         try { cb.error(errorCode); } catch (RemoteException ignored) {}
         retire(slot, "error");
@@ -790,9 +812,17 @@ public class VoiceRecognitionService extends RecognitionService {
 
     /** Synchronous error for a request that never reached native code. */
     private void safeError(Slot slot, int errorCode) {
+        safeError(slot, errorCode, RecognitionFailure.forCode(errorCode));
+    }
+
+    private void safeError(Slot slot, int errorCode, RecognitionFailure.Reason reason) {
         Callback cb = slot.callback;
         if (cb == null) return;
-        deliverError(slot, cb, errorCode);
+        deliverError(slot, cb, errorCode, reason);
+    }
+
+    private boolean modelMissing() {
+        return !SpeechModelInventory.hasUsableModel(getFilesDir(), BuildConfig.HAS_BUNDLED_MODEL);
     }
 
     /** JNI holds this exact request target, never a mutable current callback. */
