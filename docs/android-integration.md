@@ -186,6 +186,9 @@ the OSTT package on Android 11+). A caller sees only its own latest failure, for
 no row means none. Columns: `reason`, `fixable_in_app` (1 when opening OSTT can resolve it),
 `model_installed` (1 or 0), `age_ms`. The reason is never text or audio.
 
+Android itself refuses a second simultaneous session on one recognizer connection before OSTT
+sees it, so that `ERROR_RECOGNIZER_BUSY` has no row; the code alone already says it is busy.
+
 | `reason` | Meaning | Code sent |
 | --- | --- | --- |
 | `no_model` | No speech model is installed or selected | `ERROR_LANGUAGE_UNAVAILABLE` |

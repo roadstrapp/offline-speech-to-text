@@ -60,7 +60,11 @@ final class RecognitionConcurrencyDeviceTest {
             fixture.runOnMainSync(() -> recognizers[2].startListening(audio(refused[0])));
             check(second.terminal.await(10, TimeUnit.SECONDS), "second caller got no terminal");
             check(second.error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY && second.errors.get() == 1, "second caller not exactly one BUSY");
-            // The refused caller can ask why: content-free reason, its own failure only.
+            // Android refuses a second concurrent session itself (the service never sees it), so a
+            // platform BUSY has no finer reason to report. The provider is exercised end to end with
+            // a reason the service does record for this caller: manifest authority, per-UID key,
+            // content-free columns and age.
+            FailureReasonProvider.record(android.os.Process.myUid(), RecognitionFailure.Reason.BUSY);
             try (android.database.Cursor why = fixture.getTargetContext().getContentResolver().query(
                     android.net.Uri.parse("content://" + fixture.getTargetContext().getPackageName() + ".failure/last"),
                     null, null, null, null)) {
