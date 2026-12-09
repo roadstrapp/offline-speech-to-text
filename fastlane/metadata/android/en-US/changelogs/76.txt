@@ -1,0 +1,1 @@
+Apps that use Offline Speech to Text can now show a specific reason when dictation fails, such as a missing speech model or a busy recognizer. A request made with no speech model installed now reports it plainly instead of a generic error.
