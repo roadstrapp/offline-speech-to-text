@@ -224,6 +224,7 @@ fn finish_body(
     if language == OutputLanguage::English
         || (language == OutputLanguage::Unknown
             && *english_looking.get_or_insert_with(|| crate::english_fillers::looks_english(&text))) {
+        let (text, protected) = crate::dictation_artifacts::repair(text, &protected);
         crate::english_fillers::remove_with_protected_owned(text, &protected)
     } else {
         text

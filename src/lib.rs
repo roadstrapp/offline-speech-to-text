@@ -14,6 +14,7 @@ mod caller_audio_job;
 pub mod custom_terms;
 mod endpoint;
 pub mod engine;
+mod dictation_artifacts;
 mod english_fillers;
 mod file_audio;
 pub mod foreground_recording;
