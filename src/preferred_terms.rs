@@ -278,9 +278,24 @@ fn apply_inner<'a>(
             if word.folded.len() < 5
                 || folded.len() < 5
                 || word.folded.get(..3) != folded.get(..3)
-                || word.folded.last() != folded.last()
                 || word.folded.len().abs_diff(folded.len()) > 1
                 || !one_edit_away(&word.folded, &folded)
+            {
+                continue;
+            }
+            // A different last letter is a grammatical suffix in an ordinary
+            // word. A word outside the English lexicon has no such reading, so
+            // a dropped or added final letter (Kotling -> Kotlin) is a mishear
+            // unless it is a plural or past-tense ending.
+            let ending_mishear = |l: Option<&char>| {
+                l.is_some_and(|l| l.is_ascii_lowercase() && !matches!(l, 'a' | 'e' | 'i' | 'o' | 'u' | 's' | 'd'))
+            };
+            let relaxed_ending = sound.is_some_and(|(gate, _)| gate.single);
+            if word.folded.last() != folded.last()
+                && (!relaxed_ending
+                    || !ending_mishear(folded.last())
+                    || !ending_mishear(word.folded.last())
+                    || sound_alike::is_common_word(&lower))
             {
                 continue;
             }

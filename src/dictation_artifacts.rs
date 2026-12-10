@@ -68,6 +68,11 @@ pub(crate) fn repair(text: String, protected: &[Range<usize>]) -> (String, Vec<R
         if !out_bytes.get(next).is_some_and(u8::is_ascii_lowercase) || inside(&moved, next) || inside(&moved, position) {
             continue;
         }
+        // A lower-case start with a capital inside (iOS, eBay) is a name.
+        let word_end = out[next..].find(|c: char| !c.is_alphanumeric()).map_or(out.len(), |at| next + at);
+        if out[next..word_end].chars().any(|c| c.is_uppercase()) {
+            continue;
+        }
         if byte == b'.' {
             let start = out[..position].rfind(char::is_whitespace).map_or(0, |at| at + 1);
             let token = &out[start..position];
@@ -96,6 +101,11 @@ mod tests {
 
     fn fixed(text: &str) -> String {
         repair(text.to_string(), &[]).0
+    }
+
+    #[test]
+    fn leaves_mixed_case_names_after_a_sentence_end() {
+        assert_eq!(repair("Done. iOS works.".to_string(), &[]).0, "Done. iOS works.");
     }
 
     #[test]

@@ -1,3 +1,6 @@
+#[allow(dead_code)]
+#[path = "../src/dictation_artifacts.rs"]
+mod dictation_artifacts;
 #[path = "../src/english_fillers.rs"]
 mod english_fillers;
 #[path = "../src/personal_corrections.rs"]
@@ -32,7 +35,7 @@ fn filler_period_cleanup_keeps_sentence_boundaries_and_same_line_words() {
     for (raw, expected) in [
         ("It's ready. Um. We can go.", "It's ready. We can go."),
         ("Done. Um. iOS works.", "Done. iOS works."),
-        ("Done. um. over", "Done. over"),
+        ("Done. um. over", "Done. Over"),
         ("Ready? Um. Yes.", "Ready? Yes."),
         ("Ready. Um.", "Ready."),
         ("Ready. Um.   ", "Ready."),

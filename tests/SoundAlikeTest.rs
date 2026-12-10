@@ -2,6 +2,9 @@
 #[path = "../src/audio.rs"]
 mod audio;
 #[allow(dead_code)]
+#[path = "../src/dictation_artifacts.rs"]
+mod dictation_artifacts;
+#[allow(dead_code)]
 #[path = "../src/english_fillers.rs"]
 mod english_fillers;
 #[allow(dead_code)]
@@ -217,7 +220,7 @@ fn overlapping_proposals_resolve_whole_or_not_at_all() {
 
 #[test]
 fn eligibility_and_window_limits() {
-    assert!(sound_alike::Terms::new(&["Nost"]).is_empty());
+    assert!(sound_alike::Terms::new(&["Nos"]).is_empty());
     assert!(sound_alike::Terms::new(&["NOSTR"]).is_empty());
     assert!(sound_alike::Terms::new(&["Aeiou"]).is_empty());
     assert!(!sound_alike::Terms::new(&["Nostr"]).is_empty());
@@ -807,4 +810,16 @@ fn bench() {
             }
         }
     }
+}
+
+#[test]
+fn unlisted_words_with_a_dropped_ending_or_short_names_match_by_sound() {
+    // A heard word outside the English lexicon is a mishear of the listed name.
+    assert_eq!(sound("rewrite it in Kotling", &["Kotlin"]), "rewrite it in Kotlin");
+    assert_eq!(fin("ask Opos to review it", &["Opus"]), "ask Opus to review it");
+    // Ordinary words, plurals and other names stay as they are.
+    assert_eq!(fin("ask Opal to review it", &["Opus"]), "ask Opal to review it");
+    assert_eq!(fin("they use Kotlins", &["Kotlin"]), "they use Kotlins");
+    assert_eq!(fin("the opposite of opus", &["Opus"]), "the opposite of Opus");
+    assert_eq!(fin("so we left", &["Sol"]), "so we left");
 }

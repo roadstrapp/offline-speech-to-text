@@ -417,7 +417,7 @@ pub(crate) fn is_function_word(word: &str) -> bool {
 }
 
 /// Binary search of the sorted, folded common-word list (after its header).
-pub(crate) fn is_common_word(word: &str) -> bool {
+fn is_listed_word(word: &str) -> bool {
     let body = &COMMON_WORDS.as_bytes()[COMMON_WORDS_START..];
     let (mut low, mut high) = (0, body.len());
     while low < high {
@@ -431,6 +431,19 @@ pub(crate) fn is_common_word(word: &str) -> bool {
         }
     }
     false
+}
+
+/// A listed word or a regular inflection of one (plural, past tense, -ing).
+pub(crate) fn is_common_word(word: &str) -> bool {
+    if is_listed_word(word) {
+        return true;
+    }
+    let inflected = |suffix: &str| {
+        word.strip_suffix(suffix).is_some_and(|stem| {
+            stem.len() >= 3 && (is_listed_word(stem) || is_listed_word(&format!("{stem}e")))
+        })
+    };
+    inflected("s") || inflected("es") || inflected("ed") || inflected("ing")
 }
 
 struct Term<'a> {
@@ -497,8 +510,11 @@ impl<'a> Terms<'a> {
             // Short names and names with few consonant sounds collide with
             // too many ordinary words; acronyms are spelled, not spoken.
             let sounds = key_sounds(&key);
+            // A short listed word (Opus) still matches a heard word outside the
+            // English lexicon whose key is identical; see `match_single`.
             let distinct = words > 1 || sounds >= 3;
-            if folded.len() < 5 || all_caps(term) || !distinct {
+            let short_exact = words == 1 && folded.len() >= 4 && sounds >= 2;
+            if all_caps(term) || (folded.len() < 5 || !distinct) && !short_exact {
                 continue;
             }
             let index = terms.len();
@@ -703,6 +719,7 @@ fn match_single(folded: &str, terms: &Terms, scratch: &mut Scratch, found: &mut 
         let term = &terms.terms[index];
         if folded != term.folded
             && keys_match(heard_key, &term.key)
+            && (heard_key == term.key.as_slice() || key_sounds(&term.key) >= 3)
             && !*common.get_or_insert_with(|| is_common_word(folded))
         {
             found.push(index);
