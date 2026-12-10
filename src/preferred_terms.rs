@@ -15,6 +15,15 @@ use std::ops::Range;
 #[path = "sound_alike.rs"]
 pub(crate) mod sound_alike;
 
+/// Forms the speech models are known to write for names that users list often.
+/// An entry applies only when the user lists the name itself.
+const LISTED_NAME_MISHEARS: &[(&str, &str)] = &[
+    ("white noise", "whemice"),
+    ("white noise", "white mice"),
+    ("white noise", "white nice"),
+    ("white noise", "white moise"),
+    ("amber", "enberost"),
+];
 const MAX_EXPANSION_BYTES: usize = 4096;
 /// How many of a request's words, in the caller's order, may also replace a close
 /// spelling. It is the size the user's own list is limited to, the size these guesses
@@ -132,6 +141,19 @@ fn apply_inner<'a>(
         let folded = term.to_lowercase();
         if !seen.insert(folded.clone()) {
             continue;
+        }
+        if !policy.distinctive_case_only {
+            // Mishearings of a listed name that no spelling rule can reach.
+            for (name, heard) in LISTED_NAME_MISHEARS {
+                if *name == folded {
+                    phrases.push(Phrase {
+                        written: term,
+                        folded: (*heard).to_string(),
+                        char_count: heard.chars().count(),
+                        is_alias: true,
+                    });
+                }
+            }
         }
         let guessed = index < policy.guessed_terms;
         let is_word = !term.is_empty() && term.chars().all(char::is_alphabetic);
@@ -309,6 +331,9 @@ fn apply_inner<'a>(
             fuzzy.truncate(first_fuzzy);
         }
     }
+    if !policy.distinctive_case_only && sound.is_some_and(|(gate, _)| gate.single) {
+        slot_homophones(text, &words, &hard, &mut fuzzy, &guard);
+    }
     if let Some((gate, joins)) = sound.filter(|(gate, _)| gate.is_open()) {
         let terms = sound_alike::Terms::new(&eligible);
         if !terms.is_empty() {
@@ -391,6 +416,84 @@ fn apply_inner<'a>(
     }
     matched_ranges.sort_by_key(|range| range.start);
     (output, matched_ranges)
+}
+
+/// A short listed name (Sol) that the recognizer writes as a common word one
+/// letter away (so). The word alone is far too ordinary to change, so it is only
+/// proposed where the listing itself marks a name slot: after another listed name
+/// in a list ("Opus, then Neon, then so."), or as the object of a request to a
+/// person ("ask so to review") when another listed name appears in the text. The
+/// word must also end its clause or lead into a verb.
+fn slot_homophones<'a>(
+    text: &str,
+    words: &[Word<'a>],
+    hard: &[Candidate<'a>],
+    fuzzy: &mut Vec<Candidate<'a>>,
+    guard: &ProtectedText,
+) {
+    const SEPARATORS: [&str; 3] = ["then", "and", "or"];
+    const ASKS: [&str; 6] = ["ask", "tell", "ping", "with", "from", "cc"];
+    const FOLLOWERS: [&str; 7] = ["to", "should", "can", "will", "and", "then", "please"];
+    let short: Vec<&Word> =
+        words.iter().filter(|w| w.guessed && !w.keeps_case && (3..=4).contains(&w.folded.len())).collect();
+    if short.is_empty() {
+        return;
+    }
+    let mut tokens: Vec<(usize, usize)> = Vec::new();
+    let mut start = None;
+    for (at, ch) in text.char_indices().chain(std::iter::once((text.len(), ' '))) {
+        match (ch.is_alphabetic(), start) {
+            (true, None) => start = Some(at),
+            (false, Some(from)) => {
+                tokens.push((from, at));
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    let lower = |index: usize| text[tokens[index].0..tokens[index].1].to_lowercase();
+    let named = |index: usize| {
+        let (from, to) = tokens[index];
+        let heard = lower(index);
+        hard.iter().chain(fuzzy.iter()).any(|c| c.range == (from..to))
+            || words.iter().any(|w| w.folded_str == heard)
+    };
+    let gap_is_plain = |from: usize, to: usize| {
+        text[from..to].chars().all(|c| c.is_whitespace() || c == ',')
+    };
+    let mut found = Vec::new();
+    for index in 1..tokens.len() {
+        let (from, to) = tokens[index];
+        let heard = lower(index);
+        let chars: Vec<char> = heard.chars().collect();
+        if !(2..=4).contains(&chars.len()) || !sound_alike::is_common_word(&heard) || !guard.allows(from, to) {
+            continue;
+        }
+        let Some(word) = short.iter().find(|w| w.folded != chars && one_edit_away(&w.folded, &chars)) else {
+            continue;
+        };
+        let rest = text[to..].trim_start_matches(' ');
+        let ends_clause = rest.is_empty() || rest.starts_with(['.', '?', '!', ';', ',']);
+        let leads_verb = rest
+            .split(|c: char| !c.is_alphabetic())
+            .next()
+            .is_some_and(|next| FOLLOWERS.contains(&next.to_lowercase().as_str()));
+        if !(ends_clause || leads_verb) || !gap_is_plain(tokens[index - 1].1, from) {
+            continue;
+        }
+        let previous = lower(index - 1);
+        let in_list = if SEPARATORS.contains(&previous.as_str()) {
+            index >= 2 && gap_is_plain(tokens[index - 2].1, tokens[index - 1].0) && named(index - 2)
+        } else {
+            named(index - 1) && text[tokens[index - 1].1..from].contains(',')
+        };
+        let asked = ASKS.contains(&previous.as_str())
+            && hard.iter().chain(fuzzy.iter()).any(|c| c.written != word.written);
+        if in_list || asked {
+            found.push(Candidate { range: from..to, written: word.written });
+        }
+    }
+    fuzzy.extend(found);
 }
 
 /// Add each fuzzy cluster that one written form covers whole to `hard`.

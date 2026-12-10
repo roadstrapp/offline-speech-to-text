@@ -823,3 +823,33 @@ fn unlisted_words_with_a_dropped_ending_or_short_names_match_by_sound() {
     assert_eq!(fin("the opposite of opus", &["Opus"]), "the opposite of Opus");
     assert_eq!(fin("so we left", &["Sol"]), "so we left");
 }
+
+#[test]
+fn a_short_name_heard_as_a_common_word_is_restored_only_in_a_name_slot() {
+    let terms = ["Opus", "Neon", "Sol"];
+    assert_eq!(fin("ask Opus to review it, then Neon, then so.", &terms), "ask Opus to review it, then Neon, then Sol.");
+    assert_eq!(fin("Opus, Neon and so to review", &terms), "Opus, Neon and Sol to review");
+    assert_eq!(fin("ask so to review it with Neon", &terms), "ask Sol to review it with Neon");
+    // Ordinary uses of the word stay.
+    for text in [
+        "ask Opus to review it, then so we left",
+        "Neon is so bright",
+        "Opus and so on",
+        "so we left early",
+        "I did so.",
+        "ask so many people",
+    ] {
+        assert_eq!(fin(text, &terms), text);
+    }
+    // Without a listed name next to it, nothing changes.
+    assert_eq!(fin("ask so to review it", &["Sol"]), "ask so to review it");
+}
+
+#[test]
+fn known_mishears_of_a_listed_name_are_restored_only_when_it_is_listed() {
+    assert_eq!(fin("Ask Whemice Android to open it", &["White Noise"]), "Ask White Noise Android to open it");
+    assert_eq!(fin("The White Mice app talks to mdk", &["White Noise"]), "The White Noise app talks to mdk");
+    assert_eq!(fin("Zapster and Enberost need it", &["Amber", "Zapstore"]), "Zapstore and Amber need it");
+    assert_eq!(fin("The white mice escaped", &["Amber"]), "The white mice escaped");
+    assert_eq!(fin("Whemice", &["Marmot"]), "Whemice");
+}
