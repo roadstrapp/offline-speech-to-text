@@ -29,6 +29,7 @@ pub mod main_activity;
 pub mod models;
 pub mod personal_corrections;
 pub mod preferred_terms;
+mod punctuation_transfer;
 pub mod recog_service;
 pub mod recognize;
 pub mod subtitle;

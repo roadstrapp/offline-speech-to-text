@@ -15,6 +15,8 @@ public final class ModelCatalog {
     private static final long MIB = 1024L * 1024L;
     private static final String RUNTIME = "transcribe.cpp 0.5.2";
     static final String GRANITE_5_FILE = "granite-speech-5.0-470m-turboctc-Q8_0.gguf";
+    /** Granite 4.1 2B takes the personal word list as a keyword prompt while decoding. */
+    static final String GRANITE_4_1_2B_FILE = "granite-speech-4.1-2b-Q4_K_M.gguf";
     private static final LinkedHashSet<String> PARAKEET_V3_LANGUAGES =
             new LinkedHashSet<>(Arrays.asList(
                     "bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de",

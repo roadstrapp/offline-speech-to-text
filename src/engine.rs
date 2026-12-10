@@ -260,6 +260,9 @@ pub struct Engine {
     supports_vocabulary: bool,
     /// Granite Speech 5 writes `<|nospeech|>` into its text for silence.
     writes_control_markers: bool,
+    /// The keyword-biased decode of this model drops sentence punctuation, so it is paired
+    /// with a plain decode that supplies it.
+    punctuates_keyword_runs_separately: bool,
     custom_terms_path: PathBuf,
     files_dir: PathBuf,
     /// `None` means the runtime preserves long-input context itself (Whisper).
@@ -351,11 +354,14 @@ impl Engine {
         );
         let supports_initial_prompt =
             is_whisper && model.supports(transcribe_cpp::Feature::InitialPrompt);
-        // Phrase boosting is limited to Parakeet: other families that accept
-        // terms put them into a decoder prompt, which this app has not measured.
-        let supports_vocabulary =
-            model.arch() == "parakeet" && model.supports(transcribe_cpp::Feature::Vocabulary);
+        // Phrase boosting is limited to Parakeet and the Granite speech-LLM models, whose
+        // keyword prompt was measured on a Pixel: other families that accept terms put them
+        // into a decoder prompt this app has not measured.
+        let is_granite_llm = model.arch() == "granite_speech";
+        let supports_vocabulary = (model.arch() == "parakeet" || is_granite_llm)
+            && model.supports(transcribe_cpp::Feature::Vocabulary);
         let writes_control_markers = model.arch() == "granite_speech5_ctc";
+        let punctuates_keyword_runs_separately = is_granite_llm;
         // Whisper Turbo advertises translation despite being unreliable at
         // producing English output; don't apply English-only cleanup there.
         let translates_to_english =
@@ -431,6 +437,7 @@ impl Engine {
             supports_initial_prompt,
             supports_vocabulary,
             writes_control_markers,
+            punctuates_keyword_runs_separately,
             custom_terms_path: files_dir.join(crate::custom_terms::FILE_NAME),
             files_dir,
             bounded_window_samples,
@@ -718,6 +725,31 @@ impl Engine {
     /// locales/short codes, English-only models take none). The degraded
     /// value is kept so later runs skip the rejected attempts.
     fn run(
+        &mut self,
+        samples: &[f32],
+        run_ext: &Option<transcribe_cpp::RunExtension>,
+        vocabulary: &[String],
+    ) -> Result<transcribe_cpp::Transcript, String> {
+        let mut transcript = self.run_once(samples, run_ext, vocabulary)?;
+        if self.punctuates_keyword_runs_separately
+            && !vocabulary.is_empty()
+            && !crate::punctuation_transfer::has_sentence_punctuation(&transcript.text)
+            && transcript.text.split_whitespace().count() >= 3
+        {
+            // The keyword prompt gives the listed names but no sentence punctuation. A plain
+            // decode of the same audio supplies the punctuation; if it fails the keyword
+            // text stands as it is.
+            match self.run_once(samples, run_ext, &[]) {
+                Ok(plain) => {
+                    transcript.text = crate::punctuation_transfer::transfer(&transcript.text, &plain.text);
+                }
+                Err(error) => log::warn!("punctuation pass failed: {error}"),
+            }
+        }
+        Ok(transcript)
+    }
+
+    fn run_once(
         &mut self,
         samples: &[f32],
         run_ext: &Option<transcribe_cpp::RunExtension>,

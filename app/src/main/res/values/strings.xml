@@ -194,6 +194,7 @@
     <string name="models_catalog_section">Other models</string>
     <string name="models_catalog_desc">Exact GGUF downloads supported by this app version. Filter by family; larger models need more memory and storage.</string>
     <string name="models_catalog_all">All families</string>
+    <string name="models_granite_2b_guidance">%1$s · hears your preferred words while decoding, slower than real time on phones, about 1.7 GB of memory</string>
     <string name="models_granite_guidance">%1$s · 7 languages, a little faster than Parakeet v3</string>
     <string name="models_canary_flash_guidance">%1$s · Choose a spoken language for transcription</string>
     <string name="models_catalog_meta">%1$s · %2$s · SHA-256 verified</string>
@@ -205,7 +206,7 @@
     <string name="models_family_canary">Multilingual transcription and speech translation. Canary 1B v2 covers 25 European languages and follows the language you choose (English when none is set). Use the benchmark to compare speed on your device.</string>
     <string name="models_family_moonshine">Compact English models, including streaming variants. OSTT keeps each dictation continuous and inserts one final result after you stop.</string>
     <string name="models_family_gigaam">Russian-focused transcription with compact CTC and RNN-T variants.</string>
-    <string name="models_family_granite">Granite Speech 5 transcribes English, French, German, Spanish, Portuguese, Italian and Japanese without being told the language, a little faster than Parakeet v3 on phones. It cannot translate. It does not use your preferred words while decoding, so rare names can be misheard; your preferred words and corrections fix spelling, casing and close misspellings afterward, and English filler words are removed afterward. The older Granite 4 models are much larger.</string>
+    <string name="models_family_granite">Granite Speech 5 transcribes English, French, German, Spanish, Portuguese, Italian and Japanese without being told the language, a little faster than Parakeet v3 on phones. It cannot translate. It does not use your preferred words while decoding, so rare names can be misheard; your preferred words and corrections fix spelling, casing and close misspellings afterward, and English filler words are removed afterward. Granite 4.1 2B is much larger and slower than real time on a phone, but it hears your preferred words while decoding, so choose it when names and acronyms matter more than speed. The other Granite 4 models are much larger too.</string>
     <string name="models_family_medasr">Compact English medical-speech specialist. Prefer a general family for ordinary dictation.</string>
     <string name="models_family_nemotron">Streaming-oriented models; the multilingual variant supports language prompting. OSTT keeps each dictation continuous and inserts one final result after you stop.</string>
     <string name="models_family_specialist">Specialist model family. Language and feature support varies by model; review its source details before choosing it over the main recommendation.</string>
@@ -266,6 +267,7 @@
     <string name="custom_terms_hints_title">Preferred words</string>
     <string name="custom_terms_hint">One preferred word or phrase per line</string>
     <string name="custom_terms_support_whisper">Whisper uses the first words or phrases as recognition hints, then restores exact and close spellings after transcription. English words that sound like a listed word are also fixed.</string>
+    <string name="custom_terms_support_granite_2b">Granite 4.1 2B hears your preferred words while it decodes, so rare names and acronyms are far more likely to come out right. It decodes the audio twice to keep punctuation, so it is slower than real time on a phone and works best for short notes. Exact and close spellings, sound-alike fixes and English filler cleanup still apply afterward.</string>
     <string name="custom_terms_support_unavailable">Parakeet applies dictionary spellings after recognition. It fixes exact and close spellings and, in English, words or phrases of up to three words that sound like a listed word. This can join ordinary words into a listed name, so “tail scale” becomes Tailscale. Names with letters and digits support exact matching; symbol names and other recognition errors need an exact correction. Sound-alike fixes and English filler cleanup work best with English selected in model language settings.</string>
     <string name="custom_terms_support_unknown">All models restore exact and close spellings afterward and fix English words that sound like a listed word; Whisper also uses the first terms as recognition hints. A word you list exactly is never changed into another listed word.</string>
     <string name="custom_terms_count">%1$d/%2$d preferred terms</string>

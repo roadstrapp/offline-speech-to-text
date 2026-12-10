@@ -522,7 +522,10 @@ public final class CustomTermsActivity extends AppCompatActivity {
                 getFilesDir(), new File(new File(getFilesDir(), "models"), active), descriptor)) {
             descriptor = null;
         }
-        if (descriptor == null || descriptor.prompt == ModelDescriptor.Capability.UNKNOWN) {
+        if (descriptor != null && ModelCatalog.GRANITE_4_1_2B_FILE.equals(descriptor.fileName)) {
+            whisperPromptActive = false;
+            supportText.setText(R.string.custom_terms_support_granite_2b);
+        } else if (descriptor == null || descriptor.prompt == ModelDescriptor.Capability.UNKNOWN) {
             whisperPromptActive = false;
             supportText.setText(R.string.custom_terms_support_unknown);
         } else if (descriptor.prompt == ModelDescriptor.Capability.SUPPORTED) {

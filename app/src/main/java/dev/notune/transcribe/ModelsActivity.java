@@ -458,6 +458,9 @@ public class ModelsActivity extends AppCompatActivity {
             if (ModelCatalog.GRANITE_5_FILE.equals(model.fileName)) {
                 guidance = getString(R.string.models_granite_guidance, guidance);
             }
+            if (ModelCatalog.GRANITE_4_1_2B_FILE.equals(model.fileName)) {
+                guidance = getString(R.string.models_granite_2b_guidance, guidance);
+            }
             ((TextView) row.findViewById(R.id.txt_download_model_guidance)).setText(guidance);
             row.findViewById(R.id.btn_download_details)
                     .setOnClickListener(v -> showModelDetails(model));
