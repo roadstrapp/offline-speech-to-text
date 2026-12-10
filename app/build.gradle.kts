@@ -31,8 +31,8 @@ android {
         applicationId = "app.offlinespeechtotext"
         minSdk = 26
         targetSdk = 36
-        versionCode = 76
-        versionName = "0.32.0"
+        versionCode = 77
+        versionName = "0.32.1"
         testInstrumentationRunner = "dev.notune.transcribe.AutoStopDeviceInstrumentation"
         buildConfigField("boolean", "HAS_BUNDLED_MODEL", includeBundledModel.toString())
         buildConfigField("boolean", "HAS_CLEANUP_PREVIEW", includeCleanupPreview.toString())
