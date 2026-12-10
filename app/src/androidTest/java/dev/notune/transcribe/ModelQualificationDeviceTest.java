@@ -98,6 +98,7 @@ final class ModelQualificationDeviceTest {
             fixture.download(model);
             fixture.select(name);
             fixture.report.put("transcription", fixture.transcribe());
+            if (ModelCatalog.GRANITE_4_1_2B_FILE.equals(name)) fixture.keywordRun();
             if (bilingual) fixture.bilingual(name);
             String referenceName = REFERENCE.equals(name) ? DefaultModelContract.FILE_NAME : REFERENCE;
             ModelDescriptor reference = ModelCatalog.findByFileName(referenceName);
@@ -117,6 +118,23 @@ final class ModelQualificationDeviceTest {
         }
         result.putString("model_qualification", fixture.report.toString());
         test.finish(code, result);
+    }
+
+    /** The 2B model hears preferred words as a keyword prompt and takes punctuation from a plain decode. */
+    private void keywordRun() throws Exception {
+        File terms = new File(directory, CustomTerms.FILE_NAME);
+        check(!terms.exists(), "preferred words must start empty");
+        try {
+            CustomTerms.write(directory, "Americans, Kennedy");
+            JSONObject run = transcribe();
+            String text = run.getString("text");
+            check(run.getDouble("word_error_rate") <= 0.15, "2B keyword run accuracy");
+            check(text.matches("(?s).*[.?!].*"), "2B keyword run lost sentence punctuation");
+            check(Character.isUpperCase(text.trim().charAt(0)), "2B keyword run lost the sentence capital");
+            report.put("transcription_with_terms", run);
+        } finally {
+            Files.deleteIfExists(terms.toPath());
+        }
     }
 
     private void bilingual(String name) throws Exception {
