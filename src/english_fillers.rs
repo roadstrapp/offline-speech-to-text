@@ -63,16 +63,21 @@ fn english_contraction(word: &str) -> bool {
 /// non-English output. Dictation is short, so the bar is evidence, not length.
 pub(crate) fn looks_english(text: &str) -> bool {
     let (mut words, mut english, mut other) = (0usize, 0usize, 0usize);
-    for word in text.split_whitespace() {
-        let word = word.trim_matches(|c: char| !(c.is_alphabetic() || c == '\''));
+    let mut sentence_start = true;
+    for raw in text.split_whitespace() {
+        let word = raw.trim_matches(|c: char| !(c.is_alphabetic() || c == '\''));
+        let starts_sentence = std::mem::replace(
+            &mut sentence_start,
+            raw.ends_with(['.', '?', '!']),
+        );
         if word.is_empty() {
             continue;
         }
         words += 1;
         let lower = word.to_lowercase();
-        if english_contraction(&lower)
-            || ENGLISH_MARKERS.contains(&lower.as_str())
-        {
+        // A capitalised word inside a sentence may be a name ("The Who"), not prose.
+        let name_like = !starts_sentence && word != "I" && word.chars().next().is_some_and(char::is_uppercase);
+        if !name_like && (english_contraction(&lower) || ENGLISH_MARKERS.contains(&lower.as_str())) {
             english += 1;
         } else if OTHER_LANGUAGE_MARKERS.contains(&lower.as_str()) {
             other += 1;

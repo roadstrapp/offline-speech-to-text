@@ -175,6 +175,13 @@ fn portuguese_article_is_preserved_even_when_language_is_unknown() {
 }
 
 #[test]
+fn english_names_inside_portuguese_do_not_unlock_english_cleanup() {
+    for text in ["O show do The Who dura aprox. duas horas.", "Quero um ingresso para The Who."] {
+        assert_eq!(transcript_cleanup::finish(text.to_string(), OutputLanguage::Unknown, None, None), text);
+    }
+}
+
+#[test]
 fn adjacent_fillers_do_not_recapitalize_an_explicit_correction() {
     let rules = personal_corrections::parse("brand => iOS").unwrap();
     assert_eq!(transcript_cleanup::finish("Uh um, brand works".to_string(),

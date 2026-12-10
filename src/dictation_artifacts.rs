@@ -6,10 +6,12 @@
 //! suspended hyphens such as "pre- and post-processing".
 use std::ops::Range;
 
-const SUSPENDED_HYPHEN_NEXT: &[&str] = &["and", "or", "to", "through", "und", "oder"];
+const SUSPENDED_HYPHEN_NEXT: &[&str] = &["and", "or", "nor", "but", "to", "through", "und", "oder"];
 const ABBREVIATIONS: &[&str] = &[
     "mr", "mrs", "ms", "dr", "prof", "st", "vs", "etc", "eg", "ie", "approx", "inc", "ltd", "fig",
-    "no", "vol", "dept", "est", "cf", "al", "jr", "sr",
+    "no", "vol", "dept", "est", "cf", "al", "jr", "sr", "aprox", "mon", "tue", "tues", "wed", "thu",
+    "thur", "thurs", "fri", "sat", "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct",
+    "nov", "dec", "min", "max", "avg", "ext", "tel", "ca", "ft", "lb", "oz", "approx", "misc",
 ];
 
 fn inside(ranges: &[Range<usize>], offset: usize) -> bool {
@@ -74,7 +76,11 @@ pub(crate) fn repair(text: String, protected: &[Range<usize>]) -> (String, Vec<R
             continue;
         }
         if byte == b'.' {
-            let start = out[..position].rfind(char::is_whitespace).map_or(0, |at| at + 1);
+            let start = out[..position]
+                .char_indices()
+                .rev()
+                .find(|(_, c)| c.is_whitespace())
+                .map_or(0, |(at, c)| at + c.len_utf8());
             let token = &out[start..position];
             let lower = token.trim_start_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
             if token.chars().count() <= 1
@@ -101,6 +107,13 @@ mod tests {
 
     fn fixed(text: &str) -> String {
         repair(text.to_string(), &[]).0
+    }
+
+    #[test]
+    fn handles_unicode_space_and_abbreviations_and_suspended_hyphens() {
+        assert_eq!(fixed("I saw\u{00a0}it. then left."), "I saw\u{00a0}it. Then left.");
+        assert_eq!(fixed("We can meet on Mon. or Tue. or later."), "We can meet on Mon. or Tue. or later.");
+        assert_eq!(fixed("We need neither pre- nor post-processing."), "We need neither pre- nor post-processing.");
     }
 
     #[test]
