@@ -18,9 +18,49 @@ fn key(word: &str) -> String {
     word.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
-/// True when the text already carries sentence punctuation worth keeping.
+/// Marks that may be copied from the plain decode; symbols that belong to a word
+/// ("C++", "#tag", "50%") are never taken from or replaced by it.
+fn is_transferable_mark(c: char) -> bool {
+    matches!(c, '.' | ',' | '?' | '!' | ';' | ':' | '…' | '。' | '？' | '！' | '、' | '，')
+}
+
+fn transferable(marks: &str) -> String {
+    marks.chars().filter(|c| is_transferable_mark(*c)).collect()
+}
+
+fn is_cjk_mark(c: char) -> bool {
+    matches!(c, '。' | '？' | '！')
+}
+
+/// True when the text already carries sentence punctuation worth keeping. A period inside
+/// a token ("2.1", "example.com") is part of the word, not a sentence mark.
 pub(crate) fn has_sentence_punctuation(text: &str) -> bool {
-    text.chars().any(is_sentence_mark)
+    text.chars().any(is_cjk_mark)
+        || text.split_whitespace().any(|word| split_marks(word).2.chars().any(is_sentence_mark))
+}
+
+/// Joins tokens made only of marks (a lone dash, an ellipsis) onto the neighbouring word so
+/// they do not take part in the word alignment. None when no word remains.
+fn attach_loose_marks(raw: &[&str]) -> Option<Vec<String>> {
+    let mut words: Vec<String> = Vec::new();
+    let mut pending = String::new();
+    for token in raw {
+        if token.chars().any(char::is_alphanumeric) {
+            words.push(format!("{pending}{token}"));
+            pending.clear();
+        } else if let Some(last) = words.last_mut() {
+            last.push_str(token);
+        } else {
+            pending.push_str(token);
+        }
+    }
+    if words.is_empty() { None } else { Some(words) }
+}
+
+/// The word's own trailing symbols ("++", "%") followed by the plain decode's punctuation.
+fn merge_tail(own_tail: &str, plain_tail: &str) -> String {
+    let symbols: String = own_tail.chars().filter(|c| !is_transferable_mark(*c)).collect();
+    format!("{symbols}{}", transferable(plain_tail))
 }
 
 /// Splits a whitespace token into (leading marks, core, trailing marks).
@@ -131,17 +171,18 @@ pub(crate) fn transfer(keywords_text: &str, plain_text: &str) -> String {
     if has_sentence_punctuation(keywords_text) {
         return keywords_text.to_string();
     }
-    let a_raw: Vec<&str> = keywords_text.split_whitespace().collect();
-    let b_raw: Vec<&str> = plain_text.split_whitespace().collect();
+    let a_loose: Vec<&str> = keywords_text.split_whitespace().collect();
+    let b_loose: Vec<&str> = plain_text.split_whitespace().collect();
+    let (Some(a_words), Some(b_words)) = (attach_loose_marks(&a_loose), attach_loose_marks(&b_loose)) else {
+        return keywords_text.to_string();
+    };
+    let a_raw: Vec<&str> = a_words.iter().map(String::as_str).collect();
+    let b_raw: Vec<&str> = b_words.iter().map(String::as_str).collect();
     if a_raw.len() < 3 || b_raw.len() < 3 {
         return keywords_text.to_string();
     }
     let a_keys: Vec<String> = a_raw.iter().map(|w| key(w)).collect();
     let b_keys: Vec<String> = b_raw.iter().map(|w| key(w)).collect();
-    // Tokens without letters or digits carry no word to line up.
-    if a_keys.iter().any(|k| k.is_empty()) || b_keys.iter().any(|k| k.is_empty()) {
-        return keywords_text.to_string();
-    }
     let chunks = align(&a_keys, &b_keys);
     let matched: usize = chunks.iter().filter(|c| c.exact).map(|c| c.a.len()).sum();
     if (matched as f32) < MIN_MATCHED_SHARE * a_raw.len() as f32 {
@@ -157,12 +198,14 @@ pub(crate) fn transfer(keywords_text: &str, plain_text: &str) -> String {
         let last_b = split_marks(b_raw[chunk.b.end - 1]);
         if chunk.a.is_empty() {
             // Words the plain decode has and the keyword decode lacks: keep their closing mark.
-            if !last_b.2.is_empty() && chunk.a.start > 0 {
+            let closing = transferable(last_b.2);
+            if !closing.is_empty() && chunk.a.start > 0 {
                 let previous = words[chunk.a.start - 1].clone();
                 let (lead, core, tail) = split_marks(&previous);
-                let closes = last_b.2.chars().any(is_sentence_mark);
-                if tail.is_empty() || (closes && !tail.chars().any(is_sentence_mark)) {
-                    words[chunk.a.start - 1] = format!("{lead}{core}{}", last_b.2);
+                let closes = closing.chars().any(is_sentence_mark);
+                let own = transferable(tail);
+                if own.is_empty() || (closes && !own.chars().any(is_sentence_mark)) {
+                    words[chunk.a.start - 1] = format!("{lead}{core}{}", merge_tail(tail, last_b.2));
                 }
             }
             continue;
@@ -185,11 +228,13 @@ pub(crate) fn transfer(keywords_text: &str, plain_text: &str) -> String {
                 head = capitalise(core);
             }
         }
-        words[start] = format!("{}{}{}", first_b.0, head, split_marks(&first).2);
-        if chunk.exact || end > start || !last_b.2.is_empty() {
+        let (own_lead, _, own_tail) = split_marks(&first);
+        let lead = if own_lead.is_empty() { first_b.0 } else { own_lead };
+        words[start] = format!("{lead}{head}{own_tail}");
+        if chunk.exact || end > start || !transferable(last_b.2).is_empty() {
             let last = words[end].clone();
-            let (lead, core, _) = split_marks(&last);
-            words[end] = format!("{lead}{core}{}", last_b.2);
+            let (lead, core, tail) = split_marks(&last);
+            words[end] = format!("{lead}{core}{}", merge_tail(tail, last_b.2));
         }
     }
     // A word that follows a sentence mark starts a sentence.
@@ -263,5 +308,35 @@ mod tests {
         let keywords = "please send the build to Amber today";
         let plain = "Please send the build to Amber today, okay.";
         assert_eq!(transfer(keywords, plain), "Please send the build to Amber today.");
+    }
+
+    #[test]
+    fn symbols_that_belong_to_a_listed_word_survive() {
+        assert_eq!(
+            transfer("i write C++ code and #rust tags daily", "I write C code and rust tags daily."),
+            "I write C++ code and #rust tags daily."
+        );
+        assert_eq!(
+            transfer("we reached 50% growth in C# usage today", "We reached 50 growth in C usage today."),
+            "We reached 50% growth in C# usage today."
+        );
+    }
+
+    #[test]
+    fn periods_inside_words_are_not_sentence_marks() {
+        assert!(!has_sentence_punctuation("set version 2.1 on example.com now"));
+        assert!(has_sentence_punctuation("set version 2.1 on example.com."));
+        assert_eq!(
+            transfer("set version 2.1 on the server now", "Set version 2.1 on the server now."),
+            "Set version 2.1 on the server now."
+        );
+    }
+
+    #[test]
+    fn a_lone_dash_does_not_discard_the_plain_decode() {
+        assert_eq!(
+            transfer("we can try again tomorrow", "We can try \u{2014} again tomorrow."),
+            "We can try again tomorrow."
+        );
     }
 }
