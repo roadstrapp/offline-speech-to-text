@@ -317,6 +317,13 @@ class ReleaseConfigurationTest(unittest.TestCase):
         self.assertNotIn("cancelNative", caller_branch)
         self.assertIn("if (callback != mic.callback) return;", wrapper)
         self.assertIn("slot.callback == callback && slot.generation == generation", wrapper)
+        # Terminal delivery releases the slot before Binder IPC so immediate follow-ups never race it.
+        results_body = wrapper[wrapper.index("private void deliverResults"):
+                               wrapper.index("private void deliverError")]
+        self.assertLess(results_body.index("detach(slot)"), results_body.index("cb.results(bundle)"))
+        error_body = wrapper[wrapper.index("private void deliverError(Slot slot, Callback cb, int errorCode, RecognitionFailure.Reason"):
+                             wrapper.index("public void onStatusUpdate")]
+        self.assertLess(error_body.index("detach(slot)"), error_body.index("cb.error(errorCode)"))
 
     def test_capture_and_live_subtitle_power_hot_paths_are_bounded(self):
         popup = (ROOT / "app/src/main/java/dev/notune/transcribe/RecognizeActivity.java").read_text()

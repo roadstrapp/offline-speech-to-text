@@ -292,13 +292,21 @@ public class VoiceRecognitionService extends RecognitionService {
         return new NativeCallbacks(slot, callback);
     }
 
-    /** Empties {@code slot}; late native callbacks for its old request are dropped. */
-    private void retire(Slot slot, String reason) {
+    /** Releases {@code slot} immediately and returns its troubleshooting session to finish. */
+    private TroubleshootingSession detach(Slot slot) {
         ++slot.generation;
         slot.callback = null;
         slot.uid = -1;
-        finishTroubleshooting(slot, reason);
+        TroubleshootingSession session = slot.troubleshooting;
+        slot.troubleshooting = null;
         if (slot == file) cancelFileRequest();
+        return session;
+    }
+
+    /** Empties {@code slot}; late native callbacks for its old request are dropped. */
+    private void retire(Slot slot, String reason) {
+        TroubleshootingSession session = detach(slot);
+        if (session != null) session.finish(reason);
     }
 
     private static void closeQuietly(ParcelFileDescriptor descriptor) {
@@ -720,6 +728,9 @@ public class VoiceRecognitionService extends RecognitionService {
     }
 
     private void deliverResults(Slot slot, Callback cb, String text) {
+        // Release the slot before Binder IPC and diagnostic I/O so an immediate follow-up
+        // request from the caller can never observe a stale busy slot.
+        TroubleshootingSession troubleshooting = detach(slot);
         ArrayList<String> hypotheses = new ArrayList<>();
         hypotheses.add(text);
         Bundle bundle = new Bundle();
@@ -730,7 +741,7 @@ public class VoiceRecognitionService extends RecognitionService {
         String reason = delivered ? "delivered" : "callback_failed";
         Log.i(TAG, "service " + slot.route + ": results " + reason);
         DiagnosticLog.event(getFilesDir(), "callback_delivery", "process=service,reason=" + reason);
-        retire(slot, reason);
+        if (troubleshooting != null) troubleshooting.finish(reason);
     }
 
     private void deliverError(Slot slot, Callback cb, int errorCode) {
@@ -739,11 +750,13 @@ public class VoiceRecognitionService extends RecognitionService {
 
     /** Sends the framework code and records the finer reason the caller may query afterwards. */
     private void deliverError(Slot slot, Callback cb, int errorCode, RecognitionFailure.Reason reason) {
-        FailureReasonProvider.record(callingUid(cb), reason);
+        int uid = callingUid(cb);
+        TroubleshootingSession troubleshooting = detach(slot);
+        FailureReasonProvider.record(uid, reason);
         Log.i(TAG, "service " + slot.route + ": error " + errorCode + " (" + reason.wire + ")");
         DiagnosticLog.recognizerError(getFilesDir(), errorCode);
         try { cb.error(errorCode); } catch (RemoteException ignored) {}
-        retire(slot, "error");
+        if (troubleshooting != null) troubleshooting.finish("error");
     }
 
     /** Invoked by the shared engine loader during model warm-up; UI-less here. */
@@ -794,12 +807,6 @@ public class VoiceRecognitionService extends RecognitionService {
     private void onPipelineMetrics(Slot slot, long sessionId, long prepareMs, long decodeMs, long postprocessMs, long stopWaitMs, int windows, int family, int warm) {
         TroubleshootingSession session = slot.troubleshooting;
         if (session != null && session.id() == sessionId) session.pipeline(prepareMs, decodeMs, postprocessMs, stopWaitMs, windows, family, warm);
-    }
-
-    private static void finishTroubleshooting(Slot slot, String reason) {
-        TroubleshootingSession session = slot.troubleshooting;
-        slot.troubleshooting = null;
-        if (session != null) session.finish(reason);
     }
 
     /** Fixed numeric native outcome; never implies that empty recognition was silent audio. */
