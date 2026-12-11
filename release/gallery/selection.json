@@ -1,5 +1,5 @@
 {
-  "release": "0.32.1",
+  "release": "0.32.2",
   "images": [
     {
       "screen": "installed-models",
@@ -11,19 +11,19 @@
       "screen": "dictionary-words",
       "image": "images/preferred-words.png",
       "caption": "Save preferred spellings as you edit.",
-      "sha256": "72cf568cbc00e223ce68be6b585838b135d0c0817ab9d1e68b55fd9707f26387"
+      "sha256": "9f60373eb5dbf165e97cb9b4eb3ddcef7331f4b740730e3360b1e1c2e5371a29"
     },
     {
       "screen": "personal-corrections",
       "image": "images/corrections-list.png",
       "caption": "Group recurring mishearings under one correct spelling.",
-      "sha256": "77198fba7a7658a9ad95f3e30aab829a01953be11699df9e9befba354b49fb2c"
+      "sha256": "31edadb235b50fa5b6a6af92a4ded0dd6a411f17837d15413a9808877bd71ad5"
     },
     {
       "screen": "personal-correction-editor",
       "image": "images/correction-editor.png",
       "caption": "Put each mishearing on its own line.",
-      "sha256": "6069f5b6dc626e46282b13d9d71012662ef0fc80ccb01d1f866a0db9d0183405"
+      "sha256": "a1d79be53d4b173296ae25b1b115b70ce585d32e50bd59f9edb959d1f30947ce"
     }
   ]
 }
