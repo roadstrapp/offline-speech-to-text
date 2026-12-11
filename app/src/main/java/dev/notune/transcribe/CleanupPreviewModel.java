@@ -34,7 +34,16 @@ final class CleanupPreviewModel {
             folder = dir;
             loaded = true;
         }
-        return cleanNative(folder.getAbsolutePath(), text, parakeet);
+        return cleanNative(folder.getAbsolutePath(), text, parakeet, loadProtectedTerms(context));
+    }
+
+    private static String loadProtectedTerms(Context context) {
+        try {
+            CustomTerms.Parsed parsed = CustomTerms.read(context.getFilesDir());
+            return parsed.storedText == null ? "" : parsed.storedText;
+        } catch (IOException | CustomTerms.InvalidTermsException ignored) {
+            return "";
+        }
     }
 
     private static void install(Context context, File dir, int i) throws Exception {
@@ -82,5 +91,5 @@ final class CleanupPreviewModel {
     }
 
     private static native void releaseNative();
-    private static native String cleanNative(String modelDir, String text, boolean parakeet);
+    private static native String cleanNative(String modelDir, String text, boolean parakeet, String protectedTerms);
 }

@@ -432,3 +432,18 @@ fn caller_function_word_case_typos_and_lowercase_aliases_preserve_source_case() 
     assert_eq!(apply("En pub is my key", &["npub"]), "npub is my key");
     assert_eq!(request("use github and ios", &["GitHub", "iOS"]), "use GitHub and iOS");
 }
+
+#[test]
+fn ordinary_english_words_with_different_sounds_are_not_rewritten_by_one_edit_guesses() {
+    assert_eq!(
+        apply("awakened through yoga postures and green pastures", &["Postgres"]),
+        "awakened through yoga postures and green pastures"
+    );
+    assert_eq!(
+        apply("planes and trains arrived on time", &["Places", "Traits"]),
+        "planes and trains arrived on time"
+    );
+    // Phonetically identical spellings and non-dictionary mishears still match.
+    assert_eq!(apply("tail scale", &["Scalle"]), "tail Scalle");
+    assert_eq!(apply("postgrs and postgres", &["Postgres"]), "Postgres and Postgres");
+}

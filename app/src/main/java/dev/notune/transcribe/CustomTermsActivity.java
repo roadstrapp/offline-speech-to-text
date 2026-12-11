@@ -38,6 +38,8 @@ import java.util.List;
 
 /** Compact editor for model-aware hints and all-model exact corrections. */
 public final class CustomTermsActivity extends AppCompatActivity {
+    static final String EXTRA_OPEN_CORRECTIONS = "dev.notune.transcribe.OPEN_CORRECTIONS";
+    static final String EXTRA_HEARD_PREFILL = "dev.notune.transcribe.HEARD_PREFILL";
     private static final long WORDS_SAVE_DELAY_MS = 350;
 
     private final Handler wordsHandler = new Handler(Looper.getMainLooper());
@@ -113,10 +115,24 @@ public final class CustomTermsActivity extends AppCompatActivity {
         header.findViewById(R.id.dictionary_corrections_info)
                 .setOnClickListener(view -> showSectionInfo());
         showSection(savedInstanceState == null ? 0 : savedInstanceState.getInt("dictionary_section", 0));
+        boolean openCorrections = savedInstanceState == null
+                && getIntent() != null
+                && getIntent().getBooleanExtra(EXTRA_OPEN_CORRECTIONS, false);
+        if (openCorrections) {
+            showSection(1);
+        }
         if (savedInstanceState != null && savedInstanceState.getBoolean("dictionary_draft_open")) {
             showCorrectionEditor(savedInstanceState.getInt("dictionary_draft_index", -1),
                     savedInstanceState.getString("dictionary_draft_heard", ""),
                     savedInstanceState.getString("dictionary_draft_written", ""));
+        } else if (openCorrections && !correctionsLoadFailed) {
+            String prefill = getIntent().getStringExtra(EXTRA_HEARD_PREFILL);
+            if (prefill == null) prefill = "";
+            prefill = prefill.trim().replaceAll("\\s+", " ");
+            if (prefill.codePointCount(0, prefill.length()) > PersonalCorrections.MAX_SIDE_CODE_POINTS) {
+                prefill = "";
+            }
+            showCorrectionEditor(-1, prefill, "");
         }
         correctionsEnabledSwitch.setOnCheckedChangeListener((button, checked) -> {
             if (updatingCorrectionsSwitch) return;

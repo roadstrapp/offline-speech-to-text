@@ -452,6 +452,7 @@
     <string name="cleanup_preview_error">Cleanup unavailable. Your original text is unchanged.</string>
     <string name="cleanup_preview_too_long">Use at most %1$d characters for this experiment.</string>
     <string name="cleanup_preview_elapsed">Completed in %1$d ms (including startup, if needed)</string>
-    <string name="cleanup_preview_asr">Parakeet input (turn off for other speech models)</string>
+    <string name="cleanup_preview_asr">Unpunctuated input (Parakeet; turn off for Granite or Whisper)</string>
+    <string name="cleanup_preview_add_correction">Add correction to Dictionary</string>
     <string name="cleanup_preview_copied">Suggestion copied</string>
 </resources>

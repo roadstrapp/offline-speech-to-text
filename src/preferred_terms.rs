@@ -321,6 +321,19 @@ fn apply_inner<'a>(
             {
                 continue;
             }
+            // An ordinary English word that happens to be one edit from a listed
+            // name ("postures" vs "Postgres") must sound the same before being
+            // rewritten; distinct consonant skeletons stay literal.
+            if sound_alike::is_common_word(&lower) {
+                let heard_key = sound_alike::fold(&lower).map(|f| sound_alike::key(&f));
+                let term_key = sound_alike::fold(&word.folded_str).map(|f| sound_alike::key(&f));
+                if !matches!(
+                    (heard_key, term_key),
+                    (Some(a), Some(b)) if sound_alike::keys_match(a.as_bytes(), b.as_bytes())
+                ) {
+                    continue;
+                }
+            }
             fuzzy.push(Candidate { range: start..offset, written: guess_written });
         }
         // A guessed spelling must be a whole word: letters joined to a

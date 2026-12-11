@@ -852,4 +852,8 @@ fn known_mishears_of_a_listed_name_are_restored_only_when_it_is_listed() {
     assert_eq!(fin("Zapster and Enberost need it", &["Amber", "Zapstore"]), "Zapstore and Amber need it");
     assert_eq!(fin("The white mice escaped", &["Amber"]), "The white mice escaped");
     assert_eq!(fin("Whemice", &["Marmot"]), "Whemice");
+    assert_eq!(
+        fin("awakened through yoga postures, breathing exercises", &["Postgres"]),
+        "awakened through yoga postures, breathing exercises"
+    );
 }

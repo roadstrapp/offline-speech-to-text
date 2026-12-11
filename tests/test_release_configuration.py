@@ -852,9 +852,9 @@ class ReleaseConfigurationTest(unittest.TestCase):
         self.assertIn("tryLock()", downloader)
         self.assertIn("setRequestProperty(\"Range\"", downloader)
         self.assertIn("setRequestProperty(\"If-Range\"", downloader)
-        # Three Parakeet entries, Granite Speech 5, the generic pinned() builder, and the
-        # auxiliary language detector.
-        self.assertEqual(6, catalog.count("ModelDescriptor.Provenance.EXACT_PINNED"))
+        # Three Parakeet entries, Granite Speech 5, Granite Speech 4.1 2B, the generic pinned()
+        # builder, and the auxiliary language detector.
+        self.assertEqual(7, catalog.count("ModelDescriptor.Provenance.EXACT_PINNED"))
         self.assertIn("SenseVoice", catalog)
         self.assertIn("Whisper", catalog)
         self.assertIn("parakeet-tdt-1.1b", catalog)

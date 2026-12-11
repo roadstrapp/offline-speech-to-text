@@ -24,13 +24,26 @@ pub extern "system" fn Java_dev_notune_transcribe_CleanupPreviewModel_cleanNativ
     folder: JString<'_>,
     text: JString<'_>,
     parakeet: jboolean,
+    protected_terms: JString<'_>,
 ) -> jstring {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Option<String> {
         let folder: String = env.get_string(&folder).ok()?.into();
         let text: String = env.get_string(&text).ok()?.into();
+        let protected_raw: String = if protected_terms.is_null() {
+            String::new()
+        } else {
+            env.get_string(&protected_terms).ok()?.into()
+        };
         if text.is_empty() || text.len() > 32_768 {
             return None;
         }
+        let terms: Vec<String> = protected_raw
+            .lines()
+            .map(str::trim)
+            .filter(|t| !t.is_empty() && t.chars().count() <= 80)
+            .take(128)
+            .map(str::to_owned)
+            .collect();
         let deadline = Instant::now() + Duration::from_secs(15);
         let mut slot = model_slot();
         if slot.is_none() {
@@ -43,7 +56,7 @@ pub extern "system" fn Java_dev_notune_transcribe_CleanupPreviewModel_cleanNativ
             Asr::Qwen3
         };
         let output = model
-            .cleanup_conservative(&text, asr, false, &[], Some(deadline))
+            .cleanup_conservative(&text, asr, false, &terms, Some(deadline))
             .ok()?;
         if Instant::now() >= deadline {
             return None;

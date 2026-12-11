@@ -128,6 +128,26 @@ public final class ModelCatalog {
             false, ModelDescriptor.Capability.UNKNOWN);
 
     /**
+     * IBM Granite Speech 4.1 2B (Q4_K_M), multilingual speech-LLM supporting native
+     * keyword-list biasing. Automatically handles its six languages without a language hint.
+     */
+    private static final ModelDescriptor GRANITE_4_1_2B = new ModelDescriptor(
+            "granite-speech-4-1-2b-q4-k-m-gguf", "Granite speech 4.1 2b · Q4", "Granite",
+            RUNTIME, GRANITE_4_1_2B_FILE, 1602904800L,
+            "3171de08a99315481f0eac1979cbc0684911631d59907b2fe1e189dbcdce135f",
+            "https://huggingface.co/handy-computer/granite-speech-4.1-2b-gguf/resolve/"
+                    + "8636dae5eebb011a3d9b56215944ed0925a0d035/" + GRANITE_4_1_2B_FILE + "?download=true",
+            "https://huggingface.co/handy-computer/granite-speech-4.1-2b-gguf",
+            "Apache-2.0", "https://www.apache.org/licenses/LICENSE-2.0",
+            Collections.singleton("arm64-v8a"), false, false,
+            new LinkedHashSet<>(Arrays.asList("en", "fr", "de", "es", "pt", "ja")),
+            ModelDescriptor.Capability.SUPPORTED, ModelDescriptor.Capability.SUPPORTED,
+            ModelDescriptor.Capability.UNSUPPORTED, ModelDescriptor.Capability.UNSUPPORTED,
+            Math.max(1024L * MIB, 1602904800L * 2L + 512L * MIB), 1602904800L + 64L * MIB,
+            ModelDescriptor.Provenance.EXACT_PINNED,
+            false, ModelDescriptor.Capability.UNKNOWN);
+
+    /**
      * Picks which of the user's languages is being spoken (VoxLingua107 ECAPA-TDNN, 107
      * languages). Auxiliary: downloaded on request, kept out of the speech-model list.
      */
@@ -172,7 +192,7 @@ public final class ModelCatalog {
         add(models, "GigaAM", "gigaam-v3-rnnt-gguf", "93cba3cdf21d66ca7a746718c849419c2946d6bb", "gigaam-v3-rnnt-Q4_K_M.gguf", 183246752L, "33b09558330ccfdc5c156e6d6b57c89759a0ac3b653bcdfcd5f1e13f20fc1e76");
         models.add(GRANITE_5);
         add(models, "Granite", "granite-4.0-1b-speech-gguf", "9f243e662e448e8bcc64c3b1195413e106002334", "granite-4.0-1b-speech-Q4_K_M.gguf", 1602904800L, "eacd9bc06063a3fdb6bf904a2a82c2646d504922c6e4e5eb1988d61e780884d1");
-        add(models, "Granite", "granite-speech-4.1-2b-gguf", "8636dae5eebb011a3d9b56215944ed0925a0d035", "granite-speech-4.1-2b-Q4_K_M.gguf", 1602904800L, "3171de08a99315481f0eac1979cbc0684911631d59907b2fe1e189dbcdce135f");
+        models.add(GRANITE_4_1_2B);
         add(models, "Granite", "granite-speech-4.1-2b-nar-gguf", "97fd42ae95532f13f119f78e048f46b5f5f1eee3", "granite-speech-4.1-2b-nar-Q4_K_M.gguf", 1560008832L, "68537a51d4d6d5a6be6e50f735a08af16646afba70fe8ab80dfe60ba7623325f");
         add(models, "Granite", "granite-speech-4.1-2b-plus-gguf", "fc98d5c650f77eaa6210f0d70aac73c3c567f38c", "granite-speech-4.1-2b-plus-Q4_K_M.gguf", 1489663424L, "5d52b6bb9bc2b504120448b4da61aeb383da3c1bcfe88b22c6ed667f2520206f");
         add(models, "MedASR", "medasr-gguf", "f17cb2ed8e1fe7943a3108b2fa43b289893b4427", "medasr-Q4_K_M.gguf", 83082432L, "b23b52db7e1e17a5a21c24f3b78add04e1055bbe026b7c7196324c34ab6f3e2f");

@@ -54,6 +54,7 @@ public final class CleanupPreviewActivity extends AppCompatActivity {
         run = findViewById(R.id.cleanup_run);
         copy = findViewById(R.id.cleanup_copy);
         parakeet = findViewById(R.id.cleanup_parakeet);
+        findViewById(R.id.cleanup_add_correction).setOnClickListener(v -> openCorrectionEditor());
         record.setOnClickListener(v -> dictate());
         run.setOnClickListener(v -> clean());
         copy.setOnClickListener(v -> {
@@ -88,6 +89,26 @@ public final class CleanupPreviewActivity extends AppCompatActivity {
         result.setText("");
         status.setText("");
         copy.setEnabled(false);
+    }
+
+    private void openCorrectionEditor() {
+        String selected = selectedText(input);
+        if (selected.isEmpty()) selected = selectedText(result);
+        Intent intent = new Intent(this, CustomTermsActivity.class)
+                .putExtra(CustomTermsActivity.EXTRA_OPEN_CORRECTIONS, true)
+                .putExtra(CustomTermsActivity.EXTRA_HEARD_PREFILL, selected);
+        startActivity(intent);
+    }
+
+    private static String selectedText(TextView view) {
+        if (view == null) return "";
+        int start = view.getSelectionStart();
+        int end = view.getSelectionEnd();
+        CharSequence value = view.getText();
+        if (value == null || start < 0 || end < 0 || start == end) return "";
+        int from = Math.min(start, end);
+        int to = Math.max(start, end);
+        return value.subSequence(from, to).toString().trim();
     }
 
     private void dictate() {

@@ -98,7 +98,10 @@ final class ModelQualificationDeviceTest {
             fixture.download(model);
             fixture.select(name);
             fixture.report.put("transcription", fixture.transcribe());
-            if (ModelCatalog.GRANITE_4_1_2B_FILE.equals(name)) fixture.keywordRun();
+            if (ModelCatalog.GRANITE_4_1_2B_FILE.equals(name)) {
+                fixture.keywordRun();
+                fixture.granite2bLanguageAndTranslateRun(name);
+            }
             if (bilingual) fixture.bilingual(name);
             String referenceName = REFERENCE.equals(name) ? DefaultModelContract.FILE_NAME : REFERENCE;
             ModelDescriptor reference = ModelCatalog.findByFileName(referenceName);
@@ -125,7 +128,7 @@ final class ModelQualificationDeviceTest {
         File terms = new File(directory, CustomTerms.FILE_NAME);
         byte[] original = terms.isFile() ? Files.readAllBytes(terms.toPath()) : null;
         try {
-            CustomTerms.write(directory, "Americans, Kennedy, Marmot, Zapstore, Amber");
+            CustomTerms.write(directory, "Americans\nKennedy\nMarmot\nZapstore\nAmber");
             JSONObject run = transcribe();
             String text = run.getString("text");
             check(run.getDouble("word_error_rate") <= 0.15, "2B keyword run accuracy");
@@ -135,6 +138,48 @@ final class ModelQualificationDeviceTest {
         } finally {
             if (original == null) Files.deleteIfExists(terms.toPath());
             else Files.write(terms.toPath(), original);
+        }
+    }
+
+    /** Granite 4.1 2B accepts a multi-language list without a detector and works with Translate on. */
+    private void granite2bLanguageAndTranslateRun(String name) throws Exception {
+        File langFile = new File(directory, "model_language");
+        File translateFile = new File(directory, "model_translate");
+        File spokenFile = new File(directory, SpokenLanguages.LIST_FILE);
+        byte[] origLang = langFile.isFile() ? Files.readAllBytes(langFile.toPath()) : null;
+        byte[] origTranslate = translateFile.isFile() ? Files.readAllBytes(translateFile.toPath()) : null;
+        byte[] origSpoken = spokenFile.isFile() ? Files.readAllBytes(spokenFile.toPath()) : null;
+        try {
+            SpokenLanguages.write(directory, java.util.Arrays.asList("en", "de"));
+            select(name);
+            JSONObject multi = transcribe();
+            check(multi.getDouble("word_error_rate") <= 0.15, "2B multilingual list accuracy");
+            report.put("transcription_multilingual_list", multi);
+
+            Files.deleteIfExists(spokenFile.toPath());
+            Files.write(langFile.toPath(), "en".getBytes(StandardCharsets.UTF_8));
+            Files.write(translateFile.toPath(), "1".getBytes(StandardCharsets.UTF_8));
+            select(name);
+            String[] translateStatus = new String[1];
+            test.runOnMainSync(() -> translateStatus[0] =
+                    ((TextView) models.findViewById(R.id.txt_model_status)).getText().toString());
+            String translateConfig = loadedConfiguration();
+            check("Ready".equals(translateStatus[0]),
+                    "2B translate fell back to transcription: " + translateStatus[0]);
+            check(translateConfig != null && translateConfig.contains(";task=translate;target=en;"),
+                    "2B translate configuration missing task=translate;target=en: " + translateConfig);
+            JSONObject translated = transcribe();
+            String translatedText = translated.getString("text").trim();
+            check(!translatedText.isEmpty(), "2B translate run empty");
+            check(translated.getDouble("word_error_rate") <= 0.25, "2B translate run accuracy");
+            report.put("transcription_translate_en", translated);
+        } finally {
+            if (origLang == null) Files.deleteIfExists(langFile.toPath());
+            else Files.write(langFile.toPath(), origLang);
+            if (origTranslate == null) Files.deleteIfExists(translateFile.toPath());
+            else Files.write(translateFile.toPath(), origTranslate);
+            if (origSpoken == null) Files.deleteIfExists(spokenFile.toPath());
+            else Files.write(spokenFile.toPath(), origSpoken);
         }
     }
 

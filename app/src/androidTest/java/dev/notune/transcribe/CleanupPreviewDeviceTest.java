@@ -188,6 +188,19 @@ final class CleanupPreviewDeviceTest {
             });
             report.put("screen_edit_invalidated_result", cleared[0]);
             check(failures, cleared[0], "editing original did not invalidate suggestion");
+            File termsFile = new File(test.getTargetContext().getFilesDir(), CustomTerms.FILE_NAME);
+            byte[] savedTerms = termsFile.isFile()
+                    ? java.nio.file.Files.readAllBytes(termsFile.toPath()) : null;
+            try {
+                CustomTerms.write(test.getTargetContext().getFilesDir(), "uh");
+                String protectedOut = CleanupPreviewModel.clean(test.getTargetContext(), CANARY, false);
+                report.put("protected_term_output", protectedOut);
+                check(failures, protectedOut != null && protectedOut.contains("uh"),
+                        "saved preferred word was deleted by cleanup preview");
+            } finally {
+                if (savedTerms == null) java.nio.file.Files.deleteIfExists(termsFile.toPath());
+                else java.nio.file.Files.write(termsFile.toPath(), savedTerms);
+            }
         } finally {
             test.runOnMainSync(activity::finish);
             test.waitForIdleSync();

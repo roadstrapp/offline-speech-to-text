@@ -45,5 +45,9 @@
             style="@style/Widget.Material3.Button.OutlinedButton" android:layout_width="match_parent"
             android:layout_height="wrap_content" android:minHeight="48dp" app:cornerRadius="4dp"
             android:enabled="false" android:text="@string/cleanup_preview_copy" />
+        <com.google.android.material.button.MaterialButton android:id="@+id/cleanup_add_correction"
+            style="@style/Widget.Material3.Button.OutlinedButton" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:minHeight="48dp" app:cornerRadius="4dp"
+            android:text="@string/cleanup_preview_add_correction" />
     </LinearLayout>
 </ScrollView>

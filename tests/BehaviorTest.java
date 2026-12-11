@@ -146,8 +146,16 @@ public final class BehaviorTest {
         assertEquals(true, curated.contains(ultra.fileName) && ultra.supportsLanguage("")
                         && ultra.supportsLanguage("en") && ultra.supportsLanguage("de"),
                 "Ultra remains usable in Auto and covers both tested languages");
-        assertEquals(true, curated.contains(ModelCatalog.GRANITE_4_1_2B_FILE),
-                "Granite 4.1 2B is offered for preferred-word biasing");
+        ModelDescriptor granite2b = ModelCatalog.findByFileName(ModelCatalog.GRANITE_4_1_2B_FILE);
+        assertEquals(true, curated.contains(granite2b.fileName)
+                        && granite2b.supportsLanguage("")
+                        && granite2b.supportsLanguage("en") && granite2b.supportsLanguage("de-DE")
+                        && granite2b.supportsLanguage("ja") && !granite2b.supportsLanguage("nl")
+                        && "Apache-2.0".equals(granite2b.licenseId)
+                        && granite2b.translation == ModelDescriptor.Capability.SUPPORTED
+                        && granite2b.languageDetection == ModelDescriptor.Capability.SUPPORTED
+                        && granite2b.languageChoice == ModelDescriptor.Capability.UNKNOWN,
+                "Granite 4.1 2B is offered with accurate languages, license and capabilities");
         ModelDescriptor granite = ModelCatalog.findByFileName(ModelCatalog.GRANITE_5_FILE);
         assertEquals(true, curated.contains(granite.fileName) && granite.supportsLanguage("")
                         && granite.supportsLanguage("de-DE") && granite.supportsLanguage("ja")

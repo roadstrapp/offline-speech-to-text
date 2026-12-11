@@ -250,6 +250,7 @@ pub struct Engine {
     /// Present when the user speaks several languages and the language-ID model is installed.
     detector: Option<LanguageDetector>,
     task: transcribe_cpp::Task,
+    target_language: Option<String>,
     english_only_model: bool,
     translates_to_english: bool,
     /// Family-specific decode options attached to every run; `None` for
@@ -258,6 +259,8 @@ pub struct Engine {
     supports_initial_prompt: bool,
     /// Whether runs take preferred words as phrase-boosting terms.
     supports_vocabulary: bool,
+    /// Granite speech-LLM family (`granite_speech`) puts keywords in its LLM prompt.
+    is_granite_llm: bool,
     /// Granite Speech 5 writes `<|nospeech|>` into its text for silence.
     writes_control_markers: bool,
     /// The keyword-biased decode of this model drops sentence punctuation, so it is paired
@@ -295,14 +298,19 @@ impl Engine {
         // (e.g. Parakeet) silently keep transcribing, so the setting can stay
         // on while switching models.
         let capabilities = model.capabilities().ok();
-        let task = if translate && capabilities.as_ref().is_some_and(|c| c.supports_translate) {
-            transcribe_cpp::Task::Translate
-        } else {
-            if translate {
-                log::info!("translate requested but unsupported by this model; transcribing");
-            }
-            transcribe_cpp::Task::Transcribe
-        };
+        let is_granite_llm = model.arch() == "granite_speech";
+        let (task, target_language) = resolve_translation(
+            is_granite_llm,
+            translate,
+            capabilities.as_ref().is_some_and(|c| c.supports_translate),
+            capabilities
+                .as_ref()
+                .map(|c| c.translate_target_languages.as_slice())
+                .unwrap_or(&[]),
+        );
+        if translate && task != transcribe_cpp::Task::Translate {
+            log::info!("translate requested but unsupported by this model; transcribing");
+        }
         // Silently doing something other than what the translate switch says
         // looks like a bug (still-untranslated subtitles), so say it in the
         // status. Whisper Turbo is special-cased: it advertises translation
@@ -357,7 +365,6 @@ impl Engine {
         // Phrase boosting is limited to Parakeet and the Granite speech-LLM models, whose
         // keyword prompt was measured on a Pixel: other families that accept terms put them
         // into a decoder prompt this app has not measured.
-        let is_granite_llm = model.arch() == "granite_speech";
         let supports_vocabulary = (model.arch() == "parakeet" || is_granite_llm)
             && model.supports(transcribe_cpp::Feature::Vocabulary);
         let writes_control_markers = model.arch() == "granite_speech5_ctc";
@@ -423,7 +430,7 @@ impl Engine {
                 "moonshine" => 3,
                 "gigaam" => 4,
                 "medasr" => 5,
-                "granite_speech5_ctc" => 6,
+                "granite_speech5_ctc" | "granite_speech" | "granite_speech_nar" => 6,
                 _ => 0,
             },
             session,
@@ -431,11 +438,13 @@ impl Engine {
             requires_language,
             detector,
             task,
+            target_language,
             english_only_model,
             translates_to_english,
             run_ext,
             supports_initial_prompt,
             supports_vocabulary,
+            is_granite_llm,
             writes_control_markers,
             punctuates_keyword_runs_separately,
             custom_terms_path: files_dir.join(crate::custom_terms::FILE_NAME),
@@ -608,10 +617,12 @@ impl Engine {
     }
 
     fn vocabulary(&self, own: Option<&[String]>, request: &[String]) -> Vec<String> {
-        if self.supports_vocabulary {
-            crate::custom_terms::compile_vocabulary(own, request)
-        } else {
+        if !self.supports_vocabulary {
             Vec::new()
+        } else if self.is_granite_llm {
+            crate::custom_terms::compile_granite_vocabulary(own, request)
+        } else {
+            crate::custom_terms::compile_vocabulary(own, request)
         }
     }
 
@@ -631,7 +642,14 @@ impl Engine {
     /// The request's own text, language and join offsets are untouched.
     pub(crate) fn probe(&mut self, job: &TranscriptionJob, audio: &mut Vec<f32>) -> Result<String, String> {
         crate::audio_finalization::append_final_decode_silence(audio);
-        let transcript = self.run(audio, &job.run_ext, &job.vocabulary)?;
+        // Seam probes inspect sentence punctuation across a cut; on models whose
+        // keyword prompt drops punctuation, a single plain decode is both faster and exact.
+        let vocab = if self.punctuates_keyword_runs_separately {
+            &[][..]
+        } else {
+            &job.vocabulary
+        };
+        let transcript = self.run(audio, &job.run_ext, vocab)?;
         Ok(transcript.text.trim().to_owned())
     }
 
@@ -765,8 +783,15 @@ impl Engine {
         // that rejects it must fail rather than silently leave the allowed set.
         let mut detected = self.detector.as_mut().map(|detector| detector.detect(samples));
         loop {
+            let run_language = effective_run_language(
+                self.is_granite_llm,
+                self.task,
+                detected.as_deref(),
+                self.language.as_deref(),
+            );
             let opts = transcribe_cpp::RunOptions {
-                language: detected.clone().or_else(|| self.language.clone()),
+                language: run_language,
+                target_language: self.target_language.clone(),
                 task: self.task,
                 family: run_ext.clone(),
                 vocabulary: vocabulary.to_vec(),
@@ -898,7 +923,15 @@ pub fn loaded_model_configuration() -> Option<String> {
     let languages = guard.detector.as_ref().map(|detector| detector.allowed.iter()
         .map(|code| crate::language_selection::recognition_code(code)).collect::<Vec<_>>().join(","))
         .unwrap_or_default();
-    Some(format!("generation={};threads={};detector={}", guard.generation, guard.threads, languages))
+    let task = match guard.task {
+        transcribe_cpp::Task::Translate => "translate",
+        _ => "transcribe",
+    };
+    let target = guard.target_language.as_deref().unwrap_or("");
+    Some(format!(
+        "generation={};threads={};task={};target={};detector={}",
+        guard.generation, guard.threads, task, target, languages
+    ))
 }
 
 pub fn is_engine_loaded() -> bool {
@@ -1210,9 +1243,66 @@ fn do_load(env: &mut JNIEnv, context: &JObject) -> Result<(), String> {
     }
 }
 
+fn resolve_translation(
+    is_granite_llm: bool,
+    translate: bool,
+    supports_translate: bool,
+    target_languages: &[String],
+) -> (transcribe_cpp::Task, Option<String>) {
+    let can_translate_to_english = supports_translate
+        && (target_languages.is_empty()
+            || target_languages
+                .iter()
+                .any(|l| l.eq_ignore_ascii_case("en")));
+    if translate && can_translate_to_english {
+        let target = (is_granite_llm || !target_languages.is_empty()).then(|| "en".to_string());
+        (transcribe_cpp::Task::Translate, target)
+    } else {
+        (transcribe_cpp::Task::Transcribe, None)
+    }
+}
+
+fn effective_run_language(
+    is_granite_llm: bool,
+    task: transcribe_cpp::Task,
+    detected: Option<&str>,
+    configured: Option<&str>,
+) -> Option<String> {
+    if is_granite_llm && task == transcribe_cpp::Task::Translate {
+        None
+    } else {
+        detected.or(configured).map(str::to_owned)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{balanced_thread_count, TranscriptionJob};
+    use super::{balanced_thread_count, effective_run_language, resolve_translation, TranscriptionJob};
+    use transcribe_cpp::Task;
+
+    #[test]
+    fn translation_contract_matches_whisper_canary_parakeet_and_granite() {
+        let targets = |list: &[&str]| list.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
+        // Whisper multilingual: implicit English target (empty list) keeps target_language None.
+        assert_eq!(resolve_translation(false, true, true, &[]), (Task::Translate, None));
+        assert_eq!(effective_run_language(false, Task::Translate, None, Some("de")), Some("de".into()));
+        // Parakeet / Whisper .en: unsupported translate falls back to Transcribe with no target.
+        assert_eq!(resolve_translation(false, true, false, &[]), (Task::Transcribe, None));
+        // Canary v2: explicit target set containing "en" sends target_language = "en" and keeps source hint.
+        let canary_targets = targets(&["en", "de", "fr", "es"]);
+        assert_eq!(resolve_translation(false, true, true, &canary_targets), (Task::Translate, Some("en".into())));
+        assert_eq!(effective_run_language(false, Task::Translate, None, Some("de")), Some("de".into()));
+        assert_eq!(effective_run_language(false, Task::Translate, None, Some("en")), Some("en".into()));
+        // Granite 4.1 2B: always passes target_language = "en" on Translate and omits source hint.
+        assert_eq!(resolve_translation(true, true, true, &[]), (Task::Translate, Some("en".into())));
+        assert_eq!(resolve_translation(true, true, true, &canary_targets), (Task::Translate, Some("en".into())));
+        assert_eq!(effective_run_language(true, Task::Translate, Some("de"), Some("en")), None);
+        assert_eq!(effective_run_language(true, Task::Transcribe, None, Some("de")), Some("de".into()));
+        // Any model advertising targets that exclude English falls back safely to Transcribe.
+        let non_en = targets(&["de", "fr"]);
+        assert_eq!(resolve_translation(true, true, true, &non_en), (Task::Transcribe, None));
+        assert_eq!(resolve_translation(false, false, true, &canary_targets), (Task::Transcribe, None));
+    }
 
     #[test]
     fn automatic_inference_balances_latency_and_battery() {
