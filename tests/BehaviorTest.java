@@ -137,7 +137,7 @@ public final class BehaviorTest {
         assertEquals(true, model.abis.contains("arm64-v8a")
                         && !model.requiresDotProduct && !model.requiresFp16,
                 "the baseline backend keeps every arm64 model installable");
-        assertEquals(14, ModelCatalog.curatedDownloads().size(), "picker only offers qualified choices");
+        assertEquals(15, ModelCatalog.curatedDownloads().size(), "picker only offers qualified choices");
         Set<String> curated = new HashSet<>();
         for (ModelDescriptor choice : ModelCatalog.curatedDownloads()) curated.add(choice.fileName);
         assertEquals(true, curated.contains("parakeet-tdt-0.6b-v3-Q8_0.gguf"), "owner reference has a verified download");
@@ -146,6 +146,8 @@ public final class BehaviorTest {
         assertEquals(true, curated.contains(ultra.fileName) && ultra.supportsLanguage("")
                         && ultra.supportsLanguage("en") && ultra.supportsLanguage("de"),
                 "Ultra remains usable in Auto and covers both tested languages");
+        assertEquals(true, curated.contains(ModelCatalog.GRANITE_4_1_2B_FILE),
+                "Granite 4.1 2B is offered for preferred-word biasing");
         ModelDescriptor granite = ModelCatalog.findByFileName(ModelCatalog.GRANITE_5_FILE);
         assertEquals(true, curated.contains(granite.fileName) && granite.supportsLanguage("")
                         && granite.supportsLanguage("de-DE") && granite.supportsLanguage("ja")

@@ -238,7 +238,7 @@ public final class ModelCatalog {
         java.util.Set<String> choices = new LinkedHashSet<>(Arrays.asList(
                 DefaultModelContract.FILE_NAME, "parakeet-tdt-0.6b-v3-Q8_0.gguf",
                 "parakeet-primeline-Q4_K_M.gguf", "parakeet-ultra-Q4_K_M.gguf",
-                CANARY_FLASH_FILE, "canary-1b-v2-Q4_K_M.gguf", GRANITE_5_FILE,
+                CANARY_FLASH_FILE, "canary-1b-v2-Q4_K_M.gguf", GRANITE_5_FILE, GRANITE_4_1_2B_FILE,
                 "whisper-tiny.en-Q4_K_M.gguf",
                 "whisper-tiny-Q4_K_M.gguf", "whisper-base-Q4_K_M.gguf",
                 "whisper-small-Q4_K_M.gguf", "whisper-medium-Q4_K_M.gguf",

@@ -1,0 +1,1 @@
+Granite Speech 4.1 2B now appears in the download list. Open Speech models, tap the menu and choose Other models to find it under Granite. It hears the preferred words in your Dictionary, needs about 1.7 GB of memory and suits short notes.
