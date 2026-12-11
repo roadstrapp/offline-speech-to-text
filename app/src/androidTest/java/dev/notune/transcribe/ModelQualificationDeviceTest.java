@@ -123,7 +123,7 @@ final class ModelQualificationDeviceTest {
     /** The 2B model hears preferred words as a keyword prompt and takes punctuation from a plain decode. */
     private void keywordRun() throws Exception {
         File terms = new File(directory, CustomTerms.FILE_NAME);
-        check(!terms.exists(), "preferred words must start empty");
+        byte[] original = terms.isFile() ? Files.readAllBytes(terms.toPath()) : null;
         try {
             CustomTerms.write(directory, "Americans, Kennedy");
             JSONObject run = transcribe();
@@ -133,7 +133,8 @@ final class ModelQualificationDeviceTest {
             check(Character.isUpperCase(text.trim().charAt(0)), "2B keyword run lost the sentence capital");
             report.put("transcription_with_terms", run);
         } finally {
-            Files.deleteIfExists(terms.toPath());
+            if (original == null) Files.deleteIfExists(terms.toPath());
+            else Files.write(terms.toPath(), original);
         }
     }
 
