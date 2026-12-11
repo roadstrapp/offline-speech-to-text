@@ -125,7 +125,7 @@ final class ModelQualificationDeviceTest {
         File terms = new File(directory, CustomTerms.FILE_NAME);
         byte[] original = terms.isFile() ? Files.readAllBytes(terms.toPath()) : null;
         try {
-            CustomTerms.write(directory, "Americans, Kennedy");
+            CustomTerms.write(directory, "Americans, Kennedy, Marmot, Zapstore, Amber");
             JSONObject run = transcribe();
             String text = run.getString("text");
             check(run.getDouble("word_error_rate") <= 0.15, "2B keyword run accuracy");
