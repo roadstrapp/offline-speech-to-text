@@ -27,7 +27,7 @@ Offline Speech to Text (OSTT) turns speech into text on your Android phone. Reco
 
 ## Set up
 
-1. Open speech-model setup from Home and review the recommendation. Tap **Download and install** to fetch the verified model into update-safe private storage.
+1. Review the recommended model on Home. Tap **Download** to install it, or compare alternatives in **Models**.
 2. Grant microphone access from Home. Android requests permission when you choose this action. Tap a microphone in a compatible keyboard or app and choose OSTT as the voice-input handler.
 3. For the dedicated voice keyboard, open **Voice keyboard** from Home and enable OSTT. Switch to it with Android's keyboard picker.
 
@@ -39,7 +39,9 @@ For extended capture, open **Settings → Recording & pauses**, choose recording
 
 For short messages, try Granite Speech 5 if it supports your language, or Whisper Base. Whisper Large v3 Turbo processes a 30-second window even for a short phrase. Use **Run benchmark** to compare models on the same English recording on your phone.
 
-On supported Arm phones, OSTT rearranges the encoder weights for Granite Speech 5 and Whisper Large v3 Turbo when the model loads. Loading can take a little longer, but each transcription takes less CPU time. Audio stays on the phone.
+On supported Arm phones, OSTT rearranges the encoder weights for Granite Speech 5 and Whisper Large v3 Turbo when the model loads. OSTT can reuse those weights when you change settings and the model file is unchanged. Audio stays on the phone.
+
+Granite joins common abbreviations such as “m.d.k.”, “p.r.” and “v.p. n.” into MDK, PR and VPN. Personal corrections take priority. If the letters themselves come out wrong, save the spelling in the transcript in **Dictionary → Corrections**.
 
 In Auto or English, Granite Speech 5 checks likely matches for saved phrases and mixed-case names against the audio scores it already computed. For a recurring error, put the spelling the model produces in **What was heard** and the spelling you want in **Replace with**. Exact corrections take priority over suggestions. Granite 4.1 2B applies the dictionary after transcription.
 

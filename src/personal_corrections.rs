@@ -31,6 +31,7 @@ pub(crate) struct Rule {
 /// the exact error they corrected. Index only when a suggestion arrives.
 #[derive(Default)]
 pub(crate) struct ActiveRules<'a> {
+    granite: bool,
     rules: &'a [Rule],
     index: std::cell::OnceCell<Directions<'a>>,
 }
@@ -90,8 +91,23 @@ fn context_bytes(mut chars: impl Iterator<Item = char>, mut remaining: usize) ->
 }
 
 impl<'a> ActiveRules<'a> {
-    pub(crate) fn new(rules: Option<&'a [Rule]>) -> Self {
-        Self { rules: rules.unwrap_or_default(), ..Default::default() }
+    pub(crate) fn new(rules: Option<&'a [Rule]>, granite: bool) -> Self {
+        Self { granite, rules: rules.unwrap_or_default(), ..Default::default() }
+    }
+
+    pub(crate) fn apply_exact(
+        &self, text: &str, joins: &mut Vec<usize>,
+    ) -> (String, Vec<std::ops::Range<usize>>) {
+        if !self.granite {
+            return if joins.is_empty() {
+                apply_with_ranges(text, self.rules)
+            } else {
+                apply_with_joins(text, self.rules, joins)
+            };
+        }
+        let (result, protected, edits) = apply_recording(text, self.rules, true);
+        remap_joins(joins, &edits);
+        (result, protected)
     }
 
     pub(crate) fn reverses(
@@ -266,7 +282,7 @@ pub(crate) fn apply_with_ranges(
     text: &str,
     rules: &[Rule],
 ) -> (String, Vec<std::ops::Range<usize>>) {
-    let (result, protected, _) = apply_recording(text, rules);
+    let (result, protected, _) = apply_recording(text, rules, false);
     (result, protected)
 }
 
@@ -277,7 +293,7 @@ pub(crate) fn apply_with_joins(
     rules: &[Rule],
     joins: &mut Vec<usize>,
 ) -> (String, Vec<std::ops::Range<usize>>) {
-    let (result, protected, edits) = apply_recording(text, rules);
+    let (result, protected, edits) = apply_recording(text, rules, false);
     remap_joins(joins, &edits);
     (result, protected)
 }
@@ -337,7 +353,7 @@ pub(crate) fn apply_with_acoustic(
     }
     let (mut output, mut protected, exact) = match active.rules {
         [] => (text, Vec::new(), Vec::new()),
-        rules => apply_recording(&text, rules),
+        rules => apply_recording(&text, rules, active.granite),
     };
     remap_joins(joins, &exact);
     after_corrections(&output);
@@ -478,7 +494,7 @@ fn match_end(rule: &Rule, text: &str, start: usize, guard: &ProtectedText) -> Op
     (right_boundary(text, end) && guard.allows(start, end)).then_some(end)
 }
 
-fn apply_recording(text: &str, rules: &[Rule]) -> (String, Vec<std::ops::Range<usize>>, Vec<Edit>) {
+fn apply_recording(text: &str, rules: &[Rule], granite: bool) -> (String, Vec<std::ops::Range<usize>>, Vec<Edit>) {
     let mut edits = Vec::new();
     if text.is_empty() || rules.is_empty() {
         return (text.to_string(), Vec::new(), edits);
@@ -486,7 +502,11 @@ fn apply_recording(text: &str, rules: &[Rule]) -> (String, Vec<std::ops::Range<u
     let mut result = String::with_capacity(text.len());
     let mut protected = Vec::new();
     let mut offset = 0;
-    let guard = ProtectedText::new(text, &[]);
+    let guard = if granite {
+        ProtectedText::for_initials(text, &[])
+    } else {
+        ProtectedText::new(text, &[])
+    };
     let index = (rules.len() > INDEX_THRESHOLD).then(|| RuleIndex::new(rules));
     while offset < text.len() {
         let current = text[offset..]

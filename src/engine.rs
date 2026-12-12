@@ -17,6 +17,8 @@ use jni::JNIEnv;
 
 use crate::assets;
 
+const GRANITE_FAMILY: i32 = 6;
+
 /// File in filesDir naming the imported GGUF (a file under `models/`) to use
 /// instead of the bundled model. Absent or empty = bundled model.
 const ACTIVE_MODEL_FILE: &str = "active_model";
@@ -45,6 +47,7 @@ static ACTIVE_THREADS: AtomicI32 = AtomicI32::new(0);
 /// Settings captured once for a complete user transcription.
 #[derive(Clone)]
 pub(crate) struct TranscriptionJob {
+    granite: bool,
     run_ext: Option<transcribe_cpp::RunExtension>,
     /// Phrase-boosting terms for models with the runtime's vocabulary feature
     /// (Parakeet); empty otherwise, which keeps decoding unchanged.
@@ -72,7 +75,12 @@ pub(crate) struct TranscriptionJob {
 
 impl TranscriptionJob {
     pub(crate) fn finish(self) -> String {
-        crate::transcript_cleanup::finish_request_with_acoustic(
+        let finish = if self.granite {
+            crate::transcript_cleanup::finish_granite_request
+        } else {
+            crate::transcript_cleanup::finish_request_with_acoustic
+        };
+        finish(
             self.text,
             self.output_language,
             self.preferred_terms.as_deref(),
@@ -91,7 +99,8 @@ impl TranscriptionJob {
         let preferred = self.preferred_terms.as_ref().map_or(0, Vec::len);
         let request_terms = self.request_terms.len();
         let vocabulary = self.vocabulary.len();
-        let (text, stages) = crate::transcript_cleanup::trace_request_with_acoustic(
+        let (text, stages) = crate::transcript_cleanup::trace_request(
+            self.granite,
             self.text,
             output_language,
             self.preferred_terms.as_deref(),
@@ -155,6 +164,7 @@ mod transcript_diagnostic_tests {
     #[test]
     fn finish_file_job_with_trace_matches_untraced_and_records_counts() {
         let job = TranscriptionJob {
+            granite: false,
             run_ext: None,
             vocabulary: vec!["boosted".to_string()],
             preferred_terms: Some(vec!["OpenAI".to_string(), "GitHub".to_string()]),
@@ -173,6 +183,18 @@ mod transcript_diagnostic_tests {
             window_edits: Vec::new(),
             acoustic_edits: Vec::new(),
         };
+
+        let initials = "m.d.k. p.r. v.p. n.";
+        assert_eq!(Engine::finish_file_job(job.clone(), initials.into()), initials);
+        let mut granite = job.clone();
+        granite.granite = true;
+        assert_eq!(Engine::finish_file_job(granite.clone(), initials.into()), "MDK PR VPN");
+        let (formatted, diagnostic) = Engine::finish_file_job_with_trace(
+            granite, initials.into(), "granite.gguf".into(),
+        );
+        assert_eq!(formatted, "MDK PR VPN");
+        assert_eq!(diagnostic.stages.raw_before_cleanup, initials);
+        assert_eq!(diagnostic.stages.result, formatted);
 
         let raw = "hello openai alpha".to_string();
         let untraced = Engine::finish_file_job(job.clone(), raw.clone());
@@ -492,7 +514,7 @@ impl Engine {
                 "moonshine" => 3,
                 "gigaam" => 4,
                 "medasr" => 5,
-                "granite_speech5_ctc" | "granite_speech" | "granite_speech_nar" => 6,
+                "granite_speech5_ctc" | "granite_speech" | "granite_speech_nar" => GRANITE_FAMILY,
                 _ => 0,
             },
             speech_model,
@@ -549,6 +571,7 @@ impl Engine {
         // Exact personal corrections are model-independent, including for
         // Parakeet. Snapshot them beside the Whisper prompt.
         TranscriptionJob {
+            granite: self.diagnostic_family == GRANITE_FAMILY,
             vocabulary,
             corrections,
             preferred_terms,
@@ -1473,6 +1496,7 @@ mod tests {
     #[test]
     fn final_text_removes_fillers_only_from_known_english_output() {
         let job = |english_output| TranscriptionJob {
+            granite: false,
             run_ext: None,
             vocabulary: Vec::new(),
             preferred_terms: None,
