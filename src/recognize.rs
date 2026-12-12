@@ -17,8 +17,11 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_RecognizeActivity_initN
     // Home and the public recognizer may be visible in different windows.
     // Reject a second panel without taking the first panel's microphone or result.
     let mut guard = RECOG_STATE.lock().unwrap();
-    if guard.is_some() {
-        return jni::sys::JNI_FALSE;
+    if let Some(previous) = guard.as_mut() {
+        if !voice_session::panel_finished(previous) {
+            return jni::sys::JNI_FALSE;
+        }
+        voice_session::cleanup_session(previous);
     }
     *guard = Some(voice_session::init_session(env, activity, voice_session::OWNER_ACTIVITY));
     jni::sys::JNI_TRUE

@@ -1122,6 +1122,8 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
     private void testPanelOwnership(MainActivity home) throws Exception {
         java.lang.reflect.Method init = RecognizeActivity.class.getDeclaredMethod("initNative", RecognizeActivity.class);
         java.lang.reflect.Method cleanup = RecognizeActivity.class.getDeclaredMethod("cleanupNative");
+        java.lang.reflect.Method stop = RecognizeActivity.class.getDeclaredMethod("stopRecording");
+        stop.setAccessible(true);
         init.setAccessible(true);
         cleanup.setAccessible(true);
         runSafelyOnMainSync(() -> {
@@ -1137,8 +1139,10 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                 check(!(Boolean) init.invoke(other, other), "second panel took the first session");
                 cleanup.invoke(other);
                 check(!(Boolean) init.invoke(other, other), "foreign cleanup removed an active session");
+                stop.invoke(first); // No samples. The hidden error panel may never be destroyed.
+                check((Boolean) init.invoke(other, other), "empty recording kept the session");
                 cleanup.invoke(first);
-                check((Boolean) init.invoke(other, other), "finished panel kept the session");
+                check(!(Boolean) init.invoke(first, first), "stale panel destroyed replacement");
                 cleanup.invoke(other);
             } catch (Exception failure) { throw new AssertionError(failure); }
         });
@@ -1158,6 +1162,10 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                     ((android.widget.TextView)home.findViewById(R.id.home_mic_label)).getText()),
                     "old model overwrote current failure");
             check(!home.findViewById(R.id.btn_subs_start).isEnabled(), "failed switch enabled subtitles");
+            home.onBenchmarkResult(5f, 1f, "");
+            check(!home.findViewById(R.id.btn_benchmark).isEnabled()
+                    && home.findViewById(R.id.text_bench_result).getVisibility() == View.GONE,
+                    "late benchmark showed a speed for a failed model");
             ModelDownloadService.clearActivation();
         });
     }

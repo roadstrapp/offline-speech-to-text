@@ -86,6 +86,7 @@ public final class ModelDownloadService extends Service {
         return activation;
     }
 
+    static Activation currentActivation() { return activation; }
     static boolean hasCurrentActivation() { return activation != null; }
     static void clearActivation() { activation = null; }
 

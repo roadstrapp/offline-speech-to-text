@@ -84,6 +84,8 @@ public class MainActivity extends AppCompatActivity {
     private Button imeRecoveryButton;
     private Button startSubsButton;
     private Button benchButton;
+    private ModelDownloadService.Activation benchmarkModel;
+    private boolean benchmarkRunning;
     private TextView benchResultText;
     private volatile boolean micRequestedThisSession;
     private static final int REQ_DICTATE = 205;
@@ -549,6 +551,7 @@ public class MainActivity extends AppCompatActivity {
     private void maybeStartNativeModelLoad() {
         if (!homeAvailable) {
             ModelDownloadService.clearActivation();
+            benchResultText.setVisibility(View.GONE);
             nativeLoadStatus = "Waiting";
             statusText.setText(R.string.status_model_required);
             startSubsButton.setEnabled(false);
@@ -1364,6 +1367,9 @@ public class MainActivity extends AppCompatActivity {
      * current model settings (language hint, translate).
      */
     private void runBenchmark() {
+        if (benchmarkRunning || !modelReady()) return;
+        benchmarkModel = ModelDownloadService.currentActivation();
+        benchmarkRunning = true;
         benchButton.setEnabled(false);
         benchResultText.setVisibility(View.VISIBLE);
         benchResultText.setText(R.string.bench_running);
@@ -1374,20 +1380,29 @@ public class MainActivity extends AppCompatActivity {
                 samples = BenchmarkClip.read(this);
             } catch (IOException e) {
                 Log.e(TAG, "Failed to read benchmark clip", e);
-                runOnUiThread(() -> {
-                    benchResultText.setText(getString(R.string.bench_error, e.getMessage()));
-                    benchButton.setEnabled(true);
-                });
+                onBenchmarkResult(0, 0, e.toString());
                 return;
             }
             benchmarkNative(this, samples, samples.length);
         }, "benchmark-load").start();
     }
 
+    private boolean modelReady() {
+        ModelDownloadService.Activation active = ModelDownloadService.currentActivation();
+        return homeAvailable && active != null && active.status != null && active.status.startsWith("Ready")
+                && nativeLoadStatus.startsWith("Ready");
+    }
+
     // Called from Rust when the benchmark run finishes.
     public void onBenchmarkResult(float audioSecs, float computeSecs, String error) {
         runOnUiThread(() -> {
-            benchButton.setEnabled(true);
+            if (isFinishing() || isDestroyed()) return;
+            benchmarkRunning = false;
+            benchButton.setEnabled(modelReady());
+            if (!modelReady() || benchmarkModel != ModelDownloadService.currentActivation()) {
+                benchResultText.setVisibility(View.GONE);
+                return;
+            }
             benchResultText.setVisibility(View.VISIBLE);
             if (error != null && !error.isEmpty()) {
                 benchResultText.setText(getString(R.string.bench_error, error));
@@ -1409,9 +1424,12 @@ public class MainActivity extends AppCompatActivity {
             statusText.setText(nativeLoadStatus);
             updateVoiceInputStatus();
             // "Ready" may carry a suffix, e.g. "Ready (this model can't translate)".
-            boolean ready = homeAvailable && nativeLoadStatus.startsWith("Ready");
+            boolean ready = modelReady();
+            if (!ready || benchmarkModel != ModelDownloadService.currentActivation()) {
+                benchResultText.setVisibility(View.GONE);
+            }
             startSubsButton.setEnabled(ready);
-            benchButton.setEnabled(ready);
+            benchButton.setEnabled(ready && !benchmarkRunning);
         });
     }
 

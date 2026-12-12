@@ -88,6 +88,7 @@ struct Endpointing {
 }
 
 pub struct VoiceSessionState {
+    capture_ended: bool,
     pub stream: Option<SendStream>,
     audio_buffer: Arc<Mutex<CaptureBuffer>>,
     pub jvm: Arc<jni::JavaVM>,
@@ -153,6 +154,7 @@ pub fn init_session(env: JNIEnv, target: JObject, owner: u8) -> VoiceSessionStat
     let target_ref = env.new_global_ref(&target).expect("Failed to ref target");
 
     let state = VoiceSessionState {
+        capture_ended: false,
         stream: None,
         audio_buffer: Arc::new(Mutex::new(CaptureBuffer::default())),
         jvm: vm_arc.clone(),
@@ -215,6 +217,7 @@ fn start_recording_impl(
     trailing_pause_ms: u64,
     gate: Option<(i64, i64)>,
 ) -> i32 {
+    state.capture_ended = false;
     if start_is_cancelled(&mut env, state, gate) {
         return 1;
     }
@@ -684,7 +687,18 @@ pub fn transcribe_recording(mut env: JNIEnv, state: &mut VoiceSessionState) {
     });
 }
 
+// A backgrounded panel can outlive a failed or empty transcription. Keep
+// its reservation through initialization, capture and actual result delivery.
+pub fn panel_finished(state: &VoiceSessionState) -> bool {
+    state.capture_ended
+        && state.stream.is_none()
+        && !state.session_active.load(Ordering::SeqCst)
+        && !state.owns_session.load(Ordering::SeqCst)
+        && !state.inference_running.load(Ordering::SeqCst)
+}
+
 pub fn stop_recording(env: JNIEnv, state: &mut VoiceSessionState) {
+    state.capture_ended = true;
     end_recording_capture(state);
     transcribe_recording(env, state);
 }
