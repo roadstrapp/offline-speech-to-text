@@ -932,6 +932,20 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         finish(code, result);
     }
 
+    // AppCompat's unused getListView accessor can be removed from a release APK.
+    // Exercise the real list installed in the dialog by the shipped layout.
+    private static ListView choiceList(View view) {
+        if (view instanceof ListView) return (ListView) view;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                ListView found = choiceList(group.getChildAt(i));
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
     private void testInstalledModelsUi() {
         Bundle result = new Bundle();
         int code = Activity.RESULT_OK;
@@ -1088,7 +1102,8 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                 } catch (Exception error) { throw new AssertionError(error); }
                 fakeDownload.getAndSet(null).onFailure("Synthetic interruption");
                 check(current.findViewById(R.id.models_left) == null, "comparison not replaced by transfer failure");
-                chooser.getListView().performItemClick(null, 0, 0);
+                ListView choices = choiceList(chooser.getWindow().getDecorView());
+                check(choices != null && choices.performItemClick(null, 0, 0), "model choice unavailable");
                 check(!chooser.isShowing(), "stale comparison stayed open");
                 ModelDownloadLifecycle.Snapshot failure = downloadOwner[0].snapshot();
                 check(failure.state == ModelDownloadLifecycle.State.FAILED, "missing interruption");
