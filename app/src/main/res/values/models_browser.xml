@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="models_compare">Compare</string>
+    <string name="models_compare_both">Compare both versions</string>
+    <string name="models_compare_versions">Compare versions</string>
+    <string name="models_change_column">Choose a model to replace %1$s</string>
+    <string name="models_families_link">All families &amp; versions</string>
+    <string name="models_families_title">Model families</string>
+    <string name="models_families_intro">Choose a family to see its versions, download sizes and supported features.</string>
+    <string name="models_browse_by_family">Browse by family</string>
+    <string name="models_versions">Versions</string>
+    <string name="models_version_changes">What changes?</string>
+    <string name="models_granite_intro">Both models detect your language automatically and apply personal corrections.</string>
+    <string name="models_granite_5_difference">Speech 5 checks saved phrases against audio in Auto or English. It supports Italian.</string>
+    <string name="models_granite_4_difference">4.1 2B applies the dictionary after transcription. It needs more memory and can take longer than the recording.</string>
+    <string name="models_granite_summary">Speech 5 checks saved phrases against the audio in Auto or English.</string>
+    <string name="models_parakeet_summary">v3 automatically detects 25 European languages.</string>
+    <string name="models_whisper_summary">Base translates to English. Large v3 Turbo only transcribes.</string>
+    <string name="models_canary_summary">Choose the language before you start recording.</string>
+    <string name="models_parakeet_intro">v3 detects 25 European languages. primeLine is tuned for German. None of these versions translates speech.</string>
+    <string name="models_whisper_intro">Multilingual versions detect the language and translate to English, except Turbo, which only transcribes. Tiny.en is for English.</string>
+    <string name="models_canary_intro">Select your spoken language before recording. Check each version for supported languages.</string>
+    <string name="models_import_link">Import a model</string>
+    <string name="models_import_intro">Choose a GGUF file for transcribe.cpp. The app copies it to private storage and selects it for dictation.</string>
+    <string name="models_compare_download">Download</string>
+    <string name="models_compare_speed">Speed</string>
+    <string name="models_compare_auto">Auto-detect</string>
+    <string name="models_compare_lock">Lock language</string>
+    <string name="models_compare_words">Preferred words</string>
+    <string name="models_compare_corrections">Personal corrections</string>
+    <string name="models_compare_yes">Yes</string>
+    <string name="models_compare_no">No</string>
+    <string name="models_compare_unknown">Unknown</string>
+    <string name="models_compare_keep">Keep %1$s</string>
+    <string name="models_compare_view">View %1$s</string>
+    <string name="models_compare_row">%1$s. %2$s, %3$s. %4$s, %5$s.</string>
+    <string name="models_download_active">%1$s stays active until the new model is installed.</string>
+    <string name="models_transfer_title">Downloading model</string>
+    <string name="models_transfer_interrupted">Download interrupted</string>
+    <string name="models_transfer_disconnected">Connection lost</string>
+    <string name="models_transfer_reconnect">Reconnect to resume the download.</string>
+    <string name="models_transfer_resume">Resume download</string>
+    <string name="models_transfer_discard_failed">Could not remove the partial download. Try again.</string>
+    <string name="models_transfer_progress">%1$d%%</string>
+    <string name="models_transfer_sizes">%1$s of %2$s</string>
+    <string name="models_transfer_import">Importing model</string>
+    <string name="models_transfer_canceling">Cancelling…</string>
+    <string name="models_list_ignored">This model ignores your saved list of spoken languages.</string>
+    <string name="models_mismatch">This model does not cover all your selected languages.</string>
+    <string name="models_translation_mismatch">This model cannot use your translation setting.</string>
+    <string name="models_compact_meta">%1$s · %2$s</string>
+    <string name="models_priority_recommendation">Suggested model</string>
+    <string name="models_priority_note">Choose what matters most to see a suggestion. Your active model stays the same.</string>
+    <string name="models_unsupported_language">The active model may ignore this language.</string>
+    <string name="models_language_not_locked">This model detects the spoken language and cannot lock it to your choice.</string>
+    <string name="models_language_translate_unavailable">The active model does not translate to English. Your translation preference still applies to compatible models.</string>
+    <string name="models_language_desc_short">Choose Automatic to let supported models detect the language.</string>
+    <string name="models_translate_desc_short">Compatible models translate speech into English, including in live subtitles.</string>
+    <item name="models_compare" type="id"/>
+    <item name="models_family" type="id"/>
+    <item name="models_version" type="id"/>
+    <item name="models_left" type="id"/>
+    <item name="models_right" type="id"/>
+    <item name="models_speed" type="id"/>
+    <item name="models_primary" type="id"/>
+    <item name="models_secondary" type="id"/>
+    <item name="btn_models_browse" type="id"/>
+    <item name="btn_models_import" type="id"/>
+    <item name="btn_cancel_transfer" type="id"/>
+    <item name="models_details" type="id"/>
+    <style name="ModelsSection">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:orientation">vertical</item>
+    </style>
+    <style name="ModelsBody" parent="ModelsSection">
+        <item name="android:textSize">15sp</item>
+        <item name="android:lineSpacingExtra">3dp</item>
+        <item name="android:textColor">@color/colorOnSurfaceVariant</item>
+        <item name="android:paddingBottom">8dp</item>
+    </style>
+    <style name="ModelsLabel" parent="ModelsBody">
+        <item name="android:textSize">13sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:letterSpacing">0.07</item>
+        <item name="android:textAllCaps">true</item>
+        <item name="android:textColor">@color/colorPrimary</item>
+        <item name="android:paddingTop">24dp</item>
+    </style>
+    <style name="ModelsAction" parent="Widget.Material3.Button.TextButton">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minHeight">52dp</item>
+        <item name="android:textSize">16sp</item>
+        <item name="cornerRadius">12dp</item>
+    </style>
+    <style name="ModelsPrimary" parent="Widget.Material3.Button">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minHeight">64dp</item>
+        <item name="android:textSize">16sp</item>
+        <item name="cornerRadius">12dp</item>
+        <item name="android:elevation">0dp</item>
+        <item name="iconGravity">textStart</item>
+    </style>
+</resources>

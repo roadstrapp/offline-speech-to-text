@@ -86,7 +86,33 @@ public class MainActivity extends AppCompatActivity {
     private Button benchButton;
     private TextView benchResultText;
     private volatile boolean micRequestedThisSession;
-    private boolean modelSetupPromptChecked;
+    private static final int REQ_DICTATE = 205;
+    private static final int REQ_AUDIO = 206;
+    private boolean dictateAfterPermission;
+    private boolean homeAvailable;
+    private boolean returnToHome;
+    private HomeSetup homeSetup;
+    private DictationResult result;
+    private AlertDialog resultDialog;
+
+    // Keep an on-screen result through configuration changes, never in saved state or on disk.
+    public static final class DictationResult extends androidx.lifecycle.ViewModel {
+        String text;
+    }
+
+    private final ModelDownloadLifecycle.Observer homeDownload = snapshot -> {
+        if (snapshot.state == ModelDownloadLifecycle.State.RUNNING) return;
+        if (snapshot.state == ModelDownloadLifecycle.State.COMPLETE
+                || snapshot.state == ModelDownloadLifecycle.State.FAILED) {
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed() || !getLifecycle().getCurrentState()
+                        .isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return;
+                updateHomeModelSummary();
+                maybeStartNativeModelLoad();
+                updateVoiceInputStatus();
+            });
+        }
+    };
     private boolean nativeInitRequested;
     private TroubleshootingControls troubleshootingControls;
     private TextView transcriptDiagnosticsBanner;
@@ -121,9 +147,13 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        modelSetupPromptChecked = savedInstanceState != null;
+        dictateAfterPermission = savedInstanceState != null
+                && savedInstanceState.getBoolean("dictate_after_permission");
+        returnToHome = savedInstanceState != null && savedInstanceState.getBoolean("from_home");
         setContentView(R.layout.activity_main);
 
+        result = new androidx.lifecycle.ViewModelProvider(this).get(DictationResult.class);
+        homeSetup = new HomeSetup(this);
         statusText = findViewById(R.id.text_status);
         voiceStatusText = findViewById(R.id.text_voice_status);
         voiceStatusIcon = findViewById(R.id.img_voice_status);
@@ -140,6 +170,16 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btn_foreground_record).setOnClickListener(v ->
                 startActivity(new Intent(this, ForegroundRecordingActivity.class)));
         voiceHelpButton.setOnClickListener(v -> showHelpDialog());
+        findViewById(R.id.input_help).setOnClickListener(v -> showHelpDialog());
+        findViewById(R.id.home_mic).setOnClickListener(v -> dictate());
+        findViewById(R.id.home_mic_label).setOnClickListener(v -> dictate());
+        findViewById(R.id.nav_file).setOnClickListener(v -> pickAudio());
+        findViewById(R.id.nav_caption).setOnClickListener(v -> startSubsButton.performClick());
+        findViewById(R.id.setup_settings).setOnClickListener(v -> showHomeDestination("settings"));
+        findViewById(R.id.home_input_status).setOnClickListener(v -> openDetail("input"));
+        if (BuildConfig.HAS_CLEANUP_PREVIEW) {
+            ((HomeAction) findViewById(R.id.nav_advanced)).setDetail(getString(R.string.ostt_advanced_detail));
+        }
 
         imeSettingsButton.setOnClickListener(v ->
                 startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)));
@@ -281,32 +321,34 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        // Initial check
-        updateVoiceInputStatus();
-        updateImeStatus();
-        updateImeRecoveryStatus();
-
         configureAccessibility();
         setupNavigation(savedInstanceState);
+    }
 
-        // Compact builds intentionally ship without a model. Do not start the
-        // native loader until either an imported or retained built-in model is
-        // actually present; the model manager reloads native state after a
-        // verified download or import completes.
-        maybeStartNativeModelLoad();
-        // The home setup steps replace the old unsolicited model-choice dialog.
-        updateHomeModelSummary();
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        showHomeDestination(OsttNavigation.SETTINGS.equals(intent.getAction()) ? "settings" : "home");
+    }
+
+    private void goBack() {
+        showHomeDestination(returnToHome ? "home" : HomeNavigation.parent(homeDestination));
+    }
+
+    private void openDetail(String destination) {
+        returnToHome = "home".equals(homeDestination);
+        showHomeDestination(destination);
     }
 
     private void setupNavigation(Bundle saved) {
         BottomNavigationView navigation = findViewById(R.id.main_navigation);
         navigationBack = new OnBackPressedCallback(false) {
             @Override public void handleOnBackPressed() {
-                showHomeDestination(HomeNavigation.parent(homeDestination));
+                goBack();
             }
         };
         getOnBackPressedDispatcher().addCallback(this, navigationBack);
-        navigation.setItemActiveIndicatorEnabled(false);
+        OsttNavigation.style(navigation);
         navigation.setOnItemReselectedListener(item -> {
             if (updatingNavigation) return;
             if (item.getItemId() == R.id.navigation_settings) showHomeDestination("settings");
@@ -314,26 +356,28 @@ public class MainActivity extends AppCompatActivity {
         });
         navigation.setOnItemSelectedListener(item -> {
             if (updatingNavigation) return true;
-            if (item.getItemId() == R.id.navigation_dictionary) {
-                startActivity(new Intent(this, CustomTermsActivity.class));
+            if (item.getItemId() == R.id.navigation_dictionary
+                    || item.getItemId() == R.id.navigation_models) {
+                OsttNavigation.open(this, item.getItemId());
                 return false;
             }
             showHomeDestination(item.getItemId() == R.id.navigation_home ? "home" : "settings");
             return true;
         });
         ((MaterialToolbar) findViewById(R.id.toolbar)).setNavigationOnClickListener(
-                view -> showHomeDestination(HomeNavigation.parent(homeDestination)));
+                view -> goBack());
         int[] buttons = {R.id.nav_keyboard, R.id.nav_keyboard_settings, R.id.nav_recording,
-                R.id.nav_subtitles, R.id.nav_appearance, R.id.nav_privacy,
+                R.id.nav_input, R.id.nav_subtitles, R.id.nav_appearance, R.id.nav_privacy,
                 R.id.nav_advanced, R.id.nav_about};
-        String[] pages = {"keyboard", "keyboard", "recording", "subtitles", "appearance",
+        String[] pages = {"keyboard", "keyboard", "recording", "input", "subtitles", "appearance",
                 "privacy", "advanced", "about"};
         for (int index = 0; index < buttons.length; index++) {
             final String page = pages[index];
-            findViewById(buttons[index]).setOnClickListener(view -> showHomeDestination(page));
+            findViewById(buttons[index]).setOnClickListener(view -> openDetail(page));
         }
-        findViewById(R.id.nav_models).setOnClickListener(
-                view -> startActivity(new Intent(this, ModelsActivity.class)));
+        findViewById(R.id.nav_model_preferences).setOnClickListener(v ->
+                startActivity(new Intent(this, ModelsActivity.class)
+                        .putExtra(ModelsActivity.EXTRA_PAGE, ModelsActivity.PAGE_PREFERENCES)));
         findViewById(R.id.btn_privacy_info).setOnClickListener(view ->
                 new MaterialAlertDialogBuilder(this).setTitle(R.string.home_diagnostics_info)
                         .setMessage(R.string.setting_diagnostic_logging_desc)
@@ -342,18 +386,19 @@ public class MainActivity extends AppCompatActivity {
                 new MaterialAlertDialogBuilder(this).setTitle(R.string.home_predecode_info)
                         .setMessage(R.string.background_predecode_description)
                         .setPositiveButton(android.R.string.ok, null).show());
-        showHomeDestination(saved == null ? "home" : saved.getString("home_destination"));
+        String initial = OsttNavigation.SETTINGS.equals(getIntent().getAction()) ? "settings" : "home";
+        showHomeDestination(saved == null ? initial : saved.getString("home_destination"));
     }
 
     private void showHomeDestination(String requested) {
         homeDestination = HomeNavigation.restore(requested);
         int[] ids = {R.id.page_home, R.id.page_settings, R.id.page_keyboard,
                 R.id.page_recording, R.id.page_subtitles, R.id.page_appearance,
-                R.id.page_privacy, R.id.page_advanced, R.id.page_about};
+                R.id.page_privacy, R.id.page_advanced, R.id.page_about, R.id.page_input};
         int[] titles = {R.string.app_name, R.string.home_settings_title, R.string.section_ime,
                 R.string.home_recording_title, R.string.section_subs,
                 R.string.section_appearance, R.string.home_privacy_title,
-                R.string.home_advanced_title, R.string.home_about_title};
+                R.string.home_advanced_title, R.string.home_about_title, R.string.ostt_input};
         MaterialToolbar toolbar = findViewById(R.id.toolbar);
         for (int index = 0; index < ids.length; index++) {
             View page = findViewById(ids[index]);
@@ -362,6 +407,8 @@ public class MainActivity extends AppCompatActivity {
             if (selected) toolbar.setTitle(titles[index]);
         }
         boolean nested = !"home".equals(homeDestination) && !"settings".equals(homeDestination);
+        if (!nested) returnToHome = false;
+        findViewById(R.id.home_appbar).setVisibility(nested ? View.VISIBLE : View.GONE);
         if (nested) toolbar.setNavigationIcon(R.drawable.ic_arrow_back);
         else toolbar.setNavigationIcon((android.graphics.drawable.Drawable) null);
         androidx.core.view.ViewCompat.setAccessibilityHeading(toolbar, true);
@@ -372,32 +419,21 @@ public class MainActivity extends AppCompatActivity {
         navigation.setSelectedItemId("home".equals(homeDestination)
                 ? R.id.navigation_home : R.id.navigation_settings);
         updatingNavigation = false;
+        navigation.setVisibility(homeAvailable || !"home".equals(homeDestination) ? View.VISIBLE : View.GONE);
+        navigation.invalidate();
         ((android.widget.ScrollView) findViewById(R.id.main_scroll)).scrollTo(0, 0);
     }
 
     private void updateHomeModelSummary() {
-        String label = getString(R.string.home_choose_model);
-        if (hasUsableSpeechModel()) {
-            String selected = "";
-            File marker = new File(getFilesDir(), "active_model");
-            try {
-                if (marker.isFile() && marker.length() <= 512) {
-                    selected = new String(java.nio.file.Files.readAllBytes(marker.toPath()),
-                            java.nio.charset.StandardCharsets.UTF_8).trim();
-                }
-            } catch (IOException ignored) { }
-            label = getString(R.string.home_on_device_model, ModelPresentation.nameForFile(selected));
-        }
-        TextView modelSummary = findViewById(R.id.text_home_model);
-        modelSummary.setText(label);
-        modelSummary.setVisibility(hasUsableSpeechModel() ? View.VISIBLE : View.GONE);
-        ((Button) findViewById(R.id.btn_models)).setText(hasUsableSpeechModel()
-                ? R.string.home_model_change : R.string.home_model_get);
+        homeAvailable = hasUsableSpeechModel();
+        homeSetup.render(homeAvailable, "home".equals(homeDestination));
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putString("home_destination", homeDestination);
+        state.putBoolean("from_home", returnToHome);
+        state.putBoolean("dictate_after_permission", dictateAfterPermission);
     }
 
     private void setupAutoStopDelay() {
@@ -471,8 +507,8 @@ public class MainActivity extends AppCompatActivity {
 
     private static void applyMinimumTouchTarget(View view, int minimumPixels) {
         if (view.isClickable() || view instanceof Checkable) {
-            view.setMinimumWidth(minimumPixels);
-            view.setMinimumHeight(minimumPixels);
+            view.setMinimumWidth(Math.max(minimumPixels, view.getMinimumWidth()));
+            view.setMinimumHeight(Math.max(minimumPixels, view.getMinimumHeight()));
         }
         if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
@@ -490,21 +526,20 @@ public class MainActivity extends AppCompatActivity {
         transcriptDiagnosticsEnableButton.setEnabled(false);
         refreshTranscriptDiagnosticsUi();
         if (troubleshootingControls != null) troubleshootingControls.resume();
-        // Re-check on return from the keyboard chooser, settings, or a test run.
-        updateVoiceInputStatus();
         updateImeStatus();
         updateImeRecoveryStatus();
         updateHomeModelSummary();
-        if (nativeLoadStatus != null && nativeLoadStatus.startsWith("Error"))
-            nativeInitRequested = false;
-        // Returning from model management may make the first usable model
-        // available without recreating this Activity.
+        if (nativeLoadStatus.startsWith("Error")) nativeInitRequested = false;
         maybeStartNativeModelLoad();
+        updateVoiceInputStatus();
+        if (ModelDownloadService.OWNER.isRunning()) ModelDownloadService.OWNER.attach(homeDownload);
+        if (result.text != null) displayResult();
     }
 
     @Override
     protected void onPause() {
         transcriptRefreshAllowed = false;
+        ModelDownloadService.OWNER.detach(homeDownload);
         stopTranscriptDiagnosticsRefresh();
         dismissTranscriptDiagnosticsDialog();
         if (troubleshootingControls != null) troubleshootingControls.pause();
@@ -512,13 +547,17 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void maybeStartNativeModelLoad() {
-        if (!hasUsableSpeechModel()) {
+        if (!homeAvailable) {
+            nativeInitRequested = false;
+            nativeLoadStatus = "Waiting";
             statusText.setText(R.string.status_model_required);
             startSubsButton.setEnabled(false);
             benchButton.setEnabled(false);
             return;
         }
-        benchButton.setEnabled(nativeLoadStatus.startsWith("Ready"));
+        boolean ready = nativeLoadStatus.startsWith("Ready");
+        benchButton.setEnabled(ready);
+        startSubsButton.setEnabled(ready);
         if (!nativeInitRequested) {
             nativeInitRequested = true;
             initNative(this);
@@ -546,11 +585,27 @@ public class MainActivity extends AppCompatActivity {
                 micGranted, requestedBefore,
                 shouldShowRequestPermissionRationale(android.Manifest.permission.RECORD_AUDIO));
 
+        boolean ready = nativeLoadStatus.startsWith("Ready");
+        boolean failed = nativeLoadStatus.startsWith("Error");
+        int prompt = failed ? R.string.ostt_retry_model : !ready ? R.string.home_model_loading
+                : state == SetupState.Microphone.DENIED_PERMANENTLY ? R.string.ostt_mic_settings
+                : state == SetupState.Microphone.GRANTED ? R.string.ostt_dictate
+                : R.string.ostt_permission_hint;
+        View mic = findViewById(R.id.home_mic);
+        mic.setContentDescription(getString(prompt));
+        mic.setEnabled(ready || failed);
+        mic.setAlpha(ready || failed ? 1f : .45f);
+        TextView micLabel = findViewById(R.id.home_mic_label);
+        micLabel.setText(prompt);
+        micLabel.setEnabled(ready || failed);
+        View captions = findViewById(R.id.nav_caption);
+        captions.setEnabled(ready);
+        captions.setAlpha(ready ? 1f : .55f);
         voiceTryButton.setEnabled(state == SetupState.Microphone.GRANTED);
         voiceTryButton.setVisibility(state == SetupState.Microphone.GRANTED
-                && hasUsableSpeechModel() && nativeLoadStatus.startsWith("Ready")
+                && homeAvailable && ready
                 ? View.VISIBLE : View.GONE);
-        if (state == SetupState.Microphone.GRANTED && !hasUsableSpeechModel()) {
+        if (state == SetupState.Microphone.GRANTED && !homeAvailable) {
             setVoiceStatus(true, getString(R.string.home_microphone_allowed));
             voiceTryButton.setEnabled(false);
             voiceGrantButton.setVisibility(View.GONE);
@@ -629,18 +684,6 @@ public class MainActivity extends AppCompatActivity {
                 PendingImeTranscriptStore.hasRecordFast(this) ? View.VISIBLE : View.GONE);
     }
 
-    private void showInitialModelSetupIfNeeded() {
-        if (modelSetupPromptChecked || hasUsableSpeechModel()) return;
-        modelSetupPromptChecked = true;
-        new MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.model_setup_title)
-                .setMessage(R.string.model_setup_body)
-                .setPositiveButton(R.string.model_setup_action, (dialog, which) ->
-                        startActivity(new Intent(this, ModelsActivity.class)))
-                .setNegativeButton(R.string.model_setup_later, null)
-                .show();
-    }
-
     private boolean hasUsableSpeechModel() {
         return SpeechModelInventory.hasUsableModel(
                 getFilesDir(), BuildConfig.HAS_BUNDLED_MODEL);
@@ -678,11 +721,60 @@ public class MainActivity extends AppCompatActivity {
 
     private void setVoiceStatus(boolean ready, String message) {
         voiceStatusText.setText(message);
-        voiceStatusIcon.setImageResource(ready ? R.drawable.ic_check_circle : R.drawable.ic_error);
-        int tint = ready
-                ? ContextCompat.getColor(this, R.color.status_ok)
-                : themeColor(com.google.android.material.R.attr.colorError);
-        ImageViewCompat.setImageTintList(voiceStatusIcon, ColorStateList.valueOf(tint));
+        ((TextView) findViewById(R.id.input_status)).setText(message);
+        voiceStatusIcon.setImageResource(ready ? R.drawable.ostt_circle : R.drawable.ostt_info);
+        int color = ContextCompat.getColor(this, ready ? R.color.colorOnSurfaceVariant : R.color.colorPrimary);
+        ImageViewCompat.setImageTintList(voiceStatusIcon, ColorStateList.valueOf(color));
+    }
+
+    private void dictate() {
+        if (nativeLoadStatus.startsWith("Error")) {
+            startActivity(new Intent(this, ModelsActivity.class));
+        } else if (homeAvailable && nativeLoadStatus.startsWith("Ready")) {
+            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                handleMicrophoneAction(true);
+                return;
+            }
+            startActivityForResult(new Intent(this, HomeDictationActivity.class), REQ_DICTATE);
+        }
+    }
+
+    private void pickAudio() {
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*");
+        try {
+            startActivityForResult(picker, REQ_AUDIO);
+        } catch (ActivityNotFoundException e) {
+            snackbar(getString(R.string.ostt_picker_unavailable));
+        }
+    }
+
+    private void displayResult() {
+        if (resultDialog != null || result.text == null) return;
+        resultDialog = new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.ostt_dictated)
+                .setMessage(result.text)
+                .setNegativeButton(R.string.ostt_done, null)
+                .setPositiveButton(R.string.file_copy, null)
+                .create();
+        resultDialog.setOnDismissListener(dialog -> {
+            if (!isChangingConfigurations()) result.text = null;
+            resultDialog = null;
+        });
+        resultDialog.show();
+        resultDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            try {
+                android.content.ClipboardManager clipboard = getSystemService(android.content.ClipboardManager.class);
+                if (clipboard == null) throw new IllegalStateException("No clipboard");
+                clipboard.setPrimaryClip(ClipData.newPlainText(getString(R.string.ostt_dictated), result.text));
+                resultDialog.dismiss();
+            } catch (RuntimeException unavailable) {
+                // A restricted or oversized clipboard must not take the only copy of the result.
+                android.widget.Toast.makeText(this, R.string.ostt_copy_failed, android.widget.Toast.LENGTH_LONG).show();
+            }
+        });
+        TextView message = resultDialog.findViewById(android.R.id.message);
+        if (message != null) message.setTextIsSelectable(true);
     }
 
     private int themeColor(int attrRes) {
@@ -712,6 +804,22 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_AUDIO) {
+            Uri uri = resultCode == RESULT_OK && data != null ? data.getData() : null;
+            if (uri != null && "content".equals(uri.getScheme())) {
+                startActivity(new Intent(this, TranscribeFileActivity.class).setAction(Intent.ACTION_VIEW)
+                        .setDataAndType(uri, "audio/*").putExtra(TranscribeFileActivity.FROM_HOME, true)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+            }
+            return;
+        }
+        if (requestCode == REQ_DICTATE) {
+            if (resultCode == RESULT_OK && data != null) {
+                ArrayList<String> texts = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+                if (texts != null && !texts.isEmpty()) result.text = texts.get(0);
+            }
+            return;
+        }
         if (requestCode == REQ_SAVE_DIAGNOSTICS) {
             if (resultCode == RESULT_OK && data != null && data.getData() != null) {
                 writeDiagnosticExport(data.getData());
@@ -1204,7 +1312,9 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
-    private void handleMicrophoneAction() {
+    private void handleMicrophoneAction() { handleMicrophoneAction(false); }
+
+    private void handleMicrophoneAction(boolean startWhenGranted) {
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
                 == PackageManager.PERMISSION_GRANTED) return;
         File requested = new File(getFilesDir(), "mic_permission_requested");
@@ -1216,6 +1326,7 @@ public class MainActivity extends AppCompatActivity {
             startActivity(settings);
             return;
         }
+        dictateAfterPermission = startWhenGranted;
         micRequestedThisSession = true;
         persistMicrophoneRequested();
         requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, PERM_REQ_CODE);
@@ -1237,7 +1348,11 @@ public class MainActivity extends AppCompatActivity {
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == PERM_REQ_CODE) {
+            boolean requested = dictateAfterPermission;
+            dictateAfterPermission = false;
             updateVoiceInputStatus();
+            if (requested && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED
+                    && "home".equals(homeDestination)) dictate();
         }
     }
 
@@ -1290,9 +1405,9 @@ public class MainActivity extends AppCompatActivity {
     // Called from Rust
     public void onStatusUpdate(String status) {
         runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
             nativeLoadStatus = status == null ? "" : status;
             statusText.setText(nativeLoadStatus);
-            updateHomeModelSummary();
             updateVoiceInputStatus();
             // "Ready" may carry a suffix, e.g. "Ready (this model can't translate)".
             if (nativeLoadStatus.startsWith("Ready")) {
@@ -1304,6 +1419,11 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        if (resultDialog != null) {
+            resultDialog.setOnDismissListener(null);
+            resultDialog.dismiss();
+            resultDialog = null;
+        }
         diagnosticUiDestroyed = true;
         transcriptRefreshAllowed = false;
         transcriptEnableInFlight = false;

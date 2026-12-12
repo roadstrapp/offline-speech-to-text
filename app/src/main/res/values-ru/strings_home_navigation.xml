@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_voice_title">Настроить голосовой ввод</string>
+    <string name="home_tab">Главная</string>
+    <string name="dictionary_tab">Словарь</string>
+    <string name="home_settings_title">Настройки</string>
+    <string name="home_model_short">Модель речи</string>
+    <string name="home_model_language">Модель и язык</string>
+    <string name="home_recording_title">Запись и паузы</string>
+    <string name="home_subtitles_short">Субтитры в реальном времени</string>
+    <string name="home_privacy_title">Конфиденциальность и диагностика</string>
+    <string name="home_advanced_title">Дополнительно</string>
+    <string name="home_about_title">О приложении и справка</string>
+    <string name="home_diagnostics_info">О журналах диагностики</string>
+    <string name="home_predecode_info">О ранней обработке</string>
+    <string name="home_back">Назад</string>
+    <string name="home_on_device_model">%1$s · На устройстве</string>
+    <string name="home_choose_model">Выберите модель для начала работы</string>
+    <string name="home_model_get">Установить модель речи</string>
+    <string name="home_model_change">Сменить модель речи</string>
+    <string name="home_model_loading">Подготовка модели речи…</string>
+    <string name="home_model_attention">Проверьте модель речи</string>
+    <string name="home_microphone_allowed">Доступ к микрофону разрешён</string>
+    <string name="voice_status_not_requested">Разрешите доступ к микрофону</string>
+    <string name="voice_status_denied">Доступ к микрофону запрещён</string>
+    <string name="voice_status_denied_permanently">Микрофон заблокирован в настройках Android</string>
+    <string name="about_version">Версия %1$s (%2$d) · Исходный код MIT · Granite Speech 5 Apache 2.0 · Parakeet v3 CC BY 4.0</string>
+    <string name="btn_voice_try_again">Снова запросить доступ к микрофону</string>
+    <string name="btn_open_app_settings">Открыть настройки приложения</string>
+    <string name="btn_foreground_record">Запись при смене приложений</string>
+    <string name="ime_status_disabled">Отключена. Включите её в настройках Android.</string>
+    <string name="ime_status_enabled">Включена. Выберите её в списке клавиатур.</string>
+    <string name="ime_status_selected">Включена и выбрана.</string>
+    <string name="btn_ime_enable">Включить голосовую клавиатуру</string>
+    <string name="btn_ime_choose">Выбрать голосовую клавиатуру</string>
+    <string name="btn_ime_switch">Сменить клавиатуру</string>
+    <string name="ime_recovery_open_button">Открыть сохранённый текст</string>
+</resources>

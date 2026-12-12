@@ -3,7 +3,7 @@
     <string name="welcome_title">Saisie vocale &amp; sous-titres</string>
     <string name="welcome_subtitle">Entièrement hors ligne, privé et rapide.</string>
 
-    <string name="section_ime">Alternative : clavier vocal</string>
+    <string name="section_ime">Clavier vocal</string>
     <string name="desc_ime">Vous préférez un clavier dédié ? Activez le clavier Offline Speech to Text, puis passez-y depuis le sélecteur de clavier quand vous voulez la saisie vocale comme clavier à part entière.</string>
     <string name="btn_ime_settings">Ouvrir les paramètres du clavier</string>
 
@@ -70,11 +70,11 @@
     <string name="models_delete">Supprimer le modèle</string>
     <string name="models_delete_confirm">Supprimer %1$s du stockage de l\'application ?</string>
     <string name="models_language_section">Langue</string>
-    <string name="models_language_desc">Utilisez « Automatique », sauf si la langue ou l\'alphabet est incorrect ; les choix incompatibles sont ignorés.</string>
+    <string name="models_language_desc">Choisissez « Automatique » si le modèle détecte la langue. Pour Canary, choisissez la langue parlée.</string>
     <string name="models_language_auto">Automatique</string>
     <string name="models_language_saved">Langue enregistrée</string>
     <string name="models_translate">Traduire en anglais</string>
-    <string name="models_translate_desc">Pour les modèles qui le prennent en charge (p. ex. Whisper) : la parole dans n\'importe quelle langue devient du texte anglais, y compris dans les sous-titres en direct. Ignoré par les autres modèles.</string>
+    <string name="models_translate_desc">Les modèles compatibles traduisent les langues prises en charge vers l’anglais, y compris dans les sous-titres en direct. Granite 4.1 2B peut traduire. Granite Speech 5 transcrit uniquement.</string>
     <string name="btn_models">Gérer les modèles vocaux</string>
     <string name="models_threads_section">Threads CPU</string>
     <string name="models_threads_desc">« Automatique » est recommandé. Essayez une autre valeur seulement si la transcription est lente.</string>
@@ -93,8 +93,8 @@
     <string name="theme_dark">Sombre</string>
 
     <string name="section_voice">Saisie vocale</string>
-    <string name="voice_status_ready">Prêt. Dans n\'importe quelle app, touchez le micro d\'un clavier pris en charge et votre parole est saisie dans le champ de texte.</string>
-    <string name="voice_status_almost">Presque terminé. Quand vous touchez le micro de votre clavier, choisissez « Offline Speech to Text » puis « Toujours ». Touchez « Essayer la saisie vocale » ci-dessous pour le configurer maintenant.</string>
+    <string name="voice_status_ready">Saisie vocale prête</string>
+    <string name="voice_status_almost">Choisissez OSTT à l’ouverture de la saisie vocale</string>
     <string name="btn_voice_try">Essayer la saisie vocale</string>
     <string name="btn_voice_grant">Autoriser le microphone</string>
     <string name="btn_voice_help">Aide à la configuration</string>

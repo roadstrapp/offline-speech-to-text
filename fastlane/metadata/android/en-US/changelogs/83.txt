@@ -1,0 +1,1 @@
+Tap the microphone on Home to dictate. Setup recommends Granite Speech 5 when it fits your phone and languages. Existing installations keep their selected model. Compare download sizes and estimated speed before switching. Dictionary gives preferred words and exact corrections separate tabs.

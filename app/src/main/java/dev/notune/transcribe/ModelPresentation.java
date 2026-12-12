@@ -14,6 +14,19 @@ public final class ModelPresentation {
         if (descriptor == null) return "Model";
         if ("parakeet-tdt-0.6b-v3-q4km".equals(descriptor.id)) return "Parakeet v3";
         if ("parakeet-primeline-q4km".equals(descriptor.id)) return "Parakeet primeLine";
+        switch (descriptor.fileName) {
+            case ModelCatalog.GRANITE_4_1_2B_FILE: return "Granite 4.1 2B";
+            case ModelCatalog.CANARY_FLASH_FILE: return "Canary 180M Flash";
+            case "canary-1b-v2-Q4_K_M.gguf": return "Canary 1B v2";
+            case "parakeet-ultra-Q4_K_M.gguf": return "Parakeet Ultra";
+            case "whisper-tiny.en-Q4_K_M.gguf": return "Whisper Tiny.en";
+            case "whisper-tiny-Q4_K_M.gguf": return "Whisper Tiny";
+            case "whisper-base-Q4_K_M.gguf": return "Whisper Base";
+            case "whisper-small-Q4_K_M.gguf": return "Whisper Small";
+            case "whisper-medium-Q4_K_M.gguf": return "Whisper Medium";
+            case ModelCatalog.WHISPER_TURBO_FILE: return "Whisper Large v3 Turbo";
+            case "whisper-large-v3-Q4_K_M.gguf": return "Whisper Large v3";
+        }
         String label = descriptor.displayName.replaceAll("\\s*·\\s*Q[0-9][A-Za-z0-9_]*$", "");
         return label.trim();
     }

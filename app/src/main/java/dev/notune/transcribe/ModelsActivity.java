@@ -3,7 +3,6 @@ package dev.notune.transcribe;
 import android.Manifest;
 import android.content.ContentResolver;
 import android.content.Intent;
-import android.app.ActivityManager;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
@@ -11,7 +10,6 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
@@ -21,10 +19,8 @@ import android.view.View;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
-import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
-import android.widget.RadioButton;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.ScrollView;
@@ -44,26 +40,13 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
-import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/**
- * Lets the user pick the speech model: the recommended Parakeet model, or any
- * transcribe.cpp GGUF model imported from a local file. The primary action
- * downloads, verifies, installs, and activates the recommended model inside
- * the app. Browser links and the system file picker remain explicit manual
- * alternatives.
- *
- * The selection is stored as marker files in filesDir (same pattern as the
- * other settings), read by the Rust engine loader:
- *   - {@code active_model}: file name of the GGUF under {@code files/models/},
- *     absent/empty = bundled model when present, otherwise no model.
- *   - {@code model_language}: optional language hint for GGUF models.
- */
+/** Model browsing and explicit acquisition. The service owns downloads across navigation. */
 public class ModelsActivity extends AppCompatActivity {
     private static final String TAG = "ModelsActivity";
     private static final int REQ_PICK_MODEL = 301;
@@ -96,33 +79,46 @@ public class ModelsActivity extends AppCompatActivity {
         }
     }
 
-    private static final class CatalogRow {
-        final Button action;
-        final View progressArea;
-        final ProgressBar progress;
-        final TextView progressText;
+    static final String EXTRA_PAGE = "models.page";
+    static final String EXTRA_MODEL_ID = "models.id";
+    static final String EXTRA_FROM_SETUP = "models.setup";
+    private static final String EXTRA_DOWNLOAD = "models.consent";
+    static final int PAGE_HOME = 0;
+    static final int PAGE_COMPARE = 1;
+    static final int PAGE_LANGUAGE = 2;
+    static final int PAGE_PREFERENCES = 3;
+    static final int PAGE_DETAIL = 4;
+    private static final int PAGE_FAMILIES = 5;
+    private static final int PAGE_VERSIONS = 6;
+    private static final int PAGE_IMPORT = 7;
+    private static final int PAGE_IMPORTED = 8;
+    private static final String STATE_ROUTES = "models.routes";
+    private static final String ARGUMENT = "argument";
+    private static final String RIGHT_ID = "right";
+    private static final String SCROLL_Y = "scrollY";
+    private static final String EXPANDED = "expanded";
 
-        CatalogRow(Button action, View progressArea, ProgressBar progress,
-                   TextView progressText) {
-            this.action = action;
-            this.progressArea = progressArea;
-            this.progress = progress;
-            this.progressText = progressText;
-        }
+    // Consume a setup tap once. Restoring this activity from a saved task or process
+    // must not replay a download, even if Android retained the original intent.
+    private static String pendingConsent;
+
+    static Intent downloadIntent(Context context, ModelDescriptor model) {
+        pendingConsent = java.util.UUID.randomUUID().toString();
+        return new Intent(context, ModelsActivity.class)
+                .putExtra(EXTRA_FROM_SETUP, true)
+                .putExtra(EXTRA_PAGE, PAGE_DETAIL)
+                .putExtra(EXTRA_MODEL_ID, model.id)
+                .putExtra(EXTRA_DOWNLOAD, pendingConsent);
     }
 
-
+    private ModelsUi ui;
+    private ScrollView scroll;
+    private LinearLayout header;
+    private LinearLayout actions;
     private LinearLayout modelList;
     private LinearLayout downloadCatalog;
-    private Spinner catalogFamilySpinner;
-    private final List<Button> catalogDownloadButtons = new ArrayList<>();
-    private final Map<String, CatalogRow> catalogRows = new LinkedHashMap<>();
-    private final List<String> catalogFamilies = new ArrayList<>();
     private TextView statusText;
     private TextView activeSummaryText;
-    private View importArea;
-    private ProgressBar importBar;
-    private TextView importText;
     private Button importButton;
     private Button retryButton;
     private Button downloadButton;
@@ -130,20 +126,19 @@ public class ModelsActivity extends AppCompatActivity {
     private Spinner goalSpinner;
     private ModelDescriptor recommendedModel;
     private boolean recommendationUsesInstalledModel;
-    private View recommendedProgressArea;
-    private ProgressBar recommendedProgress;
-    private TextView recommendedProgressText;
+    private boolean recommendationUsesBundledModel;
     private Spinner languageSpinner;
     private List<String> languageTags = new ArrayList<>();
     private com.google.android.material.materialswitch.MaterialSwitch translateSwitch;
-
-    private boolean recommendationUsesBundledModel;
-    private static final int PAGE_HOME = 0;
-    private static final int PAGE_INSTALLED = 1;
-    private static final int PAGE_BROWSE = 2;
-    private static final int PAGE_PREFERENCES = 3;
-    private static final String STATE_PAGE = "models_page";
-    private int page = PAGE_HOME;
+    private final Map<String, List<ModelDescriptor>> families = new LinkedHashMap<>();
+    private final List<String> installedNames = new ArrayList<>();
+    private String activeFile = "";
+    private boolean builtInAvailable;
+    private boolean hasInstalledModels;
+    private boolean fromSetup;
+    private ArrayList<Bundle> routes = new ArrayList<>();
+    private int page;
+    private boolean expanded;
     private View transferCard;
     private TextView transferText;
     private ProgressBar transferBar;
@@ -161,82 +156,51 @@ public class ModelsActivity extends AppCompatActivity {
             @Override public void handleOnBackPressed() { handleBackNavigation(); }
         });
         setContentView(R.layout.activity_models);
-
+        OsttNavigation.bind(this, R.id.navigation_models);
+        ui = new ModelsUi(this);
+        header = findViewById(R.id.models_header);
+        actions = findViewById(R.id.models_actions);
+        scroll = findViewById(R.id.models_scroll);
         modelList = findViewById(R.id.model_list);
         downloadCatalog = findViewById(R.id.download_catalog);
-        catalogFamilySpinner = findViewById(R.id.spinner_catalog_family);
         statusText = findViewById(R.id.txt_model_status);
         activeSummaryText = findViewById(R.id.text_active_model_summary);
-        importArea = findViewById(R.id.import_area);
-        importBar = findViewById(R.id.import_progress);
-        importText = findViewById(R.id.txt_import);
         importButton = findViewById(R.id.btn_import);
         retryButton = findViewById(R.id.btn_model_retry);
         downloadButton = findViewById(R.id.btn_download_recommended);
         recommendationText = findViewById(R.id.text_model_recommendation);
         goalSpinner = findViewById(R.id.spinner_model_goal);
-        recommendedProgressArea = findViewById(R.id.recommended_download_progress_area);
-        recommendedProgress = findViewById(R.id.recommended_download_progress);
-        recommendedProgressText = findViewById(R.id.txt_recommended_download_progress);
         languageSpinner = findViewById(R.id.spinner_language);
-
         translateSwitch = findViewById(R.id.switch_translate);
         transferCard = findViewById(R.id.card_transfer);
         transferText = findViewById(R.id.text_transfer);
         transferBar = findViewById(R.id.bar_transfer);
-        findViewById(R.id.btn_cancel_transfer)
-                .setOnClickListener(v -> DOWNLOAD_LIFECYCLE.cancel());
-        findViewById(R.id.btn_models_language)
-                .setOnClickListener(v -> showPage(PAGE_PREFERENCES));
-        findViewById(R.id.btn_models_installed)
-                .setOnClickListener(v -> showPage(PAGE_INSTALLED));
-        findViewById(R.id.btn_models_browse)
-                .setOnClickListener(v -> showPage(PAGE_BROWSE));
-        findViewById(R.id.btn_models_import)
-                .setOnClickListener(v -> {
-                    if (!DOWNLOAD_LIFECYCLE.isRunning() && !IMPORT_LIFECYCLE.isRunning())
-                        importButton.performClick();
-                });
-        findViewById(R.id.btn_models_preferences)
-                .setOnClickListener(v -> showPage(PAGE_PREFERENCES));
-        com.google.android.material.appbar.MaterialToolbar modelToolbar = findViewById(R.id.toolbar);
-        modelToolbar.getMenu().add(0, R.id.btn_models_browse, 0, R.string.models_other_models);
-        modelToolbar.getMenu().add(0, R.id.btn_models_import, 1, R.string.models_import_short);
-        modelToolbar.getMenu().add(0, R.id.btn_models_preferences, 2, R.string.models_preferences);
-        modelToolbar.getMenu().add(0, R.id.models_network_settings, 3, R.string.models_remove_network_action);
-        modelToolbar.setOnMenuItemClickListener(item -> {
-            if (item.getItemId() == R.id.models_network_settings) { openAppSettings(); return true; }
-            View action = findViewById(item.getItemId());
-            if (action == null || !action.isEnabled()) return false;
-            action.performClick();
-            return true;
-        });
-        LinearLayout pageContent = (LinearLayout) findViewById(R.id.card_recommendation).getParent();
-        View recommendation = findViewById(R.id.card_recommendation);
-        View[] navigation = new View[] {findViewById(R.id.btn_models_installed),
-                findViewById(R.id.btn_models_browse), findViewById(R.id.btn_models_import),
-                findViewById(R.id.btn_models_preferences)};
-        for (View item : navigation) pageContent.removeView(item);
-        int afterRecommendation = pageContent.indexOfChild(recommendation) + 1;
-        for (View item : navigation) pageContent.addView(item, afterRecommendation++);
-        ((com.google.android.material.appbar.MaterialToolbar) findViewById(R.id.toolbar))
-                .setNavigationIcon(R.drawable.ic_arrow_back);
-        ((com.google.android.material.appbar.MaterialToolbar) findViewById(R.id.toolbar))
-                .setNavigationContentDescription(R.string.models_back);
-        ((com.google.android.material.appbar.MaterialToolbar) findViewById(R.id.toolbar))
-                .setNavigationOnClickListener(v -> handleBackNavigation());
+        fromSetup = getIntent().getBooleanExtra(EXTRA_FROM_SETUP, false);
+        setupDownloadCatalog();
+        int initial = getIntent().getIntExtra(EXTRA_PAGE, PAGE_HOME);
+        String modelId = getIntent().getStringExtra(EXTRA_MODEL_ID);
+        if (savedInstanceState != null) {
+            routes = savedInstanceState.getParcelableArrayList(STATE_ROUTES);
+            expanded = savedInstanceState.getBoolean(EXPANDED);
+        } else {
+            expanded = initial == PAGE_HOME || getIntent().hasExtra(EXTRA_DOWNLOAD);
+        }
+        if (routes == null) routes = new ArrayList<>();
+        if (routes.isEmpty()) {
+            if (initial < PAGE_HOME || initial > PAGE_DETAIL
+                    || (initial == PAGE_DETAIL && catalogModel(modelId) == null)) initial = PAGE_HOME;
+            routes.add(route(initial, modelId));
+        }
+        page = current().getInt(EXTRA_PAGE);
 
         importButton.setOnClickListener(v -> {
+            if (transferBusy()) return;
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
             intent.setType("*/*");
             startActivityForResult(intent, REQ_PICK_MODEL);
         });
-
         findViewById(R.id.btn_model_links).setOnClickListener(v -> showLinksDialog());
-        // Bundled builds switch locally. Small developer builds use this tap
-        // as explicit consent for a verified download; browsing websites stays
-        // a separate, clearly secondary action below manual import.
         downloadButton.setOnClickListener(v -> {
             if (recommendedModel == null) return;
             if (recommendationUsesBundledModel) {
@@ -250,98 +214,97 @@ public class ModelsActivity extends AppCompatActivity {
         findViewById(R.id.btn_recommended_details).setOnClickListener(v -> {
             if (recommendedModel != null) showModelDetails(recommendedModel);
         });
-        findViewById(R.id.btn_cancel_recommended_download)
-                .setOnClickListener(v -> DOWNLOAD_LIFECYCLE.cancel());
         retryButton.setOnClickListener(v -> {
-            if (!manualReloadInFlight.compareAndSet(false, true)) return;
+            if (transferBusy() || !manualReloadInFlight.compareAndSet(false, true)) return;
             retryButton.setEnabled(false);
             showModelStatus(getString(R.string.models_loading));
-            // JNI captures the activity reference and performs model reset/load
-            // on its own Rust worker thread; this call itself returns promptly.
             reloadModel(this);
         });
-
         setupLanguageSpinner();
         setupSpokenLanguages();
         setupThreadsSpinner();
         setupGoalSpinner();
-        setupDownloadCatalog();
-
         translateSwitch.setChecked(!readConfig("model_translate").isEmpty());
         translateSwitch.setOnCheckedChangeListener((btn, checked) -> {
             writeConfig("model_translate", checked ? "1" : "");
             updateRecommendation();
-            showModelStatus(getString(R.string.models_loading));
-            reloadModel(this);
+            reloadAfterPreferenceChange();
         });
         refreshList();
-        updateRecommendation();
-        showPage(savedInstanceState == null ? PAGE_HOME
-                : savedInstanceState.getInt(STATE_PAGE, PAGE_HOME));
+        if (savedInstanceState != null) restoreScroll();
+
+        String consent = getIntent().getStringExtra(EXTRA_DOWNLOAD);
+        if (savedInstanceState == null && consent != null && consent.equals(pendingConsent)) {
+            pendingConsent = null;
+            ModelDescriptor chosen = catalogModel(modelId);
+            if (chosen != null && !isInstalled(chosen) && !transferBusy()) {
+                beginDownload(chosen, DOWNLOAD_ORIGIN_RECOMMENDED);
+            }
+        }
     }
 
     @Override
     protected void onSaveInstanceState(Bundle outState) {
-        outState.putInt(STATE_PAGE, page);
+        current().putInt(SCROLL_Y, scroll.getScrollY());
+        outState.putParcelableArrayList(STATE_ROUTES, routes);
+        outState.putBoolean(EXPANDED, expanded);
         super.onSaveInstanceState(outState);
     }
 
-    private boolean hasInstalledModels;
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        ui = new ModelsUi(this);
+        renderPage();
+    }
+
+    private static Bundle route(int page, String argument) {
+        Bundle route = new Bundle();
+        route.putInt(EXTRA_PAGE, page);
+        route.putString(ARGUMENT, argument);
+        return route;
+    }
+
+    private Bundle current() {
+        return routes.get(routes.size() - 1);
+    }
 
     private void showPage(int next) {
-        if (next < PAGE_HOME || next > PAGE_PREFERENCES) next = PAGE_HOME;
-        page = next;
-        android.view.Menu options = ((com.google.android.material.appbar.MaterialToolbar)
-                findViewById(R.id.toolbar)).getMenu();
-        for (int index = 0; index < options.size(); index++) {
-            android.view.MenuItem option = options.getItem(index);
-            option.setVisible(option.getItemId() == R.id.models_network_settings
-                    ? next == PAGE_PREFERENCES : next == PAGE_HOME);
-        }
+        showPage(route(next, null));
+    }
 
-        findViewById(R.id.btn_models_language).setVisibility(next == PAGE_HOME ? View.VISIBLE : View.GONE);
-        findViewById(R.id.btn_models_installed).setVisibility(View.GONE);
-        findViewById(R.id.btn_models_browse).setVisibility(View.GONE);
-        findViewById(R.id.btn_models_import).setVisibility(View.GONE);
-        findViewById(R.id.btn_models_preferences).setVisibility(View.GONE);
-        findViewById(R.id.card_recommendation).setVisibility(
-                (next == PAGE_HOME && !hasInstalledModels && !transferBusy()) || next == PAGE_PREFERENCES ? View.VISIBLE : View.GONE);
-        ((TextView) findViewById(R.id.text_models_recommendation_heading)).setText(
-                next == PAGE_PREFERENCES ? R.string.models_goal_heading : R.string.models_recommended_section);
-        recommendationText.setVisibility(next == PAGE_HOME ? View.VISIBLE : View.GONE);
-        downloadButton.setVisibility(next == PAGE_HOME && recommendedModel != null
-                ? View.VISIBLE : View.GONE);
-        findViewById(R.id.btn_recommended_details).setVisibility(
-                next == PAGE_HOME && recommendedModel != null ? View.VISIBLE : View.GONE);
-        findViewById(R.id.spinner_model_goal).setVisibility(
-                next == PAGE_PREFERENCES ? View.VISIBLE : View.GONE);
-        findViewById(R.id.card_installed_models).setVisibility(next == PAGE_INSTALLED || (next == PAGE_HOME && hasInstalledModels) ? View.VISIBLE : View.GONE);
-        findViewById(R.id.card_download_catalog).setVisibility(next == PAGE_BROWSE ? View.VISIBLE : View.GONE);
-        findViewById(R.id.card_manual_models).setVisibility(
-                next == PAGE_INSTALLED || next == PAGE_BROWSE ? View.VISIBLE : View.GONE);
-        findViewById(R.id.card_model_language).setVisibility(
-                next == PAGE_PREFERENCES ? View.VISIBLE : View.GONE);
-        findViewById(R.id.card_model_threads).setVisibility(
-                next == PAGE_PREFERENCES ? View.VISIBLE : View.GONE);
-        ((com.google.android.material.appbar.MaterialToolbar) findViewById(R.id.toolbar)).setTitle(
-                next == PAGE_HOME ? R.string.models_title : next == PAGE_INSTALLED
-                        ? R.string.models_active_section : next == PAGE_BROWSE
-                        ? R.string.models_catalog_section : R.string.models_preferences);
-        ((ScrollView) findViewById(R.id.models_scroll)).smoothScrollTo(0, 0);
+    private void showPage(Bundle next) {
+        current().putInt(SCROLL_Y, scroll.getScrollY());
+        routes.add(next);
+        page = next.getInt(EXTRA_PAGE);
+        renderPage();
+        scroll.scrollTo(0, 0);
+    }
+
+    private void restoreScroll() {
+        Bundle route = current();
+        scroll.post(() -> {
+            if (current() == route) scroll.scrollTo(0, route.getInt(SCROLL_Y));
+        });
     }
 
     private void handleBackNavigation() {
-        if (page != PAGE_HOME) {
-            showPage(PAGE_HOME);
-            return;
-        }
         if (IMPORT_LIFECYCLE.isRunning()) {
             new MaterialAlertDialogBuilder(this)
                     .setMessage(R.string.models_import_leave_body)
                     .setPositiveButton(R.string.models_stay, null).show();
-            return;
+        } else if (expanded && hasTransfer()) {
+            expanded = false;
+            renderPage();
+            scroll.scrollTo(0, 0);
+        } else if (routes.size() > 1) {
+            routes.remove(routes.size() - 1);
+            page = current().getInt(EXTRA_PAGE);
+            renderPage();
+            restoreScroll();
+        } else {
+            finish();
         }
-        finish();
     }
 
     @Override
@@ -364,27 +327,22 @@ public class ModelsActivity extends AppCompatActivity {
     }
 
     private void setupDownloadCatalog() {
-        catalogFamilies.clear();
-        catalogFamilies.add(getString(R.string.models_catalog_all));
-        LinkedHashSet<String> families = new LinkedHashSet<>();
-        for (ModelDescriptor model : ModelCatalog.curatedDownloads()) {
-            families.add(model.architecture);
+        for (String name : Arrays.asList("Granite", "Parakeet", "Whisper", "Canary")) {
+            families.put(name, new ArrayList<>());
         }
-        catalogFamilies.addAll(families);
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(
-                this, android.R.layout.simple_spinner_item, catalogFamilies);
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        catalogFamilySpinner.setAdapter(adapter);
-        int defaultFamily = catalogFamilies.indexOf("Parakeet");
-        if (defaultFamily >= 0) catalogFamilySpinner.setSelection(defaultFamily, false);
-        catalogFamilySpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(
-                    AdapterView<?> parent, View view, int position, long id) {
-                renderDownloadCatalog();
-            }
-            @Override public void onNothingSelected(AdapterView<?> parent) { }
-        });
-        renderDownloadCatalog();
+        for (ModelDescriptor model : ModelCatalog.curatedDownloads()) {
+            families.computeIfAbsent(model.architecture, key -> new ArrayList<>()).add(model);
+        }
+        families.values().removeIf(List::isEmpty);
+        for (List<ModelDescriptor> models : families.values()) {
+            models.sort(Comparator.comparingLong(model -> model.byteSize));
+        }
+    }
+
+    private ModelDescriptor catalogModel(String id) {
+        ModelDescriptor model = ModelCatalog.findById(id);
+        return model != null && families.containsKey(model.architecture)
+                && families.get(model.architecture).contains(model) ? model : null;
     }
 
     private void setupGoalSpinner() {
@@ -395,8 +353,8 @@ public class ModelsActivity extends AppCompatActivity {
                 getString(R.string.models_goal_translate),
                 getString(R.string.models_goal_quality));
         ArrayAdapter<String> adapter = new ArrayAdapter<>(
-                this, android.R.layout.simple_spinner_item, labels);
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+                this, R.layout.models_spinner, labels);
+        adapter.setDropDownViewResource(R.layout.models_spinner_option);
         goalSpinner.setAdapter(adapter);
         goalSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(
@@ -418,142 +376,397 @@ public class ModelsActivity extends AppCompatActivity {
         }
     }
 
-    private void renderDownloadCatalog() {
-        if (downloadCatalog == null || catalogFamilySpinner == null) return;
+    // --- Model browser -----------------------------------------------------
+
+    private void visible(int id, boolean show) {
+        findViewById(id).setVisibility(show ? View.VISIBLE : View.GONE);
+    }
+
+    private String titleOf(Bundle route) {
+        String argument = route.getString(ARGUMENT);
+        switch (route.getInt(EXTRA_PAGE)) {
+            case PAGE_COMPARE: return getString(R.string.ostt_compare);
+            case PAGE_FAMILIES: return getString(R.string.models_families_title);
+            case PAGE_VERSIONS: return argument;
+            case PAGE_DETAIL: return ModelPresentation.shortName(ModelCatalog.findById(argument));
+            case PAGE_IMPORTED: return ModelPresentation.importedName(argument);
+            case PAGE_IMPORT: return getString(R.string.models_import_link);
+            case PAGE_LANGUAGE: return getString(R.string.ostt_language);
+            case PAGE_PREFERENCES: return getString(R.string.models_preferences);
+            default: return getString(R.string.ostt_models);
+        }
+    }
+
+    private void renderPage() {
+        boolean busy = transferBusy();
+        boolean progress = hasTransfer();
+        boolean full = progress && (expanded || IMPORT_LIFECYCLE.isRunning());
+        boolean home = !full && page == PAGE_HOME;
+        boolean preferences = !full && page == PAGE_PREFERENCES;
+        header.removeAllViews();
+        actions.removeAllViews();
         downloadCatalog.removeAllViews();
-        catalogDownloadButtons.clear();
-        catalogRows.clear();
-        int position = catalogFamilySpinner.getSelectedItemPosition();
-        String selected = position > 0 && position < catalogFamilies.size()
-                ? catalogFamilies.get(position) : null;
-        boolean busy = DOWNLOAD_LIFECYCLE.isRunning() || IMPORT_LIFECYCLE.isRunning();
-        ModelRecommendation.DeviceProfile device = currentDeviceProfile();
-        boolean builtInAvailable = hasBuiltInModelAvailable();
-        ModelDownloadLifecycle.Snapshot download = DOWNLOAD_LIFECYCLE.snapshot();
-        List<ModelDescriptor> visibleModels = new ArrayList<>();
-        for (ModelDescriptor model : ModelCatalog.curatedDownloads()) {
-            boolean isRunningModel = download.state == ModelDownloadLifecycle.State.RUNNING
-                    && model.id.equals(download.modelId);
-            if (selected != null && !selected.equals(model.architecture) && !isRunningModel) continue;
-            visibleModels.add(model);
+        modelList.removeAllViews();
+        visible(R.id.main_navigation, home && !fromSetup);
+        visible(R.id.card_model_language, !full && page == PAGE_LANGUAGE);
+        visible(R.id.card_model_threads, preferences);
+        visible(R.id.card_manual_models, !full && page == PAGE_IMPORT);
+        visible(R.id.card_installed_models, home && hasInstalledModels);
+        visible(R.id.card_recommendation, !busy && (preferences || (home && !hasInstalledModels)));
+        visible(R.id.card_download_catalog, !full);
+        importButton.setEnabled(!busy);
+        goalSpinner.setEnabled(!busy);
+        translateSwitch.setEnabled(!busy);
+        findViewById(R.id.spinner_threads).setEnabled(!busy);
+        retryButton.setEnabled(!busy && !manualReloadInFlight.get());
+        updateSpokenLanguagesUi();
+        if (busy) {
+            downloadButton.setEnabled(false);
+            languageSpinner.setEnabled(false);
+            findViewById(R.id.btn_spoken_languages).setEnabled(false);
+            findViewById(R.id.btn_spoken_languages_canary).setEnabled(false);
         }
-        visibleModels.sort(Comparator.comparing((ModelDescriptor model) -> model.architecture)
-                .thenComparingLong(model -> model.byteSize));
-        String renderedFamily = null;
-        for (ModelDescriptor model : visibleModels) {
-            if (!model.architecture.equals(renderedFamily)) {
-                renderedFamily = model.architecture;
-                addFamilyHeader(renderedFamily);
-            }
-            View row = getLayoutInflater().inflate(
-                    R.layout.item_model_download, downloadCatalog, false);
-            ((TextView) row.findViewById(R.id.txt_download_model_name))
-                    .setText(ModelPresentation.shortName(model));
-            ((TextView) row.findViewById(R.id.txt_download_model_meta)).setText(
-                    Formatter.formatShortFileSize(this, model.byteSize));
-            String guidance = deviceFitLabel(ModelGuidance.fit(model, device));
-            if (ModelCatalog.WHISPER_TURBO_FILE.equals(model.fileName)) {
-                guidance = getString(R.string.model_desc_whisper_turbo, guidance);
-            }
-            if (ModelCatalog.CANARY_FLASH_FILE.equals(model.fileName)) {
-                guidance = getString(R.string.models_canary_flash_guidance, guidance);
-            }
-            if (ModelCatalog.GRANITE_5_FILE.equals(model.fileName)) {
-                guidance = getString(R.string.models_granite_guidance, guidance);
-            }
-            if (ModelCatalog.GRANITE_4_1_2B_FILE.equals(model.fileName)) {
-                guidance = getString(R.string.models_granite_2b_guidance, guidance);
-            }
-            ((TextView) row.findViewById(R.id.txt_download_model_guidance)).setText(guidance);
-            row.findViewById(R.id.btn_download_details)
-                    .setOnClickListener(v -> showModelDetails(model));
-            Button action = row.findViewById(R.id.btn_download_model);
-            File installed = new File(modelsDir(), model.fileName);
-            boolean builtIn = builtInAvailable
-                    && DefaultModelContract.FILE_NAME.equals(model.fileName);
-            boolean verified = VerifiedModelProvenance.isVerified(
-                    getFilesDir(), installed, model);
-            boolean cpuCompatible = device.arm64
-                    && (!model.requiresDotProduct || device.dotProduct)
-                    && (!model.requiresFp16 || device.fp16);
-            boolean enoughRam = device.totalRamBytes >= model.minimumRamBytes;
-            boolean enoughStorage = device.freeStorageBytes >= model.minimumFreeBytes;
-            ModelDownloadLifecycle.Snapshot downloadSnapshot = DOWNLOAD_LIFECYCLE.snapshot();
-            boolean failedHere = downloadSnapshot.state == ModelDownloadLifecycle.State.FAILED
-                    && model.id.equals(downloadSnapshot.modelId);
-            if (builtIn) {
-                action.setText(BuildConfig.HAS_BUNDLED_MODEL
-                        ? R.string.models_included : R.string.models_installed);
-            } else if (verified) {
-                action.setText(R.string.models_installed);
-            } else if (!cpuCompatible) {
-                action.setText(R.string.models_device_unsupported);
-            } else if (!enoughRam) {
-                action.setText(R.string.models_needs_memory);
-            } else if (!enoughStorage) {
-                action.setText(R.string.models_needs_storage);
-            } else if (failedHere) {
-                action.setText(R.string.models_retry_download);
-            } else {
-                action.setText(R.string.models_download);
-            }
-            action.setEnabled(!builtIn && !verified && !busy
-                    && cpuCompatible && enoughRam && enoughStorage);
-            action.setOnClickListener(v -> beginDownload(model, DOWNLOAD_ORIGIN_CATALOG));
-            row.findViewById(R.id.btn_cancel_model_download)
-                    .setOnClickListener(v -> DOWNLOAD_LIFECYCLE.cancel());
-            catalogDownloadButtons.add(action);
-            catalogRows.put(model.id, new CatalogRow(
-                    action,
-                    row.findViewById(R.id.model_download_progress_area),
-                    row.findViewById(R.id.model_download_progress),
-                    row.findViewById(R.id.txt_model_download_progress)));
-            downloadCatalog.addView(row);
+        transferCard.setVisibility(progress ? View.VISIBLE : View.GONE);
+        if (full) {
+            renderTransferPage();
+            return;
         }
-        renderProgress(DOWNLOAD_LIFECYCLE.snapshot());
+        if (!home || fromSetup) {
+            String previous = routes.size() > 1 ? titleOf(routes.get(routes.size() - 2))
+                    : getString(fromSetup ? R.string.ostt_title : R.string.home_settings_title);
+            ui.back(header, previous, this::handleBackNavigation);
+        }
+        String title = titleOf(current());
+        setTitle(title);
+        ui.title(header, title, home ? this::compareDefault : null);
+        if (progress) {
+            LinearLayout recovery = findViewById(R.id.models_recovery);
+            recovery.removeAllViews();
+            ui.action(recovery, false, getString(R.string.ostt_show_download), 0, () -> {
+                expanded = true;
+                renderPage();
+                scroll.scrollTo(0, 0);
+            });
+            renderProgress(DOWNLOAD_LIFECYCLE.snapshot());
+        }
+        switch (page) {
+            case PAGE_HOME: renderHome(); break;
+            case PAGE_FAMILIES: renderFamilies(); break;
+            case PAGE_VERSIONS: renderVersions(current().getString(ARGUMENT)); break;
+            case PAGE_DETAIL: renderDetails(ModelCatalog.findById(current().getString(ARGUMENT))); break;
+            case PAGE_IMPORTED: renderImportDetails(current().getString(ARGUMENT)); break;
+            case PAGE_COMPARE: renderComparison(); break;
+            case PAGE_PREFERENCES:
+                ui.action(actions, false, getString(R.string.models_remove_network_action),
+                        R.drawable.ostt_lock, this::openAppSettings).setId(R.id.models_network_settings);
+                break;
+        }
+    }
+
+    private int familyIcon(String family) {
+        switch (family) {
+            case "Granite": return R.drawable.models_granite;
+            case "Parakeet": return R.drawable.ostt_globe;
+            case "Whisper": return R.drawable.models_feather;
+            case "Canary": return R.drawable.models_translate;
+            default: return R.drawable.ostt_layers;
+        }
+    }
+
+    private String familyDescription(String family, boolean full) {
+        switch (family) {
+            case "Granite": return getString(full ? R.string.models_granite_intro : R.string.models_granite_summary);
+            case "Parakeet": return getString(full ? R.string.models_parakeet_intro : R.string.models_parakeet_summary);
+            case "Whisper": return getString(full ? R.string.models_whisper_intro : R.string.models_whisper_summary);
+            case "Canary": return getString(full ? R.string.models_canary_intro : R.string.models_canary_summary);
+            default: return getString(R.string.models_family_specialist);
+        }
+    }
+
+    private String size(ModelDescriptor model) {
+        return Formatter.formatShortFileSize(this, model.byteSize);
+    }
+
+    private String languageCount(ModelDescriptor model) {
+        return getResources().getQuantityString(R.plurals.ostt_language_count,
+                model.languages.size(), model.languages.size());
+    }
+
+    private String pair(String first, String second) {
+        return getString(R.string.models_compact_meta, first, second);
+    }
+
+    private void renderHome() {
+        if (hasInstalledModels) {
+            updateActiveSummary(activeFile, installedNames);
+            if (builtInAvailable && activeFile.isEmpty()) addModelRow(null, true);
+            if (!activeFile.isEmpty()) addModelRow(activeFile, true);
+            boolean installedHeading = false;
+            if (builtInAvailable && !activeFile.isEmpty()) {
+                ui.section(modelList, R.string.models_active_section, false);
+                installedHeading = true;
+                addModelRow(null, false);
+            }
+            for (String file : installedNames) {
+                if (file.equals(activeFile)) continue;
+                if (!installedHeading) ui.section(modelList, R.string.models_active_section, false);
+                installedHeading = true;
+                addModelRow(file, false);
+            }
+        }
+        ui.section(downloadCatalog, R.string.models_other_models, false);
+        for (String file : Arrays.asList(ModelCatalog.GRANITE_5_FILE, "whisper-base-Q4_K_M.gguf",
+                DefaultModelContract.FILE_NAME, "canary-1b-v2-Q4_K_M.gguf")) {
+            ModelDescriptor model = ModelCatalog.findByFileName(file);
+            if (model == null || catalogModel(model.id) == null || isInstalled(model)
+                    || (!hasInstalledModels && model == recommendedModel)) continue;
+            ui.row(downloadCatalog, familyIcon(model.architecture), ModelPresentation.shortName(model),
+                    getString(ModelGuidanceText.subtitle(model)), size(model), false,
+                    () -> showModelDetails(model));
+            ui.divider(downloadCatalog);
+        }
+        ui.row(downloadCatalog, R.drawable.ostt_layers, getString(R.string.models_families_link),
+                null, null, false, () -> showPage(PAGE_FAMILIES)).setId(R.id.btn_models_browse);
+        ui.divider(downloadCatalog);
+        ui.row(downloadCatalog, R.drawable.models_folder, getString(R.string.models_import_link),
+                null, null, false, () -> showPage(PAGE_IMPORT)).setId(R.id.btn_models_import);
+        findViewById(R.id.btn_models_import).setEnabled(!transferBusy());
+    }
+
+    private void renderFamilies() {
+        ui.note(downloadCatalog, 0, getString(R.string.models_families_intro));
+        ui.section(downloadCatalog, R.string.models_browse_by_family, false);
+        int index = 0;
+        for (String family : families.keySet()) {
+            if (index++ > 0) ui.divider(downloadCatalog);
+            View row = ui.row(downloadCatalog, familyIcon(family), family,
+                    familyDescription(family, false), null, false,
+                    () -> showPage(route(PAGE_VERSIONS, family)));
+            row.setTag(family);
+            row.setId(R.id.models_family);
+        }
+        ui.action(actions, false, getString(R.string.models_import_link), R.drawable.models_folder,
+                () -> showPage(PAGE_IMPORT)).setEnabled(!transferBusy());
+    }
+
+    private void renderVersions(String family) {
+        List<ModelDescriptor> versions = families.get(family);
+        if (versions == null) { handleBackNavigation(); return; }
+        ui.note(downloadCatalog, 0, familyDescription(family, true));
+        ui.section(downloadCatalog, R.string.models_versions, false);
+        for (ModelDescriptor model : versions) {
+            String subtitle = languageCount(model);
+            int separator = model.displayName.lastIndexOf(" · ");
+            if (separator > 0) subtitle = pair(subtitle, model.displayName.substring(separator + 3));
+            if (isInstalled(model)) subtitle = pair(subtitle, getString(
+                    model == activeKnownModel() ? R.string.models_in_use : R.string.models_installed));
+            View row = ui.row(downloadCatalog, 0, ModelPresentation.shortName(model),
+                    subtitle, size(model), false, () -> showModelDetails(model));
+            row.setId(R.id.models_version);
+            row.setTag(model.id);
+            ui.divider(downloadCatalog);
+        }
+        if ("Granite".equals(family)) {
+            ui.section(downloadCatalog, R.string.models_version_changes, false);
+            ui.note(downloadCatalog, R.drawable.models_audio, getString(R.string.models_granite_5_difference));
+            ui.note(downloadCatalog, R.drawable.ostt_timer, getString(R.string.models_granite_4_difference));
+        }
+        if (versions.size() >= 2) {
+            ui.action(actions, true, getString(versions.size() == 2 ? R.string.models_compare_both
+                    : R.string.models_compare_versions), R.drawable.ostt_compare,
+                    () -> compare(versions.get(0), versions.get(1)));
+        }
     }
 
     private void showModelDetails(ModelDescriptor model) {
+        showPage(route(PAGE_DETAIL, model.id));
+    }
+
+    private void technicalDetails(ModelDescriptor model) {
         new MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.models_details_title)
                 .setMessage(getString(R.string.models_details_body,
-                        model.displayName, model.fileName,
-                        Formatter.formatShortFileSize(this, model.byteSize),
+                        model.displayName, model.fileName, size(model),
                         model.languages.size(), model.backend, model.licenseId, model.sourceUrl))
                 .setPositiveButton(android.R.string.ok, null).show();
     }
 
-    private void addFamilyHeader(String family) {
-        View header = getLayoutInflater().inflate(
-                R.layout.item_model_family_header, downloadCatalog, false);
-        ((TextView) header.findViewById(R.id.txt_model_family_name)).setText(
-                getString(R.string.models_family_title, family));
-        ((TextView) header.findViewById(R.id.txt_model_family_desc)).setText(
-                familyDescriptionRes(family));
-        downloadCatalog.addView(header);
+    private void renderDetails(ModelDescriptor model) {
+        if (model == null) { handleBackNavigation(); return; }
+        boolean builtin = builtInAvailable && model == ModelCatalog.verifiedDefault()
+                && !current().getBoolean("downloaded");
+        boolean installed = builtin || isVerified(model);
+        boolean active = installed && (builtin ? activeFile.isEmpty() : model.fileName.equals(activeFile));
+        boolean busy = transferBusy();
+        ModelGuidance.DeviceFit fit = downloadFit(model);
+        if (active) ui.section(downloadCatalog, R.string.models_in_use, true);
+        String description = getString(ModelGuidanceText.subtitle(model));
+        if (installed) {
+            description = builtin ? getString(BuildConfig.HAS_BUNDLED_MODEL
+                    ? R.string.models_builtin_sub : R.string.models_builtin_retained_sub)
+                    : getString(R.string.models_provenance_verified);
+        } else {
+            description = pair(description, deviceFitLabel(fit));
+        }
+        ui.note(downloadCatalog, 0, description);
+        showCompatibility(model);
+        List<String> names = new ArrayList<>();
+        for (String tag : model.languages) names.add(Locale.forLanguageTag(tag).getDisplayLanguage());
+        names.sort(java.text.Collator.getInstance());
+        String languages = android.icu.text.ListFormatter.getInstance().format(names);
+        ui.row(downloadCatalog, R.drawable.ostt_globe, languageCount(model),
+                names.size() <= 7 ? languages : null, null, false,
+                () -> new MaterialAlertDialogBuilder(this).setTitle(languageCount(model))
+                        .setMessage(languages).setPositiveButton(android.R.string.ok, null).show());
+        ui.features(downloadCatalog, model, null, null);
+        if (catalogModel(model.id) != null && previousPage() != PAGE_COMPARE) {
+            ui.row(downloadCatalog, R.drawable.ostt_compare, getString(R.string.ostt_compare),
+                    null, null, false, () -> compareWith(model));
+        }
+        ui.row(downloadCatalog, R.drawable.ostt_info, getString(R.string.models_details_title),
+                null, null, false, () -> technicalDetails(model)).setId(R.id.models_details);
+        if (active) {
+            ui.action(actions, true, getString(R.string.models_compare_keep,
+                    ModelPresentation.shortName(model)), 0, this::handleBackNavigation);
+        } else if (installed) {
+            ui.action(actions, true, getString(builtin && BuildConfig.HAS_BUNDLED_MODEL
+                    ? R.string.models_use_included : R.string.models_use_model),
+                    R.drawable.ostt_check, () -> selectModel(builtin ? null : model.fileName))
+                    .setEnabled(!busy);
+        } else if (catalogModel(model.id) != null) {
+            String label = getString(R.string.ostt_download_size, size(model));
+            switch (fit) {
+                case UNSUPPORTED: label = getString(R.string.models_device_unsupported); break;
+                case NOT_ENOUGH_RAM: label = getString(R.string.models_needs_memory); break;
+                case NOT_ENOUGH_STORAGE: label = getString(R.string.models_needs_storage); break;
+            }
+            ui.action(actions, true, label, R.drawable.ostt_download,
+                    () -> beginDownload(model, DOWNLOAD_ORIGIN_CATALOG)).setEnabled(!busy && fits(fit));
+        }
+        if (installed && !builtin) deleteAction(model.fileName);
     }
 
-    private int familyDescriptionRes(String family) {
-        switch (family) {
-            case "Parakeet": return R.string.models_family_parakeet;
-            case "Whisper": return R.string.models_family_whisper;
-            case "Canary": return R.string.models_family_canary;
-            case "Moonshine": return R.string.models_family_moonshine;
-            case "GigaAM": return R.string.models_family_gigaam;
-            case "MedASR": return R.string.models_family_medasr;
-            case "Granite": return R.string.models_family_granite;
-            case "Nemotron": return R.string.models_family_nemotron;
-            default: return R.string.models_family_specialist;
+    private int previousPage() {
+        return routes.size() < 2 ? -1 : routes.get(routes.size() - 2).getInt(EXTRA_PAGE);
+    }
+
+    private void showCompatibility(ModelDescriptor model) {
+        List<String> languages = SpokenLanguages.read(getFilesDir());
+        if (!SpokenLanguages.needsDetector(languages)) {
+            String hint = readConfig("model_language");
+            languages.clear();
+            if (!hint.isEmpty() && !"auto".equalsIgnoreCase(hint)) languages.add(hint);
+        }
+        if (SpokenLanguages.needsDetector(languages)
+                && model.languageChoice == ModelDescriptor.Capability.UNSUPPORTED) {
+            ui.note(downloadCatalog, R.drawable.ostt_info, getString(R.string.models_list_ignored));
+        } else if (languages.stream().anyMatch(language -> !model.supportsLanguage(language))) {
+            ui.note(downloadCatalog, R.drawable.ostt_info, getString(R.string.models_mismatch));
+        }
+        if (translateSwitch.isChecked()
+                && ModelGuidance.translation(model) == ModelDescriptor.Capability.UNSUPPORTED) {
+            ui.note(downloadCatalog, R.drawable.ostt_info, getString(R.string.models_translation_mismatch));
+        }
+        if (ModelGuidance.detection(model) == ModelDescriptor.Capability.UNSUPPORTED
+                && model.languages.size() > 1 && previousPage() != PAGE_LANGUAGE) {
+            ui.row(downloadCatalog, R.drawable.models_translate, getString(R.string.ostt_language_options),
+                    null, null, false, () -> showPage(PAGE_LANGUAGE));
         }
     }
 
-    private String sizeTierLabel(ModelDescriptor.SizeTier tier) {
-        switch (tier) {
-            case COMPACT: return getString(R.string.models_size_compact);
-            case PHONE_FRIENDLY: return getString(R.string.models_size_phone);
-            case LARGE: return getString(R.string.models_size_large);
-            default: return getString(R.string.models_size_very_large);
+    private void renderImportDetails(String fileName) {
+        if (!installedNames.contains(fileName)) { handleBackNavigation(); return; }
+        boolean active = fileName.equals(activeFile);
+        if (active) ui.section(downloadCatalog, R.string.models_in_use, true);
+        ui.note(downloadCatalog, R.drawable.ostt_lock, getString(R.string.models_provenance_imported));
+        ui.note(downloadCatalog, 0, fileName);
+        ui.note(downloadCatalog, 0, Formatter.formatShortFileSize(this,
+                new File(modelsDir(), fileName).length()));
+        ui.note(downloadCatalog, 0, getString(R.string.models_language_unknown));
+        if (!active) {
+            ui.action(actions, true, getString(R.string.models_use_model), R.drawable.ostt_check,
+                    () -> selectModel(fileName)).setEnabled(!transferBusy());
         }
+        deleteAction(fileName);
+    }
+
+    private void deleteAction(String fileName) {
+        ui.action(actions, false, getString(R.string.models_delete), R.drawable.ic_delete,
+                () -> confirmDelete(fileName)).setEnabled(!transferBusy());
+    }
+
+    private void compareDefault() {
+        ModelDescriptor first = activeKnownModel();
+        if (first == null || catalogModel(first.id) == null) first = recommendedModel;
+        compareWith(first == null ? ModelCatalog.verifiedDefault() : first);
+    }
+
+    private ModelDescriptor alternative(ModelDescriptor model) {
+        ModelDescriptor whisper = ModelCatalog.findByFileName("whisper-base-Q4_K_M.gguf");
+        return model == whisper ? ModelCatalog.findByFileName(ModelCatalog.GRANITE_5_FILE) : whisper;
+    }
+
+    private void compareWith(ModelDescriptor first) {
+        ModelDescriptor active = activeKnownModel();
+        if (active != null && active != first && catalogModel(active.id) != null) compare(active, first);
+        else compare(first, alternative(first));
+    }
+
+    private void compare(ModelDescriptor first, ModelDescriptor second) {
+        Bundle route = route(PAGE_COMPARE, first.id);
+        route.putString(RIGHT_ID, second.id);
+        showPage(route);
+    }
+
+    private void renderComparison() {
+        ModelDescriptor first = catalogModel(current().getString(ARGUMENT));
+        if (first == null) {
+            first = activeKnownModel();
+            if (first == null || catalogModel(first.id) == null) first = recommendedModel;
+            if (first == null) first = ModelCatalog.verifiedDefault();
+        }
+        ModelDescriptor second = catalogModel(current().getString(RIGHT_ID));
+        if (second == null || second == first) second = alternative(first);
+        current().putString(ARGUMENT, first.id);
+        current().putString(RIGHT_ID, second.id);
+        ui.features(downloadCatalog, first, second, this::changeComparison);
+        comparisonAction(first, true);
+        comparisonAction(second, false);
+    }
+
+    private void comparisonAction(ModelDescriptor model, boolean primary) {
+        boolean active = model == activeKnownModel();
+        String action = getString(active ? R.string.models_compare_keep : R.string.models_compare_view,
+                ModelPresentation.shortName(model));
+        ui.action(actions, primary, action, 0, () -> {
+            if (active) handleBackNavigation();
+            else showModelDetails(model);
+        });
+    }
+
+    private void changeComparison(boolean left) {
+        String key = left ? ARGUMENT : RIGHT_ID;
+        String exclude = current().getString(left ? RIGHT_ID : ARGUMENT);
+        List<ModelDescriptor> choices = new ArrayList<>();
+        List<String> labels = new ArrayList<>();
+        for (List<ModelDescriptor> family : families.values()) {
+            for (ModelDescriptor candidate : family) {
+                if (candidate.id.equals(exclude)) continue;
+                choices.add(candidate);
+                labels.add(pair(ModelPresentation.shortName(candidate), size(candidate)));
+            }
+        }
+        ModelDescriptor selected = catalogModel(current().getString(key));
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.ostt_compare)
+                .setSingleChoiceItems(labels.toArray(new String[0]), choices.indexOf(selected),
+                        (dialog, index) -> {
+                            dialog.dismiss();
+                            current().putString(key, choices.get(index).id);
+                            renderPage();
+                            findViewById(left ? R.id.models_left : R.id.models_right).requestFocus();
+                        })
+                .setNegativeButton(android.R.string.cancel, null).show();
     }
 
     private String deviceFitLabel(ModelGuidance.DeviceFit fit) {
@@ -591,8 +804,8 @@ public class ModelsActivity extends AppCompatActivity {
 
     private void setupLanguageSpinner() {
         String stored = readConfig("model_language");
-        boolean explicitlyAutomatic = stored.equalsIgnoreCase("auto");
-        if (explicitlyAutomatic) stored = "";
+        if (stored.equalsIgnoreCase("auto")) stored = "";
+        languageSpinner.setOnItemSelectedListener(null);
 
         List<String> tags = new ArrayList<>(Arrays.asList(LANGUAGE_TAGS));
         // A value from an older version (free-text field) stays selectable.
@@ -600,14 +813,6 @@ public class ModelsActivity extends AppCompatActivity {
             tags.add(stored);
         }
         languageTags = tags;
-
-        // A fresh install has no model from which to infer a useful default.
-        // Seed the visible choice from the phone locale so recommendation can
-        // choose a compatible family before the first download.
-        if (stored.isEmpty() && !hasAnyUsableModel() && !explicitlyAutomatic) {
-            stored = bestSupportedDeviceLanguage(tags);
-            if (!stored.isEmpty()) writeConfig("model_language", stored);
-        }
 
         List<String> labels = new ArrayList<>(tags.size());
         for (String tag : tags) {
@@ -617,24 +822,24 @@ public class ModelsActivity extends AppCompatActivity {
         }
 
         ArrayAdapter<String> adapter = new ArrayAdapter<>(
-                this, android.R.layout.simple_spinner_item, labels);
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+                this, R.layout.models_spinner, labels);
+        adapter.setDropDownViewResource(R.layout.models_spinner_option);
         languageSpinner.setAdapter(adapter);
         languageSpinner.setSelection(Math.max(0, tags.indexOf(stored)), false);
         languageSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
                 String tag = tags.get(position);
+                String prior = readConfig("model_language");
+                if (tag.equals(prior) || (tag.isEmpty() && "auto".equalsIgnoreCase(prior))) return;
+                writeConfig("model_language", tag.isEmpty() ? "auto" : tag);
                 updateRecommendation();
-                if (tag.equals(readConfig("model_language"))) return;
-                writeConfig("model_language", tag);
                 ModelDescriptor activeModel = activeKnownModel();
                 snackbar(getString(!tag.isEmpty() && activeModel != null
                         && !activeModel.supportsLanguage(tag)
-                        ? R.string.models_language_requires_model
+                        ? R.string.models_unsupported_language
                         : R.string.models_language_saved));
-                showModelStatus(getString(R.string.models_loading));
-                reloadModel(ModelsActivity.this);
+                reloadAfterPreferenceChange();
             }
 
             @Override
@@ -655,8 +860,9 @@ public class ModelsActivity extends AppCompatActivity {
                 try {
                     SpokenLanguages.write(getFilesDir(), java.util.Collections.emptyList());
                     setupLanguageSpinner();
+                    updateRecommendation();
                     updateSpokenLanguagesUi();
-                    reloadModel(ModelsActivity.this);
+                    reloadAfterPreferenceChange();
                 } catch (IOException error) { snackbar(getString(R.string.spoken_languages_save_failed)); }
                 return;
             }
@@ -666,9 +872,9 @@ public class ModelsActivity extends AppCompatActivity {
             }
             SpokenLanguagesDialog.show(this, getFilesDir(), codes, () -> {
                 setupLanguageSpinner();
+                updateRecommendation();
                 updateSpokenLanguagesUi();
-                showModelStatus(getString(R.string.models_loading));
-                reloadModel(ModelsActivity.this);
+                reloadAfterPreferenceChange();
             });
         });
         updateSpokenLanguagesUi();
@@ -695,23 +901,12 @@ public class ModelsActivity extends AppCompatActivity {
         unavailable.setText(getString(R.string.spoken_languages_unavailable,
                 ModelPresentation.nameForFile(active.fileName)));
         ModelDescriptor canary = ModelCatalog.findByFileName("canary-1b-v2-Q4_K_M.gguf");
-        boolean installed = canary != null && new File(modelsDir(), canary.fileName).isFile();
+        boolean installed = isVerified(canary);
         canaryAction.setText(installed
                 ? R.string.spoken_languages_use_canary : R.string.spoken_languages_get_canary);
         canaryAction.setOnClickListener(v -> {
-            if (installed) selectModel(canary.fileName); else showPage(PAGE_BROWSE);
+            if (installed) selectModel(canary.fileName); else if (canary != null) showModelDetails(canary);
         });
-    }
-
-    private static String bestSupportedDeviceLanguage(List<String> tags) {
-        Locale device = Locale.getDefault();
-        String exact = device.toLanguageTag();
-        if (tags.contains(exact)) return exact;
-        for (String tag : tags) {
-            if (!tag.isEmpty() && Locale.forLanguageTag(tag).getLanguage()
-                    .equals(device.getLanguage())) return tag;
-        }
-        return "";
     }
 
     private boolean hasAnyUsableModel() {
@@ -743,8 +938,8 @@ public class ModelsActivity extends AppCompatActivity {
         }
 
         ArrayAdapter<String> adapter = new ArrayAdapter<>(
-                this, android.R.layout.simple_spinner_item, labels);
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+                this, R.layout.models_spinner, labels);
+        adapter.setDropDownViewResource(R.layout.models_spinner_option);
         spinner.setAdapter(adapter);
         spinner.setSelection(Math.max(0, values.indexOf(stored)), false);
         spinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
@@ -753,8 +948,7 @@ public class ModelsActivity extends AppCompatActivity {
                 String value = values.get(position);
                 if (value.equals(readConfig("model_threads"))) return;
                 writeConfig("model_threads", value);
-                showModelStatus(getString(R.string.models_loading));
-                reloadModel(ModelsActivity.this);
+                reloadAfterPreferenceChange();
             }
 
             @Override
@@ -776,7 +970,8 @@ public class ModelsActivity extends AppCompatActivity {
         if (active.isEmpty() && hasBuiltInModelAvailable()) {
             return ModelCatalog.verifiedDefault();
         }
-        return ModelCatalog.findByFileName(active);
+        ModelDescriptor known = ModelCatalog.findByFileName(active);
+        return isVerified(known) ? known : null;
     }
 
     private boolean hasBuiltInModelAvailable() {
@@ -808,132 +1003,119 @@ public class ModelsActivity extends AppCompatActivity {
     }
 
     private void refreshList() {
-        updateSpokenLanguagesUi();
-        modelList.removeAllViews();
-        String active = readConfig("active_model");
-
-        List<String> names = new ArrayList<>();
+        activeFile = readConfig("active_model");
+        installedNames.clear();
         File[] files = modelsDir().listFiles(
                 (dir, name) -> name.toLowerCase(Locale.ROOT).endsWith(".gguf"));
         if (files != null) {
             for (File f : files) {
-                if (f.isFile()) names.add(f.getName());
+                if (f.isFile()) installedNames.add(f.getName());
+            }
+            installedNames.sort(String.CASE_INSENSITIVE_ORDER);
+            // Never drop a user's choice when storage is temporarily unreadable.
+            if (!activeFile.isEmpty() && !installedNames.contains(activeFile)) {
+                try {
+                    ImportedModelSelection.deactivate(getFilesDir());
+                    activeFile = "";
+                } catch (IOException error) {
+                    snackbar(getString(R.string.models_select_failed));
+                }
             }
         }
-        names.sort(String.CASE_INSENSITIVE_ORDER);
-        if (!active.isEmpty() && names.remove(active)) names.add(0, active);
-
-        // If the active model's file has disappeared, clear the selection.
-        if (!active.isEmpty() && !names.contains(active)) {
-            try {
-                ImportedModelSelection.deactivate(getFilesDir());
-            } catch (IOException error) {
-                snackbar(getString(R.string.models_select_failed));
-            }
-            active = "";
-        }
-
-        if (hasBuiltInModelAvailable()) {
-            addModelRow(getString(R.string.models_builtin),
-                    getString(BuildConfig.HAS_BUNDLED_MODEL
-                            ? R.string.models_builtin_sub
-                            : R.string.models_builtin_retained_sub),
-                    null, active.isEmpty());
-        }
-        for (String name : names) {
-            ModelDescriptor descriptor = ModelCatalog.findByFileName(name);
-            boolean verified = descriptor != null && VerifiedModelProvenance.isVerified(
-                    getFilesDir(), new File(modelsDir(), name), descriptor);
-            String subtitle = name.equals(active) ? getString(R.string.models_in_use)
-                    : getString(verified ? R.string.models_provenance_verified
-                    : R.string.models_imported_short);
-            if (!verified) subtitle = getString(R.string.models_imported_short)
-                    + (name.equals(active) ? " · " + getString(R.string.models_in_use) : "")
-                    + "\n" + name;
-            addModelRow(verified ? ModelPresentation.nameForFile(name)
-                    : ModelPresentation.importedName(name), subtitle, name, name.equals(active));
-        }
-        boolean installedNow = !names.isEmpty() || hasBuiltInModelAvailable();
-        if (hasInstalledModels != installedNow) {
-            hasInstalledModels = installedNow;
-            showPage(page);
-        }
-        updateActiveSummary(active, names);
-        updateCapabilityControls(active);
-        renderDownloadCatalog();
+        builtInAvailable = hasBuiltInModelAvailable();
+        hasInstalledModels = !installedNames.isEmpty() || builtInAvailable;
+        updateCapabilityControls();
+        updateRecommendation();
+        renderPage();
     }
 
-    private void updateCapabilityControls(String active) {
-        boolean knownUnsupported = isVerifiedDefault(new File(modelsDir(), active))
-                || (active.isEmpty() && hasBuiltInModelAvailable());
-        findViewById(R.id.translate_row).setVisibility(
-                knownUnsupported ? View.GONE : View.VISIBLE);
+    private boolean isVerified(ModelDescriptor model) {
+        return model != null && VerifiedModelProvenance.isVerified(
+                getFilesDir(), new File(modelsDir(), model.fileName), model);
+    }
+
+    private boolean isInstalled(ModelDescriptor model) {
+        return (model == ModelCatalog.verifiedDefault() && builtInAvailable) || isVerified(model);
+    }
+
+    private void updateActiveSummary(String active, List<String> names) {
+        boolean selected = (active.isEmpty() && builtInAvailable) || names.contains(active);
+        activeSummaryText.setVisibility(selected ? View.GONE : View.VISIBLE);
+    }
+
+    /** Null identifies the included or retained copy, even if a separate download exists. */
+    private void addModelRow(String fileName, boolean active) {
+        ModelDescriptor model = fileName == null ? ModelCatalog.verifiedDefault()
+                : ModelCatalog.findByFileName(fileName);
+        boolean known = fileName == null || isVerified(model);
+        String title = known ? ModelPresentation.shortName(model) : ModelPresentation.importedName(fileName);
+        String size = known ? size(model) : Formatter.formatShortFileSize(this,
+                new File(modelsDir(), fileName).length());
+        String subtitle = pair(size, known ? languageCount(model) : getString(R.string.models_imported_short));
+        if (fileName == null) subtitle = getString(BuildConfig.HAS_BUNDLED_MODEL
+                ? R.string.models_builtin_sub : R.string.models_builtin_retained_sub);
+        if (active) ui.section(modelList, R.string.models_in_use, true);
+        int icon = active ? 0 : known ? familyIcon(model.architecture) : R.drawable.models_folder;
+        ui.row(modelList, icon, title, subtitle, null, active, () -> {
+            Bundle next = known ? route(PAGE_DETAIL, model.id) : route(PAGE_IMPORTED, fileName);
+            next.putBoolean("downloaded", fileName != null);
+            showPage(next);
+        });
+        ui.divider(modelList);
+    }
+
+    private void updateCapabilityControls() {
+        ModelDescriptor active = activeKnownModel();
+        boolean ignoresHint = active != null && active.languages.size() > 1
+                && ModelGuidance.languageLock(active) == ModelDescriptor.Capability.UNSUPPORTED;
+        ((TextView) findViewById(R.id.models_language_desc)).setText(ignoresHint
+                ? R.string.models_language_not_locked : R.string.models_language_desc_short);
+        boolean ignoresTranslation = active != null
+                && ModelGuidance.translation(active) == ModelDescriptor.Capability.UNSUPPORTED;
+        ((TextView) findViewById(R.id.models_translate_info)).setText(ignoresTranslation
+                ? R.string.models_language_translate_unavailable : R.string.models_translate_desc_short);
     }
 
     private void updateRecommendation() {
-        if (recommendationText == null || languageSpinner == null || goalSpinner == null) return;
         recommendationUsesBundledModel = false;
         recommendationUsesInstalledModel = false;
         recommendedModel = null;
-        String languageTag = "";
         int position = languageSpinner.getSelectedItemPosition();
-        if (position >= 0 && position < languageTags.size()) languageTag = languageTags.get(position);
-        String languageLabel = languageSpinner.getSelectedItem() == null
-                ? getString(R.string.models_language_auto)
-                : languageSpinner.getSelectedItem().toString();
-        String shortLanguage = languageTag.isEmpty() ? getString(R.string.models_language_auto)
-                : Locale.forLanguageTag(languageTag).getDisplayName(Locale.getDefault());
-        ((Button) findViewById(R.id.btn_models_language)).setText(
-                getString(R.string.models_language_choice, shortLanguage));
+        String languageTag = position >= 0 && position < languageTags.size()
+                ? languageTags.get(position) : "";
+        List<String> spoken = SpokenLanguages.read(getFilesDir());
+        // A fresh device locale can inform suggestions without silently locking recognition.
+        if (languageTag.isEmpty() && readConfig("model_language").isEmpty()
+                && !hasAnyUsableModel() && spoken.isEmpty()
+                && selectedGoal() != ModelRecommendation.Goal.COMPACT) {
+            languageTag = Locale.getDefault().toLanguageTag();
+        }
         boolean wantsTranslation = selectedGoal() == ModelRecommendation.Goal.TRANSLATE
-                || (translateSwitch != null && translateSwitch.isChecked());
-        ModelRecommendation.Result result = ModelRecommendation.recommend(
-                currentDeviceProfile(), new ModelRecommendation.Request(
-                        languageTag, wantsTranslation, selectedGoal()));
+                || translateSwitch.isChecked();
+        ModelRecommendation.DeviceProfile device = ModelDevice.profile(this);
+        ModelRecommendation.Result result = ModelRecommendation.recommend(device,
+                ModelRecommendation.Request.forLanguages(languageTag, spoken, wantsTranslation, selectedGoal()));
         if (result.status == ModelRecommendation.Status.RECOMMENDED) {
             recommendedModel = result.model;
-            downloadButton.setVisibility(page == PAGE_HOME ? View.VISIBLE : View.GONE);
-            String fit = ModelGuidance.fit(result.model, currentDeviceProfile())
-                    == ModelGuidance.DeviceFit.GOOD
+            downloadButton.setVisibility(View.VISIBLE);
+            String fit = ModelGuidance.fit(result.model, device) == ModelGuidance.DeviceFit.GOOD
                     ? getString(R.string.models_fit_short_good)
                     : getString(R.string.models_fit_short_demanding);
             recommendationText.setText(getString(R.string.models_recommendation_short,
-                    ModelPresentation.shortName(result.model), fit,
-                    Formatter.formatShortFileSize(this, result.model.byteSize)));
-            findViewById(R.id.btn_recommended_details).setVisibility(
-                    page == PAGE_HOME ? View.VISIBLE : View.GONE);
-            boolean isDefault = DefaultModelContract.FILE_NAME.equals(result.model.fileName);
-            if (hasBuiltInModelAvailable() && isDefault) {
-                recommendationUsesBundledModel = true;
-                boolean bundledActive = readConfig("active_model").isEmpty();
-                downloadButton.setText(bundledActive
-                        ? (BuildConfig.HAS_BUNDLED_MODEL
-                                ? R.string.models_included : R.string.models_installed)
-                        : (BuildConfig.HAS_BUNDLED_MODEL
-                                ? R.string.models_use_included : R.string.models_use_installed));
-                downloadButton.setEnabled(!bundledActive && !transferBusy());
-                return;
-            }
-            File installed = new File(modelsDir(), result.model.fileName);
-            boolean verified = VerifiedModelProvenance.isVerified(
-                    getFilesDir(), installed, result.model);
-            boolean active = result.model.fileName.equals(readConfig("active_model"));
-            if (verified && active) {
-                recommendationUsesInstalledModel = true;
-                downloadButton.setText(R.string.models_installed);
-                downloadButton.setEnabled(false);
-                return;
-            }
-            downloadButton.setEnabled(!transferBusy());
-            if (verified) {
-                recommendationUsesInstalledModel = true;
-                downloadButton.setText(R.string.models_use_installed);
-            } else if (DOWNLOAD_LIFECYCLE.snapshot().state
-                    == ModelDownloadLifecycle.State.FAILED
-                    && result.model.id.equals(DOWNLOAD_LIFECYCLE.snapshot().modelId)) {
-                downloadButton.setText(R.string.models_retry_download);
+                    ModelPresentation.shortName(result.model), fit, size(result.model)));
+            findViewById(R.id.btn_recommended_details).setVisibility(View.VISIBLE);
+            recommendationUsesBundledModel = builtInAvailable && result.model == ModelCatalog.verifiedDefault();
+            recommendationUsesInstalledModel = isVerified(result.model);
+            if (recommendationUsesBundledModel || recommendationUsesInstalledModel) {
+                boolean active = activeKnownModel() == result.model;
+                boolean included = recommendationUsesBundledModel && BuildConfig.HAS_BUNDLED_MODEL;
+                downloadButton.setText(active
+                        ? (included ? R.string.models_included : R.string.models_installed)
+                        : (included ? R.string.models_use_included : R.string.models_use_installed));
+                downloadButton.setEnabled(!active && !transferBusy());
             } else {
-                downloadButton.setText(R.string.models_download_and_use);
+                downloadButton.setEnabled(!transferBusy());
+                downloadButton.setText(getString(R.string.ostt_download_size, size(result.model)));
             }
         } else {
             findViewById(R.id.btn_recommended_details).setVisibility(View.GONE);
@@ -943,25 +1125,6 @@ public class ModelsActivity extends AppCompatActivity {
             downloadButton.setText(R.string.models_download_and_use);
             downloadButton.setEnabled(false);
         }
-        renderProgress(DOWNLOAD_LIFECYCLE.snapshot());
-    }
-
-    private ModelRecommendation.DeviceProfile currentDeviceProfile() {
-        boolean arm64 = false;
-        for (String abi : Build.SUPPORTED_ABIS) {
-            if ("arm64-v8a".equals(abi)) arm64 = true;
-        }
-        ActivityManager manager = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
-        ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
-        manager.getMemoryInfo(memory);
-        boolean optimizedBackend = NativeLibraries.supportsOptimizedBackend();
-        return new ModelRecommendation.DeviceProfile(
-                arm64,
-                optimizedBackend,
-                optimizedBackend,
-                memory.totalMem,
-                getFilesDir().getUsableSpace(),
-                null);
     }
 
     private String recommendationReason(ModelRecommendation.Result result) {
@@ -977,7 +1140,44 @@ public class ModelsActivity extends AppCompatActivity {
         return getString(R.string.models_reason_device);
     }
 
+    // --- Explicit downloads and interrupted transfers -----------------------
+
+    private boolean hasTransfer() {
+        return transferBusy() || DOWNLOAD_LIFECYCLE.snapshot().state == ModelDownloadLifecycle.State.FAILED;
+    }
+
+    private long partialBytes(ModelDescriptor model) {
+        File partial = new File(new File(modelsDir(), ".downloads"), model.id + ".part");
+        long count = partial.length();
+        return count <= model.byteSize ? count : 0L;
+    }
+
+    private ModelGuidance.DeviceFit downloadFit(ModelDescriptor model) {
+        ModelRecommendation.DeviceProfile device = ModelDevice.profile(this);
+        // ModelDownloadTask discounts bytes already staged for this precise artifact.
+        ModelRecommendation.DeviceProfile available = new ModelRecommendation.DeviceProfile(
+                device.arm64, device.dotProduct, device.fp16, device.totalRamBytes,
+                device.freeStorageBytes + partialBytes(model), device.benchmarkRealtimeFactor);
+        return ModelGuidance.fit(model, available);
+    }
+
+    private boolean fits(ModelGuidance.DeviceFit fit) {
+        return fit == ModelGuidance.DeviceFit.GOOD || fit == ModelGuidance.DeviceFit.DEMANDING;
+    }
+
     private void beginDownload(ModelDescriptor model, String origin) {
+        if (transferBusy()) { snackbar(getString(R.string.models_busy)); return; }
+        if (model == null || catalogModel(model.id) == null || !model.isVerifiedDownload()
+                || model.auxiliary || isInstalled(model)) {
+            refreshList();
+            return;
+        }
+        ModelGuidance.DeviceFit fit = downloadFit(model);
+        if (!fits(fit)) {
+            snackbar(deviceFitLabel(fit));
+            renderPage();
+            return;
+        }
         if (!hasUsableNetworkAccess()) {
             showNetworkAccessDialog(model, origin, null);
             return;
@@ -987,135 +1187,146 @@ public class ModelsActivity extends AppCompatActivity {
 
     private void startDownload(ModelDescriptor model, String origin) {
         if (transferBusy()) { snackbar(getString(R.string.models_busy)); return; }
-        setTransferBusy(true);
+        expanded = true;
+        scroll.scrollTo(0, 0);
         ModelDownloadService.request(this, model, origin);
     }
 
     private void renderDownloadState(ModelDownloadLifecycle.Snapshot snapshot) {
         runOnUiThread(() -> {
-            if (!observingDownloads || isFinishing() || isDestroyed()) return;
+            if (!observingDownloads || isFinishing() || isDestroyed()
+                    || snapshot != DOWNLOAD_LIFECYCLE.snapshot()) return;
             if (snapshot.state == ModelDownloadLifecycle.State.RUNNING) {
-                setTransferBusy(true);
-                renderProgress(snapshot);
+                if (transferCard.getVisibility() != View.VISIBLE || snapshot.total <= 0L) renderPage();
+                else renderProgress(snapshot);
                 return;
             }
-            if (snapshot.state == ModelDownloadLifecycle.State.IDLE) {
-                setTransferBusy(transferBusy());
-                renderProgress(snapshot);
-                return;
-            }
-
-            setTransferBusy(transferBusy());
-            renderProgress(DOWNLOAD_LIFECYCLE.snapshot());
+            if (snapshot.state == ModelDownloadLifecycle.State.IDLE) return;
             if (snapshot.state == ModelDownloadLifecycle.State.COMPLETE) {
                 DOWNLOAD_LIFECYCLE.clearTerminal();
-                snackbar(getString(R.string.models_download_done));
-                refreshList();
-                updateRecommendation();
                 if (!ModelDownloadService.hasActivation(snapshot.installedName)) {
                     showModelStatus(getString(R.string.models_loading));
                     reloadDownloadedModelNative();
                 }
-                // Network controls remain on demand in Model preferences.
+                installed();
+            } else if ("Download cancelled.".equals(snapshot.failure)) {
+                DOWNLOAD_LIFECYCLE.clearTerminal();
+                if (fromSetup && getIntent().hasExtra(EXTRA_DOWNLOAD)) finish();
+                else refreshList();
             } else {
-                String failure = snapshot.failure == null || snapshot.failure.trim().isEmpty()
-                        ? getString(R.string.models_download_failed_unknown)
-                        : snapshot.failure;
                 if (DOWNLOAD_LIFECYCLE.consumeFailureAnnouncement()) {
-                    snackbar(getString(R.string.models_download_failed, failure));
-                    if (!hasUsableNetworkAccess()) {
-                        ModelDescriptor model = ModelCatalog.findById(snapshot.modelId);
-                        if (model != null) {
-                            showNetworkAccessDialog(model, snapshot.origin, failure);
-                        }
-                    }
+                    expanded = true;
+                    scroll.scrollTo(0, 0);
                 }
-                updateRecommendation();
-                renderDownloadCatalog();
+                refreshList();
             }
         });
     }
 
-    private void renderProgress(ModelDownloadLifecycle.Snapshot snapshot) {
-        recommendedProgressArea.setVisibility(View.GONE);
-        for (CatalogRow row : catalogRows.values()) row.progressArea.setVisibility(View.GONE);
-        ModelImportLifecycle.Snapshot importing = IMPORT_LIFECYCLE.snapshot();
-        importArea.setVisibility(View.GONE);
-        View cancelAction = findViewById(R.id.btn_cancel_transfer);
-        if (importing.state == ModelImportLifecycle.State.RUNNING) {
-            transferCard.setVisibility(View.VISIBLE);
-            transferBar.setVisibility(View.VISIBLE);
-            cancelAction.setVisibility(View.GONE);
-            transferText.setText(getString(R.string.models_importing,
-                    ModelPresentation.importedName(importing.requestedName)));
-            transferBar.setIndeterminate(importing.total <= 0L);
-            if (importing.total > 0L) transferBar.setProgress((int) Math.min(
-                    100L, importing.copied * 100L / importing.total));
+    private void installed() {
+        expanded = false;
+        if (fromSetup) {
+            finish();
             return;
         }
-        cancelAction.setVisibility(View.VISIBLE);
-        if (snapshot.state == ModelDownloadLifecycle.State.FAILED) {
-            transferCard.setVisibility(View.VISIBLE);
-            transferBar.setVisibility(View.GONE);
-            transferText.setText(getString(R.string.models_download_failed,
-                    snapshot.failure == null ? getString(R.string.models_download_failed_unknown)
-                            : snapshot.failure));
-            Button action = findViewById(R.id.btn_cancel_transfer);
-            action.setText(R.string.models_retry_download);
-            ModelDescriptor failed = ModelCatalog.findById(snapshot.modelId);
-            action.setEnabled(failed != null);
-            action.setOnClickListener(v -> {
-                if (failed != null) beginDownload(failed, snapshot.origin);
-            });
+        if (routes.get(0).getInt(EXTRA_PAGE) == PAGE_HOME) {
+            routes.subList(1, routes.size()).clear();
+            page = PAGE_HOME;
+        }
+        scroll.scrollTo(0, 0);
+        refreshList();
+    }
+
+    private void renderTransferPage() {
+        ModelDownloadLifecycle.Snapshot snapshot = DOWNLOAD_LIFECYCLE.snapshot();
+        ModelDescriptor model = ModelCatalog.findById(snapshot.modelId);
+        boolean importing = IMPORT_LIFECYCLE.isRunning();
+        boolean failed = !importing && snapshot.state == ModelDownloadLifecycle.State.FAILED;
+        boolean offline = failed && !hasUsableNetworkAccess();
+        long bytes = failed && model != null ? partialBytes(model) : 0L;
+        int title = importing ? R.string.models_transfer_import
+                : !failed ? R.string.models_transfer_title
+                : offline ? R.string.models_transfer_disconnected : R.string.models_transfer_interrupted;
+        setTitle(title);
+        if (failed || fromSetup) {
+            getLayoutInflater().inflate(R.layout.models_landscape, header, true);
+        } else if (!importing) {
+            ui.back(header, titleOf(current()), this::handleBackNavigation);
+        }
+        ui.title(header, getString(title), null);
+        LinearLayout recovery = findViewById(R.id.models_recovery);
+        recovery.removeAllViews();
+        renderProgress(snapshot);
+        if (importing) return;
+        if (failed) {
+            ui.divider(recovery);
+            String failure = snapshot.failure == null || snapshot.failure.trim().isEmpty()
+                    ? getString(R.string.models_download_failed_unknown) : snapshot.failure;
+            if (offline) {
+                ui.note(recovery, 0, getString(R.string.models_transfer_reconnect));
+                ui.action(recovery, false, getString(R.string.models_open_app_settings),
+                        R.drawable.ostt_gear, this::openAppSettings);
+            } else {
+                ui.note(recovery, 0, getString(R.string.models_download_failed, failure));
+            }
+            if (model != null && catalogModel(model.id) != null && !isInstalled(model)) {
+                ui.action(actions, true, getString(bytes > 0 ? R.string.models_transfer_resume
+                        : R.string.models_retry_download), R.drawable.ostt_download,
+                        () -> beginDownload(model, snapshot.origin));
+            }
+        }
+        if (!activeFile.isEmpty() || builtInAvailable) {
+            ModelDescriptor known = activeKnownModel();
+            String prior = known == null ? ModelPresentation.importedName(activeFile)
+                    : ModelPresentation.shortName(known);
+            ui.note(recovery, R.drawable.ostt_circle, getString(R.string.models_download_active, prior));
+        }
+        Button cancel = ui.action(actions, false, getString(R.string.models_cancel_download), 0,
+                () -> cancelTransfer(snapshot));
+        cancel.setId(R.id.btn_cancel_transfer);
+    }
+
+    private void cancelTransfer(ModelDownloadLifecycle.Snapshot displayed) {
+        if (displayed.state == ModelDownloadLifecycle.State.FAILED) {
+            if (ModelDownloadService.discardInterrupted(this, displayed)) {
+                if (fromSetup && getIntent().hasExtra(EXTRA_DOWNLOAD)) finish();
+                else refreshList();
+            } else {
+                snackbar(getString(R.string.models_transfer_discard_failed));
+            }
             return;
         }
-        if (snapshot.state != ModelDownloadLifecycle.State.RUNNING) {
-            transferCard.setVisibility(View.GONE);
-            return;
-        }
-        transferCard.setVisibility(View.VISIBLE);
-        transferBar.setVisibility(View.VISIBLE);
         Button cancel = findViewById(R.id.btn_cancel_transfer);
-        cancel.setText(R.string.models_cancel_download);
-        cancel.setEnabled(true);
-        cancel.setOnClickListener(v -> DOWNLOAD_LIFECYCLE.cancel());
-        transferBar.setIndeterminate(snapshot.total <= 0L);
-        if (snapshot.total > 0L) {
-            int percent = (int) Math.min(100L, snapshot.downloaded * 100L / snapshot.total);
-            transferBar.setProgress(percent);
-            transferText.setText(percent >= 100
-                    ? getString(R.string.models_checking_installing)
-                    : getString(R.string.models_downloading_progress, percent,
-                    Formatter.formatShortFileSize(this, snapshot.downloaded),
-                    Formatter.formatShortFileSize(this, snapshot.total)));
-        } else {
-            transferText.setText(R.string.models_downloading);
+        cancel.setEnabled(false);
+        cancel.setText(R.string.models_transfer_canceling);
+        DOWNLOAD_LIFECYCLE.cancel();
+    }
+
+    private void renderProgress(ModelDownloadLifecycle.Snapshot snapshot) {
+        ModelImportLifecycle.Snapshot importing = IMPORT_LIFECYCLE.snapshot();
+        boolean copying = importing.state == ModelImportLifecycle.State.RUNNING;
+        boolean failed = !copying && snapshot.state == ModelDownloadLifecycle.State.FAILED;
+        ModelDescriptor model = ModelCatalog.findById(snapshot.modelId);
+        long total = copying ? importing.total : model != null && failed ? model.byteSize : snapshot.total;
+        long bytes = copying ? importing.copied : model != null && failed ? partialBytes(model) : snapshot.downloaded;
+        int percent = total <= 0 ? 0 : (int) Math.min(100.0, bytes * 100.0 / total);
+        String name = copying ? ModelPresentation.importedName(importing.requestedName)
+                : ModelPresentation.shortName(model);
+        if (failed && !expanded) name = pair(name, getString(R.string.models_transfer_interrupted));
+        if (!copying && !failed && percent == 100) {
+            name = getString(R.string.models_named_transfer, name, getString(R.string.models_checking_installing));
         }
-        ModelDescriptor transferring = ModelCatalog.findById(snapshot.modelId);
-        if (transferring != null) transferText.setText(getString(R.string.models_named_transfer,
-                ModelPresentation.shortName(transferring), transferText.getText()));
-    }
-
-    private void setModelChoiceControlsEnabled(boolean enabled) {
-        goalSpinner.setEnabled(enabled);
-        languageSpinner.setEnabled(enabled);
-        translateSwitch.setEnabled(enabled);
-    }
-
-    private void setTransferBusy(boolean busy) {
-        findViewById(R.id.card_recommendation).setVisibility(
-                page == PAGE_PREFERENCES || (page == PAGE_HOME && !hasInstalledModels && !busy)
-                        ? View.VISIBLE : View.GONE);
-        importButton.setEnabled(!busy);
-        findViewById(R.id.btn_models_import).setEnabled(!busy);
-        android.view.MenuItem importOption = ((com.google.android.material.appbar.MaterialToolbar)
-                findViewById(R.id.toolbar)).getMenu().findItem(R.id.btn_models_import);
-        if (importOption != null) importOption.setEnabled(!busy);
-        catalogFamilySpinner.setEnabled(!busy);
-        setModelChoiceControlsEnabled(!busy);
-        if (busy) {
-            downloadButton.setEnabled(false);
-            for (Button button : catalogDownloadButtons) button.setEnabled(false);
+        transferText.setText(name);
+        visible(R.id.bar_transfer, !failed || bytes > 0L);
+        visible(R.id.models_progress_labels, total > 0L && (!failed || bytes > 0L));
+        transferBar.setIndeterminate(total <= 0L && !failed);
+        if (total > 0L) {
+            transferBar.setProgress(percent);
+            ((TextView) findViewById(R.id.models_percent)).setText(getString(
+                    R.string.models_transfer_progress, percent));
+            ((TextView) findViewById(R.id.models_bytes)).setText(getString(
+                    R.string.models_transfer_sizes, Formatter.formatShortFileSize(this, bytes),
+                    Formatter.formatShortFileSize(this, total)));
         }
     }
 
@@ -1157,56 +1368,6 @@ public class ModelsActivity extends AppCompatActivity {
         startActivity(settings);
     }
 
-    private void updateActiveSummary(String active, List<String> names) {
-        boolean selected = (active.isEmpty() && hasBuiltInModelAvailable())
-                || (!active.isEmpty() && names.contains(active));
-        activeSummaryText.setVisibility(selected ? View.GONE : View.VISIBLE);
-        if (!selected) activeSummaryText.setText(names.isEmpty()
-                ? R.string.models_active_none : R.string.models_choose_installed);
-    }
-
-    /** Adds one selectable row; {@code fileName} is null for the built-in model. */
-    private void addModelRow(String title, String subtitle, String fileName, boolean checked) {
-        View row = getLayoutInflater().inflate(R.layout.item_model, modelList, false);
-        ((TextView) row.findViewById(R.id.txt_model_name)).setText(title);
-        ((TextView) row.findViewById(R.id.txt_model_sub)).setText(subtitle);
-        RadioButton radio = row.findViewById(R.id.radio_model);
-        radio.setChecked(checked);
-        row.setOnClickListener(v -> {
-            if (DOWNLOAD_LIFECYCLE.isRunning() || IMPORT_LIFECYCLE.isRunning()) {
-                snackbar(getString(R.string.models_busy));
-                return;
-            }
-            if (!checked) selectModel(fileName);
-        });
-
-        ImageButton delete = row.findViewById(R.id.btn_model_delete);
-        row.findViewById(R.id.btn_model_details).setOnClickListener(v -> {
-            ModelDescriptor descriptor = ModelCatalog.findByFileName(fileName);
-            if (descriptor != null && VerifiedModelProvenance.isVerified(
-                    getFilesDir(), new File(modelsDir(), fileName), descriptor)) {
-                showModelDetails(descriptor);
-            } else if (fileName != null) {
-                new MaterialAlertDialogBuilder(this)
-                        .setTitle(R.string.models_details_title)
-                        .setMessage(fileName + "\n"
-                                + Formatter.formatShortFileSize(this,
-                                new File(modelsDir(), fileName).length()) + "\n"
-                                + getString(R.string.models_provenance_imported))
-                        .setPositiveButton(android.R.string.ok, null).show();
-            }
-        });
-        if (fileName == null) row.findViewById(R.id.btn_model_details).setVisibility(View.GONE);
-        if (fileName != null) {
-            delete.setContentDescription(getString(R.string.models_delete_named, title));
-            delete.setOnClickListener(v -> confirmDelete(fileName));
-        } else {
-            delete.setVisibility(View.GONE);
-        }
-
-        modelList.addView(row);
-    }
-
     private boolean transferBusy() {
         return DOWNLOAD_LIFECYCLE.isRunning() || IMPORT_LIFECYCLE.isRunning();
     }
@@ -1223,10 +1384,9 @@ public class ModelsActivity extends AppCompatActivity {
             snackbar(getString(R.string.models_select_failed));
             return;
         }
-        refreshList();
-        updateRecommendation();
         showModelStatus(getString(R.string.models_loading));
         reloadModel(this);
+        installed();
     }
 
     private void confirmDelete(String fileName) {
@@ -1237,7 +1397,9 @@ public class ModelsActivity extends AppCompatActivity {
         new MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.models_delete)
                 .setMessage(getString(R.string.models_delete_confirm,
-                        ModelPresentation.nameForFile(fileName) + "\n" + fileName))
+                        (isVerified(ModelCatalog.findByFileName(fileName))
+                                ? ModelPresentation.nameForFile(fileName)
+                                : ModelPresentation.importedName(fileName)) + "\n" + fileName))
                 .setPositiveButton(android.R.string.ok, (d, w) -> {
                     if (DOWNLOAD_LIFECYCLE.isRunning() || IMPORT_LIFECYCLE.isRunning()) {
                         snackbar(getString(R.string.models_busy));
@@ -1255,18 +1417,13 @@ public class ModelsActivity extends AppCompatActivity {
                     if (fileName.equals(readConfig("active_model"))) {
                         selectModel(null);
                     } else {
+                        if (page == PAGE_IMPORTED || page == PAGE_DETAIL) handleBackNavigation();
                         refreshList();
                     }
                 })
                 .setNegativeButton(android.R.string.cancel, null)
                 .show();
     }
-
-    private boolean isVerifiedDefault(File model) {
-        return VerifiedModelProvenance.isVerified(
-                getFilesDir(), model, ModelCatalog.verifiedDefault());
-    }
-
 
     // --- Download links ----------------------------------------------------
 
@@ -1343,38 +1500,32 @@ public class ModelsActivity extends AppCompatActivity {
 
     private void renderImportState(ModelImportLifecycle.Snapshot snapshot) {
         runOnUiThread(() -> {
-            if (isFinishing() || (Build.VERSION.SDK_INT >= 17 && isDestroyed())) return;
-            if (snapshot.state == ModelImportLifecycle.State.IDLE) {
-                importArea.setVisibility(View.GONE);
-                setTransferBusy(transferBusy());
-                renderProgress(DOWNLOAD_LIFECYCLE.snapshot());
-                return;
-            }
+            if (!observingDownloads || isFinishing() || isDestroyed()
+                    || snapshot != IMPORT_LIFECYCLE.snapshot()) return;
+            if (snapshot.state == ModelImportLifecycle.State.IDLE) return;
             if (snapshot.state == ModelImportLifecycle.State.RUNNING) {
-                setTransferBusy(true);
-                renderProgress(DOWNLOAD_LIFECYCLE.snapshot());
+                if (snapshot.copied == 0L || transferCard.getVisibility() != View.VISIBLE) {
+                    expanded = true;
+                    renderPage();
+                    scroll.scrollTo(0, 0);
+                } else {
+                    renderProgress(DOWNLOAD_LIFECYCLE.snapshot());
+                }
                 return;
             }
-
             IMPORT_LIFECYCLE.clearTerminal();
-            importArea.setVisibility(View.GONE);
-            findViewById(R.id.btn_cancel_transfer).setVisibility(View.VISIBLE);
-            renderProgress(DOWNLOAD_LIFECYCLE.snapshot());
-            setTransferBusy(transferBusy());
             if (snapshot.state == ModelImportLifecycle.State.COMPLETE) {
                 snackbar(getString(R.string.models_import_done,
-                        ModelPresentation.nameForFile(snapshot.installedName)));
-                refreshList();
-                updateRecommendation();
+                        ModelPresentation.importedName(snapshot.installedName)));
                 showModelStatus(getString(R.string.models_loading));
                 reloadModel(this);
+                installed();
             } else {
                 snackbar(getString(snapshot.failure
                         == ModelImportTask.Failure.DEFAULT_MODEL_MISMATCH
                         ? R.string.models_import_default_mismatch
                         : R.string.models_import_failed));
                 refreshList();
-                updateRecommendation();
             }
         });
     }
@@ -1427,6 +1578,13 @@ public class ModelsActivity extends AppCompatActivity {
 
     private native String loadedModelPathNative();
     private native String loadedModelConfigurationNative();
+
+    private void reloadAfterPreferenceChange() {
+        // Preferences are available during setup, before there is an engine to reload.
+        if (!hasAnyUsableModel()) return;
+        showModelStatus(getString(R.string.models_loading));
+        reloadModel(this);
+    }
 
     private void reloadModel(ModelsActivity activity) {
         ModelDownloadService.clearActivation();

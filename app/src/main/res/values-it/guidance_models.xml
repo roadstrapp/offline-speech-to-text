@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="guidance_speed_scope">5× significa cinque secondi di parlato elaborati al secondo. Stime su clip di 6–13 s in inglese o tedesco su Pixel 6a con due thread della CPU, senza il tempo di caricamento. I risultati possono variare con clip più brevi o altri telefoni.</string>
+    <string name="guidance_speed_unknown">Non misurata</string>
+    <string name="guidance_audio">Verifica audio</string>
+    <string name="guidance_hints">Suggerimenti</string>
+    <string name="guidance_boost">Priorità</string>
+    <string name="guidance_text">Solo testo</string>
+    <string name="guidance_unknown">Non verificato</string>
+    <string name="guidance_audio_detail">Confronta le frasi salvate con l’audio in modalità automatica o in inglese.</string>
+    <string name="guidance_hints_detail">Usa le prime parole preferite come suggerimenti durante il riconoscimento.</string>
+    <string name="guidance_boost_detail">Dà più peso alle parole preferite durante il riconoscimento.</string>
+    <string name="guidance_text_detail">Applica le grafie preferite dopo la trascrizione.</string>
+    <string name="guidance_granite_5">Messaggi brevi e nomi salvati</string>
+    <string name="guidance_granite_4">Sei lingue e traduzione in inglese</string>
+    <string name="guidance_choose_language">Scegli la lingua parlata</string>
+    <string name="guidance_german">Ottimizzato per il tedesco</string>
+    <string name="guidance_turbo">Usa finestre di 30 secondi anche per messaggi brevi</string>
+    <string name="guidance_parakeet">Rileva 25 lingue europee</string>
+    <string name="guidance_translation">Traduce il parlato in inglese</string>
+    <string name="guidance_english">Solo inglese</string>
+</resources>

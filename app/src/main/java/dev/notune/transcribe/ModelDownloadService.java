@@ -151,6 +151,26 @@ public final class ModelDownloadService extends Service {
         OWNER.restoreInterrupted(model.id, origin);
     }
 
+    /** Main-thread action on the displayed failure only. Never cancel a replacement request. */
+    static boolean discardInterrupted(Context context, ModelDownloadLifecycle.Snapshot displayed) {
+        if (Looper.myLooper() != Looper.getMainLooper() || active != null
+                || displayed == null || displayed != OWNER.snapshot()
+                || displayed.state != ModelDownloadLifecycle.State.FAILED) return false;
+        ModelDescriptor model = ModelCatalog.findById(displayed.modelId);
+        if (model == null || model.auxiliary) return false;
+        SharedPreferences prefs = context.getSharedPreferences(PREFS, MODE_PRIVATE);
+        String remembered = prefs.getString(KEY_MODEL, null);
+        if (remembered != null && !remembered.equals(model.id)) return false;
+        try {
+            ModelDownloadTask.discardStagedDownload(context.getFilesDir(), model);
+        } catch (IOException error) {
+            return false;
+        }
+        if (remembered != null) prefs.edit().remove(KEY_MODEL).remove(KEY_ORIGIN).apply();
+        OWNER.clearTerminal();
+        return true;
+    }
+
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         Request request = active;
         if (CANCEL.equals(intent == null ? null : intent.getAction())) {

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_voice_title">Configura input vocale</string>
+    <string name="home_tab">Home</string>
+    <string name="dictionary_tab">Dizionario</string>
+    <string name="home_settings_title">Impostazioni</string>
+    <string name="home_model_short">Modello vocale</string>
+    <string name="home_model_language">Modello e lingua</string>
+    <string name="home_recording_title">Registrazione e pause</string>
+    <string name="home_subtitles_short">Sottotitoli in tempo reale</string>
+    <string name="home_privacy_title">Privacy e diagnostica</string>
+    <string name="home_advanced_title">Opzioni avanzate</string>
+    <string name="home_about_title">Informazioni e assistenza</string>
+    <string name="home_diagnostics_info">Informazioni sui log di diagnostica</string>
+    <string name="home_predecode_info">Informazioni sull’elaborazione anticipata</string>
+    <string name="home_back">Indietro</string>
+    <string name="home_on_device_model">%1$s · Sul dispositivo</string>
+    <string name="home_choose_model">Scegli un modello per iniziare</string>
+    <string name="home_model_get">Installa un modello vocale</string>
+    <string name="home_model_change">Cambia modello vocale</string>
+    <string name="home_model_loading">Preparazione del modello vocale…</string>
+    <string name="home_model_attention">Controlla il modello vocale</string>
+    <string name="home_microphone_allowed">Accesso al microfono consentito</string>
+    <string name="voice_status_not_requested">Consenti l’accesso al microfono per iniziare</string>
+    <string name="voice_status_denied">Accesso al microfono negato</string>
+    <string name="voice_status_denied_permanently">Microfono bloccato nelle impostazioni di Android</string>
+    <string name="about_version">Versione %1$s (%2$d) · Codice dell’app MIT · Granite Speech 5 Apache 2.0 · Parakeet v3 CC BY 4.0</string>
+    <string name="btn_voice_try_again">Richiedi di nuovo l’accesso al microfono</string>
+    <string name="btn_open_app_settings">Apri le impostazioni dell’app</string>
+    <string name="btn_foreground_record">Registra mentre cambi app</string>
+    <string name="ime_status_disabled">Disattivata. Attivala nelle impostazioni di Android.</string>
+    <string name="ime_status_enabled">Attivata. Sceglila nell’elenco delle tastiere.</string>
+    <string name="ime_status_selected">Attivata e selezionata.</string>
+    <string name="btn_ime_enable">Attiva tastiera vocale</string>
+    <string name="btn_ime_choose">Scegli tastiera vocale</string>
+    <string name="btn_ime_switch">Cambia tastiera</string>
+    <string name="ime_recovery_open_button">Apri trascrizione salvata</string>
+</resources>

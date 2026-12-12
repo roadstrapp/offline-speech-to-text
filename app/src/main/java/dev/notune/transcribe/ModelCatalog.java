@@ -334,6 +334,10 @@ public final class ModelCatalog {
         } else if (CANARY_FLASH_FILE.equals(fileName)) {
             languages.addAll(Arrays.asList("en", "de", "es", "fr"));
             detection = ModelDescriptor.Capability.UNSUPPORTED;
+            // This exact Flash GGUF declares stt.capability.translate and lists
+            // de>en, es>en and fr>en in stt.translation.pairs. Other Canary files
+            // may override the runtime's family default.
+            translation = ModelDescriptor.Capability.SUPPORTED;
             streaming = ModelDescriptor.Capability.UNSUPPORTED;
         } else if ("canary-1b-v2-Q4_K_M.gguf".equals(fileName)) {
             // Same 25 European languages as Parakeet v3 (read from the GGUF's own language

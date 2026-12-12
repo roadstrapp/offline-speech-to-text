@@ -938,13 +938,30 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         File models = new File(getTargetContext().getFilesDir(), "models");
         File first = new File(models, "Synthetic One.gguf");
         File second = new File(models, "Synthetic Two.gguf");
+        File staged = new File(models, ".downloads/parakeet-tdt-0.6b-v3-q8.part");
+        File validator = new File(models, ".downloads/parakeet-tdt-0.6b-v3-q8.validator");
         boolean ownsInventoryFixtures = false;
         java.util.concurrent.atomic.AtomicReference<ModelDownloadTask.Listener> fakeDownload = new java.util.concurrent.atomic.AtomicReference<>();
         ModelDownloadLifecycle[] downloadOwner = new ModelDownloadLifecycle[1];
         try {
             check(getTargetContext().getPackageName().equals("app.offlinespeechtotext.validation"),
                     "inventory fixtures require isolated package");
-            check(!first.exists() && !second.exists(), "inventory fixture already exists");
+            check(!first.exists() && !second.exists() && !staged.exists() && !validator.exists(),
+                    "inventory fixture already exists");
+            launchMain();
+            runSafelyOnMainSync(() -> {
+                check(current.findViewById(R.id.setup_download).isShown(), "missing explicit download action");
+                check(current.findViewById(R.id.setup_compare).isShown(), "comparison hidden in setup");
+                check(!current.findViewById(R.id.home_mic).isShown(), "dictation shown without a model");
+                check(!ModelDownloadService.OWNER.isRunning(), "download started without consent");
+                check(!new File(getTargetContext().getFilesDir(), "active_model").exists(),
+                        "opening setup selected a model");
+                current.findViewById(R.id.setup_settings).performClick();
+                check(current.findViewById(R.id.page_settings).isShown(), "setup settings hidden");
+                ((androidx.activity.ComponentActivity) current).getOnBackPressedDispatcher().onBackPressed();
+                check(current.findViewById(R.id.home_setup).isShown(), "Back skipped setup");
+            });
+            closeCurrent();
             ownsInventoryFixtures = true;
             models.mkdirs();
             current = startActivitySync(new Intent(getTargetContext(), ModelsActivity.class)
@@ -961,7 +978,12 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                 try { refresh.invoke(current); } catch (Exception error) { throw new AssertionError(error); }
                 check(!current.findViewById(R.id.card_recommendation).isShown(), "installed inventory still recommends download");
                 check(current.findViewById(R.id.card_installed_models).isShown(), "installed inventory missing from default page");
-                check(!current.findViewById(R.id.btn_models_installed).isShown(), "redundant installed shortcut remains");
+                check(current.findViewById(R.id.main_navigation).isShown(), "models tab navigation missing");
+                android.view.ViewGroup inventory = current.findViewById(R.id.model_list);
+                check(inventory.getChildAt(1).performClick(), "private import details missing");
+                check(current.findViewById(R.id.models_speed) == null, "private import given unverified speed");
+                check(current.findViewById(R.id.models_secondary).isShown(), "delete action missing");
+                ((androidx.activity.ComponentActivity) current).getOnBackPressedDispatcher().onBackPressed();
             });
             waitForIdleSync();
             android.graphics.Bitmap inventoryScreen = getUiAutomation().takeScreenshot();
@@ -985,31 +1007,51 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                 check(!current.findViewById(R.id.card_installed_models).isShown(), "last removal left stale inventory");
             });
             runSafelyOnMainSync(() -> {
-                com.google.android.material.appbar.MaterialToolbar toolbar = current.findViewById(R.id.toolbar);
-                check(toolbar.getMenu().findItem(R.id.btn_models_preferences).isVisible(), "preferences menu hidden");
-                check(toolbar.getMenu().performIdentifierAction(R.id.btn_models_preferences, 0), "preferences menu did not handle action");
-                check(current.findViewById(R.id.card_model_language).isShown(), "preferences route lost language controls");
-                ((androidx.activity.ComponentActivity) current).getOnBackPressedDispatcher().onBackPressed();
-                check(toolbar.getMenu().findItem(R.id.btn_models_browse).isVisible(), "other-models menu hidden");
-                check(toolbar.getMenu().performIdentifierAction(R.id.btn_models_browse, 0), "catalog menu did not handle action");
-                check(current.findViewById(R.id.card_download_catalog).isShown(), "other models route hidden");
-                android.view.ViewGroup defaultCatalog = current.findViewById(R.id.download_catalog);
-                int defaultRows = 0;
-                for (int i = 0; i < defaultCatalog.getChildCount(); i++) {
-                    if (defaultCatalog.getChildAt(i).findViewById(R.id.btn_download_model) != null) defaultRows++;
-                }
-                check(defaultRows == 3, "default Parakeet filter must show its three tested variants");
-                ((android.widget.Spinner) current.findViewById(R.id.spinner_catalog_family)).setSelection(0);
-            });
-            waitForIdleSync();
-            runSafelyOnMainSync(() -> {
+                androidx.activity.OnBackPressedDispatcher back =
+                        ((androidx.activity.ComponentActivity) current).getOnBackPressedDispatcher();
+                check(current.findViewById(R.id.models_compare).performClick(), "compare unavailable");
+                check(!current.findViewById(R.id.main_navigation).isShown(), "tab bar covers comparison");
+                check(current.findViewById(R.id.models_speed).isShown(), "speed row missing");
+                check(current.findViewById(R.id.models_left).isClickable()
+                        && current.findViewById(R.id.models_right).isClickable(), "cannot change compared models");
+                check(current.findViewById(R.id.models_secondary).performClick(), "second model details missing");
+                check(current.findViewById(R.id.models_details).isShown(), "technical details missing");
+                back.onBackPressed();
+                check(current.findViewById(R.id.models_right).isShown(), "back lost comparison");
+                back.onBackPressed();
+                check(current.findViewById(R.id.btn_models_browse).performClick(), "families link missing");
                 android.view.ViewGroup catalog = current.findViewById(R.id.download_catalog);
-                int modelRows = 0;
-                for (int i = 0; i < catalog.getChildCount(); i++) {
-                    if (catalog.getChildAt(i).findViewById(R.id.btn_download_model) != null) modelRows++;
+                java.util.Set<String> expected = new java.util.HashSet<>();
+                java.util.Set<String> families = new java.util.LinkedHashSet<>();
+                for (ModelDescriptor model : ModelCatalog.curatedDownloads()) {
+                    expected.add(model.id);
+                    families.add(model.architecture);
                 }
-                check(modelRows == 11, "curated catalogue must expose eleven models; actual=" + modelRows);
-                ((androidx.activity.ComponentActivity) current).getOnBackPressedDispatcher().onBackPressed();
+                check(families.size() == 4, "expected four model families");
+                for (String family : families) {
+                    check(catalog.findViewWithTag(family).performClick(), "missing family " + family);
+                    for (int i = 0; i < catalog.getChildCount(); i++) {
+                        android.view.View row = catalog.getChildAt(i);
+                        if (row.getId() != R.id.models_version) continue;
+                        String id = (String) row.getTag();
+                        check(expected.remove(id), "unexpected or repeated version " + id);
+                        check(family.equals(ModelCatalog.findById(id).architecture), "wrong family " + id);
+                    }
+                    if ("Granite".equals(family)) {
+                        check(current.findViewById(R.id.models_primary).performClick(), "compare versions missing");
+                        String speed = current.findViewById(R.id.models_speed).getContentDescription().toString();
+                        check(speed.contains("Granite Speech 5") && speed.contains("Granite 4.1 2B"),
+                                "comparison does not announce both versions");
+                        back.onBackPressed();
+                    }
+                    back.onBackPressed();
+                }
+                check(expected.isEmpty(), "missing curated versions " + expected);
+                back.onBackPressed();
+                check(current.findViewById(R.id.btn_models_import).performClick(), "missing manual import");
+                check(current.findViewById(R.id.btn_model_links).isShown(), "manual links missing");
+                back.onBackPressed();
+                check(!current.findViewById(R.id.card_transfer).isShown(), "browsing started a transfer");
             });
             java.lang.reflect.Field lifecycle = ModelsActivity.class.getDeclaredField("DOWNLOAD_LIFECYCLE");
             lifecycle.setAccessible(true);
@@ -1019,6 +1061,8 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                     fakeDownload.set(listener); listener.onProgress(12, 100); return null;
                 });
                 check(current.findViewById(R.id.card_transfer).isShown(), "transfer feedback hidden");
+                check(!ModelDownloadService.discardInterrupted(current, downloadOwner[0].snapshot()),
+                        "discard marked running transfer as interrupted");
                 check(!current.findViewById(R.id.card_recommendation).isShown(), "download repeats recommendation action");
                 check(((android.widget.TextView) current.findViewById(R.id.text_transfer)).getText()
                         .toString().contains("Parakeet v3 Q8"), "download lost human-readable model identity");
@@ -1030,6 +1074,20 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                 check(transferScreen.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output), "transfer screenshot failed");
                 result.putString("transfer_png", android.util.Base64.encodeToString(output.toByteArray(), android.util.Base64.NO_WRAP));
             } finally { transferScreen.recycle(); }
+            staged.getParentFile().mkdirs();
+            Files.write(staged.toPath(), new byte[]{1, 2, 3});
+            Files.write(validator.toPath(), new byte[]{4});
+            runSafelyOnMainSync(() -> {
+                fakeDownload.getAndSet(null).onFailure("Synthetic interruption");
+                ModelDownloadLifecycle.Snapshot failure = downloadOwner[0].snapshot();
+                check(failure.state == ModelDownloadLifecycle.State.FAILED, "missing interruption");
+                check(current.findViewById(R.id.models_primary).isShown(), "missing resume action");
+                check(current.findViewById(R.id.btn_cancel_transfer).performClick(), "cannot cancel");
+                check(!staged.exists() && !validator.exists(), "cancel left partial bytes");
+                check(downloadOwner[0].snapshot().state == ModelDownloadLifecycle.State.IDLE,
+                        "cancel did not clear interrupted transfer");
+                check(!ModelDownloadService.discardInterrupted(current, failure), "accepted stale failure");
+            });
             result.putBoolean("installed_models_ui", true);
         } catch (Throwable error) {
             code = Activity.RESULT_CANCELED;
@@ -1042,6 +1100,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             closeCurrent();
             try { if (ownsInventoryFixtures) {
                 Files.deleteIfExists(first.toPath()); Files.deleteIfExists(second.toPath());
+                Files.deleteIfExists(staged.toPath()); Files.deleteIfExists(validator.toPath());
             } }
             catch (Exception error) { code = Activity.RESULT_CANCELED; result.putString("cleanup_failure", error.toString()); }
         }
@@ -1070,7 +1129,9 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             MainActivity home = (MainActivity) current;
             dictionaryLauncher = home;
             runSafelyOnMainSync(() -> {
-                check(current.findViewById(R.id.btn_models).isShown(), "setup model action hidden");
+                check(current.findViewById(R.id.btn_models).isShown(), "installed model action hidden");
+                check(current.findViewById(R.id.home_mic).isShown(), "one-tap dictation hidden");
+                check(!current.findViewById(R.id.setup_download).isShown(), "setup shown after upgrade");
                 check(!current.findViewById(R.id.btn_foreground_record).isShown(), "recording promoted on Home");
                 check(!current.findViewById(R.id.btn_subs_start).isShown(), "subtitles promoted on Home");
                 ((BottomNavigationView)
@@ -1129,7 +1190,8 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                 try { refresh.invoke(current); recommend.invoke(current); }
                 catch (Exception error) { throw new AssertionError(error); }
                 check(current.findViewById(R.id.card_transfer).isShown(), "refresh hid import progress");
-                check(!current.findViewById(R.id.btn_models_import).isEnabled(), "import shortcut re-enabled");
+                check(!current.findViewById(R.id.btn_import).isEnabled(), "import shortcut re-enabled");
+                check(!current.findViewById(R.id.main_navigation).isShown(), "import exposed tab navigation");
                 check(!current.findViewById(R.id.btn_download_recommended).isEnabled(), "recommended action re-enabled during import");
             });
             runSafelyOnMainSync(() -> importListener.get().onFailure(ModelImportTask.Failure.IMPORT_FAILED));
@@ -1154,7 +1216,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                         "a valid corrections list showed a load error");
                 current.findViewById(R.id.personal_corrections_add).performClick();
             });
-            java.lang.reflect.Field dialogField = CustomTermsActivity.class.getDeclaredField("correctionDialog");
+            java.lang.reflect.Field dialogField = CustomTermsActivity.class.getDeclaredField("entryDialog");
             dialogField.setAccessible(true);
             androidx.appcompat.app.AlertDialog draft = (androidx.appcompat.app.AlertDialog) dialogField.get(current);
             StringBuilder draftText = new StringBuilder();
@@ -1177,7 +1239,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                     (androidx.appcompat.app.AlertDialog) dialogField.get(current);
             runSafelyOnMainSync(() -> {
                 ListView rows = current.findViewById(R.id.personal_corrections_rows);
-                check(rows.isShown() && rows.getCount() - rows.getHeaderViewsCount() == 1,
+                check(rows.isShown() && rows.getCount() - rows.getHeaderViewsCount() - rows.getFooterViewsCount() == 1,
                         "rotation lost the Corrections section or saved rules");
                 check(restoredDraft != null && restoredDraft.isShowing(), "rotation lost correction dialog");
                 check(((android.widget.EditText) restoredDraft.findViewById(R.id.personal_correction_original))
@@ -1220,6 +1282,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
 
     private void testPreferredWordsAutosave(MainActivity home, File words, Bundle result) throws Exception {
         openDictionaryFromSettings(home);
+        openBulkWordEditor();
         String initialText = "  North Ridge  \nCopper Finch";
         runSafelyOnMainSync(() -> {
             EditText editor = current.findViewById(R.id.custom_terms_editor);
@@ -1234,20 +1297,30 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             check(editor.getText().toString().equals(initialText) && editor.getSelectionStart() == 4,
                     "autosave rewrote the active preferred words editor");
             editor.setText("North Ridge\nSilver Reed");
+            current.findViewById(R.id.dictionary_bulk_done).performClick();
+        });
+        waitForIdleSync();
+        runSafelyOnMainSync(() -> {
             current.findViewById(R.id.dictionary_tab_corrections).performClick();
             check(readPreferredWords(words).equals("North Ridge\nSilver Reed\n"),
                     "leaving Preferred Words for Corrections did not flush the edit");
             current.findViewById(R.id.dictionary_tab_words).performClick();
         });
+        openBulkWordEditor();
         String backText = "North Ridge\nBlue Spruce\n";
-        backToDictionarySettings(home, () -> {
+        runSafelyOnMainSync(() -> {
             EditText editor = current.findViewById(R.id.custom_terms_editor);
             editor.setText("North Ridge\nBlue Spruce");
+            ((CustomTermsActivity) current).getOnBackPressedDispatcher().onBackPressed();
+            check(!current.isFinishing() && current.findViewById(R.id.dictionary_add_word).isShown(),
+                    "bulk editor Back did not return to saved words");
         });
+        backToDictionarySettings(home, () -> {});
         check(readPreferredWords(words).equals(backText),
                 "immediately leaving Dictionary with Back lost the preferred words edit");
 
         openDictionaryFromSettings(home);
+        openBulkWordEditor();
         String invalidText = "North Ridge\n<|invalid|>";
         runSafelyOnMainSync(() -> {
             EditText editor = current.findViewById(R.id.custom_terms_editor);
@@ -1271,8 +1344,11 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         runSafelyOnMainSync(() -> {
             TextInputLayout input = current.findViewById(R.id.custom_terms_input);
             check(input.getError() == null, "valid preferred words kept the validation error");
+            current.findViewById(R.id.dictionary_bulk_done).performClick();
         });
+        waitForIdleSync();
         putDictionaryScreenshot(result, "preferred_words_png");
+        openBulkWordEditor();
 
         confirmPreferredWordsClear("android:id/button2", android.R.string.cancel);
         check(readPreferredWords(words).equals(fixedText), "canceling Clear changed preferred words");
@@ -1282,8 +1358,71 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         runSafelyOnMainSync(() -> {
             EditText editor = current.findViewById(R.id.custom_terms_editor);
             check(editor.length() == 0, "confirming Clear did not empty the preferred words editor");
+            current.findViewById(R.id.dictionary_bulk_done).performClick();
         });
+        waitForIdleSync();
+        checkPreferredWordRows(words);
         backToDictionarySettings(home, () -> {});
+    }
+
+    private void openBulkWordEditor() {
+        waitForIdleSync();
+        runSafelyOnMainSync(() -> {
+            check(current.findViewById(R.id.dictionary_preferred_section).performClick(),
+                    "missing Edit list action");
+            check(current.findViewById(R.id.custom_terms_editor).isShown(),
+                    "the bulk editor did not open");
+        });
+    }
+
+    private void checkPreferredWordRows(File words) throws Exception {
+        java.lang.reflect.Field field = CustomTermsActivity.class.getDeclaredField("entryDialog");
+        field.setAccessible(true);
+        runSafelyOnMainSync(() -> current.findViewById(R.id.dictionary_add_word).performClick());
+        androidx.appcompat.app.AlertDialog add = (androidx.appcompat.app.AlertDialog) field.get(current);
+        runSafelyOnMainSync(() -> {
+            EditText word = add.findViewById(R.id.dictionary_word);
+            word.setText("   ");
+            add.findViewById(android.R.id.button1).performClick();
+            check(add.isShowing(), "saved a blank preferred word");
+            word.setText("  Silver   Reed  ");
+            add.findViewById(android.R.id.button1).performClick();
+            check(!add.isShowing(), "preferred word did not save");
+        });
+        waitForIdleSync();
+        check(readPreferredWords(words).equals("Silver Reed\n"), "word was not normalized");
+        runSafelyOnMainSync(() -> current.findViewById(R.id.dictionary_add_word).performClick());
+        androidx.appcompat.app.AlertDialog second = (androidx.appcompat.app.AlertDialog) field.get(current);
+        runSafelyOnMainSync(() -> {
+            EditText word = second.findViewById(R.id.dictionary_word);
+            word.setText("silver reed");
+            second.findViewById(android.R.id.button1).performClick();
+            check(second.isShowing() && readPreferredWords(words).equals("Silver Reed\n"),
+                    "duplicate silently replaced another preferred word");
+            word.setText("Blue Spruce");
+            second.findViewById(android.R.id.button1).performClick();
+            check(!second.isShowing(), "could not fix duplicate preferred word");
+        });
+        waitForIdleSync();
+        runSafelyOnMainSync(() -> {
+            ListView rows = current.findViewById(R.id.personal_corrections_rows);
+            rows.setSelectionFromTop(rows.getHeaderViewsCount(), 0);
+        });
+        waitForIdleSync();
+        runSafelyOnMainSync(() -> {
+            ListView rows = current.findViewById(R.id.personal_corrections_rows);
+            visibleDictionaryEntry(rows, 0).performClick();
+        });
+        androidx.appcompat.app.AlertDialog edit = (androidx.appcompat.app.AlertDialog) field.get(current);
+        runSafelyOnMainSync(() -> {
+            EditText word = edit.findViewById(R.id.dictionary_word);
+            check(word.getText().toString().equals("Silver Reed"), "wrong preferred word opened");
+            word.setText("SilverReed");
+            edit.findViewById(android.R.id.button1).performClick();
+            check(!edit.isShowing(), "word edit did not save");
+        });
+        check(readPreferredWords(words).equals("SilverReed\nBlue Spruce\n"),
+                "editing one preferred word changed list order");
     }
 
     private static void waitForPreferredWordsIdle() throws InterruptedException {
@@ -1393,17 +1532,17 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                 ListView rows = current.findViewById(R.id.personal_corrections_rows);
                 check(!current.findViewById(R.id.personal_corrections_load_error).isShown(),
                         "saved corrections showed a load error");
-                check(rows.getCount() - rows.getHeaderViewsCount() == 2,
+                check(rows.getCount() - rows.getHeaderViewsCount() - rows.getFooterViewsCount() == 2,
                         "one row should represent the three aliases");
-                check(rows.getLastVisiblePosition() == rows.getCount() - 1,
+                check(rows.getLastVisiblePosition() >= rows.getCount() - rows.getFooterViewsCount() - 1,
                         "correction rows are not visible");
             });
             putDictionaryScreenshot(result, "corrections_list_png");
             runSafelyOnMainSync(() -> {
                 ListView rows = current.findViewById(R.id.personal_corrections_rows);
-                visibleCorrection(rows, 0).findViewById(R.id.personal_correction_edit).performClick();
+                visibleDictionaryEntry(rows, 0).findViewById(R.id.personal_correction_edit).performClick();
             });
-            java.lang.reflect.Field dialogField = CustomTermsActivity.class.getDeclaredField("correctionDialog");
+            java.lang.reflect.Field dialogField = CustomTermsActivity.class.getDeclaredField("entryDialog");
             dialogField.setAccessible(true);
             androidx.appcompat.app.AlertDialog editor =
                     (androidx.appcompat.app.AlertDialog) dialogField.get(current);
@@ -1447,19 +1586,18 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             result.putLong("full_list_open_ms", SystemClock.elapsedRealtime() - start);
             runSafelyOnMainSync(() -> {
                 ListView rows = current.findViewById(R.id.personal_corrections_rows);
-                check(rows.getCount() - rows.getHeaderViewsCount() == PersonalCorrections.MAX_RULES,
+                check(rows.getCount() - rows.getHeaderViewsCount() - rows.getFooterViewsCount() == PersonalCorrections.MAX_RULES,
                         "maximum dictionary did not load");
                 check(rows.getChildCount() > 0 && rows.getChildCount() < 50,
                         "the full dictionary must recycle rows");
                 check(!current.findViewById(R.id.personal_corrections_add).isEnabled(),
                         "the editor accepted a new group at capacity");
-                rows.setSelection(rows.getCount() - 1);
+                rows.setSelection(rows.getCount() - rows.getFooterViewsCount() - 1);
             });
             waitForIdleSync();
             runSafelyOnMainSync(() -> {
                 ListView rows = current.findViewById(R.id.personal_corrections_rows);
-                check(rows.getLastVisiblePosition() == rows.getCount() - 1,
-                        "cannot reach the last group in a full dictionary");
+                visibleDictionaryEntry(rows, PersonalCorrections.MAX_RULES - 1);
             });
             result.putBoolean("correction_groups", true);
         } catch (Throwable error) {
@@ -1562,7 +1700,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         waitForIdleSync();
         runSafelyOnMainSync(() -> {
             ListView rows = current.findViewById(R.id.personal_corrections_rows);
-            visibleCorrection(rows, 0).findViewById(R.id.personal_correction_edit).performClick();
+            visibleDictionaryEntry(rows, 0).findViewById(R.id.personal_correction_edit).performClick();
         });
         androidx.appcompat.app.AlertDialog edit = (androidx.appcompat.app.AlertDialog) dialogField.get(current);
         runSafelyOnMainSync(() -> {
@@ -1581,8 +1719,10 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         waitForIdleSync();
         runSafelyOnMainSync(() -> {
             ListView rows = current.findViewById(R.id.personal_corrections_rows);
-            visibleCorrection(rows, 0).findViewById(R.id.personal_correction_delete).performClick();
+            visibleDictionaryEntry(rows, 0).findViewById(R.id.personal_correction_edit).performClick();
         });
+        androidx.appcompat.app.AlertDialog remove = (androidx.appcompat.app.AlertDialog) dialogField.get(current);
+        runSafelyOnMainSync(() -> remove.findViewById(android.R.id.button3).performClick());
         getUiAutomation().waitForIdle(300, 5000);
         String label = current.getString(R.string.personal_corrections_remove);
         AccessibilityNodeInfo dialog = getUiAutomation().getRootInActiveWindow();
@@ -1600,7 +1740,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                 "short-window removal did not persist");
     }
 
-    private static View visibleCorrection(ListView rows, int groupIndex) {
+    private static View visibleDictionaryEntry(ListView rows, int groupIndex) {
         int childIndex = rows.getHeaderViewsCount() + groupIndex - rows.getFirstVisiblePosition();
         View row = rows.getChildAt(childIndex);
         check(row != null, "correction group is outside the viewport");
@@ -1610,6 +1750,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
     private void launchCorrections() {
         current = startActivitySync(new Intent(getTargetContext(), CustomTermsActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        waitForIdleSync();
         runSafelyOnMainSync(() -> current.findViewById(R.id.dictionary_tab_corrections).performClick());
         waitForIdleSync();
     }

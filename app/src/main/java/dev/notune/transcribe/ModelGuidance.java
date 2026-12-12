@@ -2,11 +2,85 @@ package dev.notune.transcribe;
 
 import java.util.List;
 
-/** Pure labels for coarse model fit. These are guidance, never benchmark promises. */
+/** Version-specific behavior exposed by the app and conservative device guidance. */
 final class ModelGuidance {
     enum DeviceFit { GOOD, DEMANDING, UNSUPPORTED, NOT_ENOUGH_RAM, NOT_ENOUGH_STORAGE }
 
+    enum PreferredWords { AUDIO_CHECK, TEXT_HINTS, WORD_BOOST, TEXT_ONLY, UNKNOWN }
+    enum Speed { BELOW_REALTIME, X3, X5, X8, X10, UNKNOWN }
+
     private ModelGuidance() {}
+
+    static boolean isAutomaticGranite(ModelDescriptor model) {
+        return ModelCatalog.GRANITE_5_FILE.equals(model.fileName)
+                || ModelCatalog.GRANITE_4_1_2B_FILE.equals(model.fileName);
+    }
+
+    static ModelDescriptor.Capability detection(ModelDescriptor model) {
+        return model.languageDetection;
+    }
+
+    static ModelDescriptor.Capability languageLock(ModelDescriptor model) {
+        // Both Granite versions can accept a supported list, yet model_policy in
+        // language_selection.rs deliberately drops a fixed hint for either one.
+        return isAutomaticGranite(model) ? ModelDescriptor.Capability.UNSUPPORTED
+                : model.languageChoice;
+    }
+
+    static ModelDescriptor.Capability translation(ModelDescriptor model) {
+        return model.translation;
+    }
+
+    /** Personal corrections apply to every final transcript, independent of these preferences. */
+    static PreferredWords preferredWords(ModelDescriptor model) {
+        if (model.prompt == ModelDescriptor.Capability.SUPPORTED) return PreferredWords.TEXT_HINTS;
+        switch (model.fileName) {
+            case ModelCatalog.GRANITE_5_FILE:
+                return PreferredWords.AUDIO_CHECK;
+            case DefaultModelContract.FILE_NAME:
+            case "parakeet-tdt-0.6b-v3-Q8_0.gguf":
+            case "parakeet-primeline-Q4_K_M.gguf":
+            case "parakeet-ultra-Q4_K_M.gguf":
+                return PreferredWords.WORD_BOOST;
+            case ModelCatalog.GRANITE_4_1_2B_FILE:
+            case ModelCatalog.CANARY_FLASH_FILE:
+            case "canary-1b-v2-Q4_K_M.gguf":
+                return PreferredWords.TEXT_ONLY;
+            default:
+                return PreferredWords.UNKNOWN;
+        }
+    }
+
+    /**
+     * Rough speech seconds per processing second for individual pinned files.
+     * Pixel 6a, two CPU threads. Three repeats of the same six short English/German
+     * FLEURS clips after warmup gave median decode / audio ratios of 0.12
+     * (Flash), 0.21 (v3 Q8) and 0.28–0.30 (Ultra and v3 Q4).
+     * On 0.33 CPU kernels, four warm runs of the 11 s English benchmark
+     * had medians of 1.03 s (Granite 5) and 2.37 s (Whisper Base). Turbo
+     * took over 25 s on warm 10–11 s clips. In the app, already-loaded
+     * Granite 4.1 took over 23 s for the same 11 s English recording.
+     * Leave untested versions unrated even when a sibling has similar size.
+     */
+    static Speed speed(ModelDescriptor model) {
+        switch (model.fileName) {
+            case ModelCatalog.CANARY_FLASH_FILE:
+                return Speed.X8;
+            case ModelCatalog.GRANITE_5_FILE:
+                return Speed.X10;
+            case "whisper-base-Q4_K_M.gguf":
+            case "parakeet-tdt-0.6b-v3-Q8_0.gguf":
+                return Speed.X5;
+            case DefaultModelContract.FILE_NAME:
+            case "parakeet-ultra-Q4_K_M.gguf":
+                return Speed.X3;
+            case ModelCatalog.GRANITE_4_1_2B_FILE:
+            case ModelCatalog.WHISPER_TURBO_FILE:
+                return Speed.BELOW_REALTIME;
+            default:
+                return Speed.UNKNOWN;
+        }
+    }
 
     static DeviceFit fit(ModelDescriptor model, ModelRecommendation.DeviceProfile device) {
         if (!device.arm64 || (model.requiresDotProduct && !device.dotProduct)

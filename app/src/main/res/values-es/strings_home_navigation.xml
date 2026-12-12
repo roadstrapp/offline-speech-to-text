@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_voice_title">Configurar entrada de voz</string>
+    <string name="home_tab">Inicio</string>
+    <string name="dictionary_tab">Diccionario</string>
+    <string name="home_settings_title">Ajustes</string>
+    <string name="home_model_short">Modelo de voz</string>
+    <string name="home_model_language">Modelo e idioma</string>
+    <string name="home_recording_title">Grabación y pausas</string>
+    <string name="home_subtitles_short">Subtítulos en directo</string>
+    <string name="home_privacy_title">Privacidad y diagnóstico</string>
+    <string name="home_advanced_title">Opciones avanzadas</string>
+    <string name="home_about_title">Información y ayuda</string>
+    <string name="home_diagnostics_info">Acerca de los registros de diagnóstico</string>
+    <string name="home_predecode_info">Acerca del procesamiento anticipado</string>
+    <string name="home_back">Atrás</string>
+    <string name="home_on_device_model">%1$s · En el dispositivo</string>
+    <string name="home_choose_model">Elige un modelo para empezar</string>
+    <string name="home_model_get">Obtener modelo de voz</string>
+    <string name="home_model_change">Cambiar modelo de voz</string>
+    <string name="home_model_loading">Preparando el modelo de voz…</string>
+    <string name="home_model_attention">Revisa el modelo de voz</string>
+    <string name="home_microphone_allowed">Acceso al micrófono permitido</string>
+    <string name="voice_status_not_requested">Permite el acceso al micrófono para empezar</string>
+    <string name="voice_status_denied">Acceso al micrófono denegado</string>
+    <string name="voice_status_denied_permanently">Micrófono bloqueado en los ajustes de Android</string>
+    <string name="about_version">Versión %1$s (%2$d) · Código de la app MIT · Granite Speech 5 Apache 2.0 · Parakeet v3 CC BY 4.0</string>
+    <string name="btn_voice_try_again">Volver a solicitar acceso al micrófono</string>
+    <string name="btn_open_app_settings">Abrir ajustes de la app</string>
+    <string name="btn_foreground_record">Grabar al cambiar de app</string>
+    <string name="ime_status_disabled">Desactivado. Actívalo en los ajustes de Android.</string>
+    <string name="ime_status_enabled">Activado. Elígelo en la lista de teclados.</string>
+    <string name="ime_status_selected">Activado y seleccionado.</string>
+    <string name="btn_ime_enable">Activar teclado de voz</string>
+    <string name="btn_ime_choose">Elegir teclado de voz</string>
+    <string name="btn_ime_switch">Cambiar teclado</string>
+    <string name="ime_recovery_open_button">Abrir transcripción guardada</string>
+</resources>

@@ -3,7 +3,7 @@
     <string name="welcome_title">Entrada de voz y subtítulos</string>
     <string name="welcome_subtitle">Totalmente sin conexión, privado y rápido.</string>
 
-    <string name="section_ime">Alternativa: teclado de voz</string>
+    <string name="section_ime">Teclado de voz</string>
     <string name="desc_ime">¿Prefieres un teclado dedicado? Activa el teclado Offline Speech to Text y cambia a él desde el selector de teclados cuando quieras la entrada de voz como teclado propio.</string>
     <string name="btn_ime_settings">Abrir ajustes del teclado</string>
 
@@ -70,11 +70,11 @@
     <string name="models_delete">Eliminar modelo</string>
     <string name="models_delete_confirm">¿Eliminar %1$s del almacenamiento de la app?</string>
     <string name="models_language_section">Idioma</string>
-    <string name="models_language_desc">Usa «Automático» salvo si el idioma o alfabeto es incorrecto; las opciones no compatibles se ignoran.</string>
+    <string name="models_language_desc">Usa «Automático» si el modelo detecta el idioma. Con Canary, elige el idioma que hablas.</string>
     <string name="models_language_auto">Automático</string>
     <string name="models_language_saved">Idioma guardado</string>
     <string name="models_translate">Traducir al inglés</string>
-    <string name="models_translate_desc">Para modelos compatibles (p. ej. Whisper): el habla en cualquier idioma se convierte en texto en inglés, también en los subtítulos en directo. Los demás modelos lo ignoran.</string>
+    <string name="models_translate_desc">Los modelos compatibles traducen los idiomas admitidos al inglés, también en los subtítulos en directo. Granite 4.1 2B permite traducir. Granite Speech 5 solo transcribe.</string>
     <string name="btn_models">Gestionar modelos de voz</string>
     <string name="models_threads_section">Hilos de CPU</string>
     <string name="models_threads_desc">Se recomienda «Automático». Prueba otro valor solo si la transcripción es lenta.</string>
@@ -93,8 +93,8 @@
     <string name="theme_dark">Oscuro</string>
 
     <string name="section_voice">Entrada de voz</string>
-    <string name="voice_status_ready">Listo. En cualquier app, toca el micrófono de un teclado compatible y tu voz se escribe en el campo de texto.</string>
-    <string name="voice_status_almost">Casi listo. Cuando toques el micrófono de tu teclado, elige «Offline Speech to Text» y luego «Siempre». Toca «Probar entrada de voz» abajo para configurarlo ahora.</string>
+    <string name="voice_status_ready">Entrada de voz lista</string>
+    <string name="voice_status_almost">Elige OSTT al abrir la entrada de voz</string>
     <string name="btn_voice_try">Probar entrada de voz</string>
     <string name="btn_voice_grant">Conceder acceso al micrófono</string>
     <string name="btn_voice_help">Ayuda de configuración</string>

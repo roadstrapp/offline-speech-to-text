@@ -31,6 +31,7 @@ import java.util.ArrayList;
  */
 public class TranscribeFileActivity extends AppCompatActivity {
 
+    static final String FROM_HOME = "dev.notune.transcribe.FROM_HOME";
     private static final String TAG = "OfflineVoiceInput";
 
     static {
@@ -346,9 +347,11 @@ public class TranscribeFileActivity extends AppCompatActivity {
 
             resultText.setText(text);
 
-            // Auto-copy to clipboard
-            copyToClipboard(text);
-            Toast.makeText(this, R.string.file_copied_auto, Toast.LENGTH_LONG).show();
+            // Keep the established share/open behavior. Home leaves copying to the user.
+            if (!getIntent().getBooleanExtra(FROM_HOME, false)) {
+                copyToClipboard(text);
+                Toast.makeText(this, R.string.file_copied_auto, Toast.LENGTH_LONG).show();
+            }
         });
     }
 

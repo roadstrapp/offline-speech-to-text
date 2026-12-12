@@ -270,8 +270,59 @@ public final class BehaviorTest {
 
         ModelRecommendation.Result german = ModelRecommendation.recommend(
                 capable, new ModelRecommendation.Request("de-DE", false));
-        assertEquals("parakeet-primeline-Q4_K_M.gguf", german.model.fileName,
-                "balanced German guidance chooses the tuned primeLine model");
+        assertEquals(ModelCatalog.GRANITE_5_FILE, german.model.fileName,
+                "balanced German guidance prefers Granite while keeping primeLine available");
+        assertEquals(ModelCatalog.GRANITE_5_FILE, accepted.model.fileName,
+                "regional tags match a supported Granite language");
+        assertEquals(DefaultModelContract.FILE_NAME, ModelCatalog.verifiedDefault().fileName,
+                "recommendations leave the bundled and previously selected file identity intact");
+
+        ModelRecommendation.Goal balanced = ModelRecommendation.Goal.BALANCED;
+        ModelRecommendation.Request multilingualGranite = ModelRecommendation.Request.forLanguages(
+                "ru", List.of("de-DE", "ja-JP", "it"), false, balanced);
+        assertEquals(ModelCatalog.GRANITE_5_FILE,
+                ModelRecommendation.recommend(capable, multilingualGranite).model.fileName,
+                "the saved list supersedes a stale single hint and all three languages fit");
+        ModelRecommendation.Request mixed = ModelRecommendation.Request.forLanguages(
+                "en", List.of("en", "sk"), false, balanced);
+        assertEquals("whisper-small-Q4_K_M.gguf",
+                ModelRecommendation.recommend(capable, mixed).model.fileName,
+                "the fallback must honor the list even when Parakeet recognizes both languages");
+        assertEquals(DefaultModelContract.FILE_NAME, ModelRecommendation.recommend(capable,
+                new ModelRecommendation.Request("sk", false)).model.fileName,
+                "a single language outside Granite can still use Parakeet");
+        ModelRecommendation.Request unavailable = ModelRecommendation.Request.forLanguages(
+                "", List.of("en", "fr", "zz"), false, balanced);
+        assertEquals(true, ModelRecommendation.recommend(capable, unavailable).reasons
+                        .contains(ModelRecommendation.Reason.LANGUAGE_UNSUPPORTED),
+                "a missing final language must not silently turn the list into Auto");
+        ModelRecommendation.Request compactList = ModelRecommendation.Request.forLanguages(
+                "en", List.of("en", "ru"), false, ModelRecommendation.Goal.COMPACT);
+        assertEquals("whisper-tiny-Q4_K_M.gguf",
+                ModelRecommendation.recommend(capable, compactList).model.fileName,
+                "a stale English hint cannot select an English-only or four-language model");
+        ModelRecommendation.Request translatedList = ModelRecommendation.Request.forLanguages(
+                "en", List.of("it", "fr"), true, balanced);
+        assertEquals("whisper-small-Q4_K_M.gguf",
+                ModelRecommendation.recommend(capable, translatedList).model.fileName,
+                "translation takes precedence over a language match with Granite 5");
+
+        ModelDescriptor granite = ModelCatalog.findByFileName(ModelCatalog.GRANITE_5_FILE);
+        ModelRecommendation.DeviceProfile tightStorage = new ModelRecommendation.DeviceProfile(
+                true, false, false, 4L << 30, granite.minimumFreeBytes - 1, null);
+        assertEquals(DefaultModelContract.FILE_NAME, ModelRecommendation.recommend(tightStorage,
+                new ModelRecommendation.Request("en", false)).model.fileName,
+                "Parakeet still fits just below the Granite storage threshold");
+        ModelRecommendation.DeviceProfile tightMemory = new ModelRecommendation.DeviceProfile(
+                true, false, false, granite.minimumRamBytes - 1, 4L << 30, null);
+        assertEquals("whisper-small-Q4_K_M.gguf",
+                ModelRecommendation.recommend(tightMemory, multilingualGranite).model.fileName,
+                "low memory rules out Granite even for fully supported language lists");
+        ModelRecommendation.DeviceProfile unsupported = new ModelRecommendation.DeviceProfile(
+                false, false, false, 4L << 30, 4L << 30, null);
+        assertEquals(true, ModelRecommendation.recommend(unsupported, multilingualGranite).reasons
+                        .contains(ModelRecommendation.Reason.ABI_UNSUPPORTED),
+                "a different ABI cannot receive an arm64 download recommendation");
 
         ModelRecommendation.Result language = ModelRecommendation.recommend(
                 capable, new ModelRecommendation.Request("zh-CN", false));
@@ -529,7 +580,7 @@ public final class BehaviorTest {
         assertEquals(ModelGuidance.DeviceFit.NOT_ENOUGH_RAM,
                 ModelGuidance.fit(huge, ordinaryPhone),
                 "large models are rejected before download when estimated RAM is insufficient");
-        assertEquals(ModelCatalog.verifiedDefault().fileName,
+        assertEquals(ModelCatalog.GRANITE_5_FILE,
                 ModelRecommendation.recommend(ordinaryPhone,
                         new ModelRecommendation.Request("auto", false)).model.fileName,
                 "legacy automatic language selects the same supported default as an empty hint");

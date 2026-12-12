@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="guidance_speed_scope">5× significa cinco segundos de fala por segundo de processamento. Estimativas com áudios de 6 a 13 s em inglês ou alemão em um Pixel 6a com duas threads de CPU, sem o tempo de carregamento. Os resultados podem variar com áudios mais curtos ou outros aparelhos.</string>
+    <string name="guidance_speed_unknown">Sem medição</string>
+    <string name="guidance_audio">Verifica áudio</string>
+    <string name="guidance_hints">Pistas de texto</string>
+    <string name="guidance_boost">Prioridade</string>
+    <string name="guidance_text">Só texto</string>
+    <string name="guidance_unknown">Sem verificação</string>
+    <string name="guidance_audio_detail">Compara as frases salvas com o áudio no modo automático ou em inglês.</string>
+    <string name="guidance_hints_detail">Usa as primeiras palavras preferidas como pistas durante o reconhecimento.</string>
+    <string name="guidance_boost_detail">Dá mais peso às palavras preferidas durante o reconhecimento.</string>
+    <string name="guidance_text_detail">Aplica a grafia preferida após a transcrição.</string>
+    <string name="guidance_granite_5">Mensagens curtas e nomes salvos</string>
+    <string name="guidance_granite_4">Seis idiomas e tradução para inglês</string>
+    <string name="guidance_choose_language">Escolha o idioma falado</string>
+    <string name="guidance_german">Otimizado para alemão</string>
+    <string name="guidance_turbo">Usa janelas de 30 segundos mesmo em mensagens curtas</string>
+    <string name="guidance_parakeet">Detecta 25 idiomas europeus</string>
+    <string name="guidance_translation">Traduz a fala para inglês</string>
+    <string name="guidance_english">Apenas inglês</string>
+</resources>

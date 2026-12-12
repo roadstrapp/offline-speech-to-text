@@ -3,7 +3,7 @@
     <string name="welcome_title">Голосовой ввод и субтитры</string>
     <string name="welcome_subtitle">Полностью офлайн, приватно и быстро.</string>
 
-    <string name="section_ime">Альтернатива: голосовая клавиатура</string>
+    <string name="section_ime">Голосовая клавиатура</string>
     <string name="desc_ime">Предпочитаете отдельную клавиатуру? Включите клавиатуру Offline Speech to Text и переключайтесь на неё через переключатель клавиатур, когда хотите голосовой ввод как отдельную клавиатуру.</string>
     <string name="btn_ime_settings">Открыть настройки клавиатуры</string>
 
@@ -70,11 +70,11 @@
     <string name="models_delete">Удалить модель</string>
     <string name="models_delete_confirm">Удалить %1$s из хранилища приложения?</string>
     <string name="models_language_section">Язык</string>
-    <string name="models_language_desc">Оставьте «Автоматически»; при ошибке выберите язык вручную. Неподдерживаемые варианты игнорируются.</string>
+    <string name="models_language_desc">Выберите «Автоматически», если модель определяет язык. Для Canary укажите язык речи.</string>
     <string name="models_language_auto">Автоматически</string>
     <string name="models_language_saved">Язык сохранён</string>
     <string name="models_translate">Переводить на английский</string>
-    <string name="models_translate_desc">Для моделей с поддержкой перевода (например, Whisper): речь на любом языке становится английским текстом, в том числе в субтитрах. Остальные модели игнорируют эту настройку.</string>
+    <string name="models_translate_desc">Совместимые модели переводят с поддерживаемых языков на английский, в том числе в субтитрах в реальном времени. Granite 4.1 2B поддерживает перевод. Granite Speech 5 только распознаёт речь.</string>
     <string name="btn_models">Управление речевыми моделями</string>
     <string name="models_threads_section">Потоки ЦП</string>
     <string name="models_threads_desc">Рекомендуется «Автоматически». Меняйте значение, только если распознавание идёт медленно.</string>
@@ -93,8 +93,8 @@
     <string name="theme_dark">Тёмная</string>
 
     <string name="section_voice">Голосовой ввод</string>
-    <string name="voice_status_ready">Готово. В любом приложении нажмите микрофон на поддерживаемой клавиатуре, и ваша речь будет введена в текстовое поле.</string>
-    <string name="voice_status_almost">Почти готово. Когда вы нажмёте микрофон на клавиатуре, выберите «Offline Speech to Text», затем «Всегда». Нажмите «Проверить голосовой ввод» ниже, чтобы настроить это сейчас.</string>
+    <string name="voice_status_ready">Голосовой ввод готов</string>
+    <string name="voice_status_almost">Выберите OSTT при запуске голосового ввода</string>
     <string name="btn_voice_try">Проверить голосовой ввод</string>
     <string name="btn_voice_grant">Предоставить доступ к микрофону</string>
     <string name="btn_voice_help">Помощь по настройке</string>

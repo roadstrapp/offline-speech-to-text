@@ -9,11 +9,60 @@ public final class ModelPresentationTest {
         assert "Parakeet v3".equals(ModelPresentation.nameForFile(standard.fileName));
         assert "Parakeet primeLine".equals(ModelPresentation.nameForFile(prime.fileName));
         assert !ModelPresentation.shortName(standard).equals(ModelPresentation.shortName(prime));
-        assert "Whisper small".equals(ModelPresentation.nameForFile(
+        assert "Whisper Small".equals(ModelPresentation.nameForFile(
                 "whisper-small-Q4_K_M.gguf"));
+        assert "Granite Speech 5".equals(ModelPresentation.nameForFile(ModelCatalog.GRANITE_5_FILE));
+        assert "Granite 4.1 2B".equals(ModelPresentation.nameForFile(ModelCatalog.GRANITE_4_1_2B_FILE));
+        assert "Canary 1B v2".equals(ModelPresentation.nameForFile("canary-1b-v2-Q4_K_M.gguf"));
+        assert "Whisper Base".equals(ModelPresentation.nameForFile("whisper-base-Q4_K_M.gguf"));
+        java.util.Set<String> names = new java.util.HashSet<>();
+        for (ModelDescriptor model : ModelCatalog.curatedDownloads()) {
+            assert names.add(ModelPresentation.shortName(model)) : model.fileName;
+            assert ModelGuidance.preferredWords(model) != ModelGuidance.PreferredWords.UNKNOWN;
+        }
+        checkComparisonRows();
         String imported = ModelPresentation.nameForFile("my_local_recording_model.gguf");
         assert "my local recording model".equals(imported);
         assert !imported.contains(".gguf");
         assert ModelPresentation.importedName("a".repeat(70) + ".gguf").length() <= 49;
+    }
+
+    private static void checkComparisonRows() {
+        ModelDescriptor granite = ModelCatalog.findByFileName(ModelCatalog.GRANITE_5_FILE);
+        ModelDescriptor granite2b = ModelCatalog.findByFileName(ModelCatalog.GRANITE_4_1_2B_FILE);
+        ModelDescriptor base = ModelCatalog.findByFileName("whisper-base-Q4_K_M.gguf");
+        ModelDescriptor turbo = ModelCatalog.findByFileName(ModelCatalog.WHISPER_TURBO_FILE);
+        ModelDescriptor english = ModelCatalog.findByFileName("whisper-tiny.en-Q4_K_M.gguf");
+        ModelDescriptor canary = ModelCatalog.findByFileName("canary-1b-v2-Q4_K_M.gguf");
+        ModelDescriptor flash = ModelCatalog.findByFileName(ModelCatalog.CANARY_FLASH_FILE);
+        ModelDescriptor parakeet = ModelCatalog.verifiedDefault();
+        for (ModelDescriptor automatic : new ModelDescriptor[]{granite, granite2b, parakeet}) {
+            assert ModelGuidance.detection(automatic) == ModelDescriptor.Capability.SUPPORTED;
+            assert ModelGuidance.languageLock(automatic) == ModelDescriptor.Capability.UNSUPPORTED;
+        }
+        assert ModelGuidance.translation(granite2b) == ModelDescriptor.Capability.SUPPORTED;
+        assert ModelGuidance.translation(granite) == ModelDescriptor.Capability.UNSUPPORTED;
+        assert ModelGuidance.translation(base) == ModelDescriptor.Capability.SUPPORTED;
+        assert ModelGuidance.translation(turbo) == ModelDescriptor.Capability.UNSUPPORTED;
+        assert ModelGuidance.translation(english) == ModelDescriptor.Capability.UNSUPPORTED;
+        assert ModelGuidance.translation(parakeet) == ModelDescriptor.Capability.UNSUPPORTED;
+        assert ModelGuidance.translation(canary) == ModelDescriptor.Capability.UNKNOWN;
+        assert ModelGuidance.translation(flash) == ModelDescriptor.Capability.SUPPORTED;
+        assert ModelGuidance.languageLock(base) == ModelDescriptor.Capability.SUPPORTED;
+        assert ModelGuidance.languageLock(english) == ModelDescriptor.Capability.UNSUPPORTED;
+        assert ModelGuidance.languageLock(canary) == ModelDescriptor.Capability.SUPPORTED;
+        assert ModelGuidance.detection(canary) == ModelDescriptor.Capability.UNSUPPORTED;
+        assert ModelGuidance.preferredWords(granite) == ModelGuidance.PreferredWords.AUDIO_CHECK;
+        assert ModelGuidance.preferredWords(granite2b) == ModelGuidance.PreferredWords.TEXT_ONLY;
+        assert ModelGuidance.preferredWords(base) == ModelGuidance.PreferredWords.TEXT_HINTS;
+        assert ModelGuidance.preferredWords(parakeet) == ModelGuidance.PreferredWords.WORD_BOOST;
+        assert ModelGuidance.speed(canary) == ModelGuidance.Speed.UNKNOWN;
+        assert ModelGuidance.speed(granite) == ModelGuidance.Speed.X10;
+        assert ModelGuidance.speed(base) == ModelGuidance.Speed.X5;
+        assert ModelGuidance.speed(granite2b) == ModelGuidance.Speed.BELOW_REALTIME;
+        assert ModelGuidance.speed(flash) == ModelGuidance.Speed.X8;
+        assert ModelGuidance.speed(parakeet) == ModelGuidance.Speed.X3;
+        assert ModelGuidance.speed(turbo) == ModelGuidance.Speed.BELOW_REALTIME;
+        assert ModelGuidance.speed(english) == ModelGuidance.Speed.UNKNOWN;
     }
 }
