@@ -70,6 +70,86 @@ mod scoring {
         words: Vec<String>,
         lower: String,
         title: String,
+        compound: Option<(String, String)>,
+    }
+
+    impl<'a> Term<'a> {
+        fn new(text: &'a str) -> Option<Self> {
+            // Audio alone cannot distinguish the intended spelling of a name.
+            // Only rescore phrases and compounds with a second written part.
+            if !text.chars().all(|c| c.is_alphabetic() || c == ' ') {
+                return None;
+            }
+            let words: Vec<_> = text.split_whitespace().map(str::to_lowercase).collect();
+            if !(1..=MAX_WORDS).contains(&words.len()) {
+                return None;
+            }
+            let lower = text.to_lowercase();
+            let compound = if words.len() == 1 {
+                let (index, _) = text.char_indices().skip(1).find(|&(i, ch)| {
+                    ch.is_uppercase() && text[..i].ends_with(char::is_lowercase)
+                })?;
+                let (left, right) = text.split_at(index);
+                Some((left.to_lowercase(), right.to_lowercase()))
+            } else {
+                None
+            };
+            Some(Self {
+                text,
+                words,
+                lower,
+                title: title_case(text),
+                compound,
+            })
+        }
+
+        fn anchored(&self, heard: &[String], joined: &str) -> bool {
+            if let Some((left, right)) = &self.compound {
+                // Require a whole component and evidence on the other side.
+                // Never expand a bare component into the complete product.
+                let matches_left = left.chars().count() >= 3
+                    && joined.strip_prefix(left).is_some_and(|tail| {
+                        tail.chars().next() == right.chars().next()
+                            || tail.chars().next_back() == right.chars().next_back()
+                    });
+                let matches_right = right.chars().count() >= 3
+                    && joined
+                        .strip_suffix(right)
+                        .is_some_and(|head| head.chars().next() == left.chars().next());
+                return matches_left || matches_right;
+            }
+            if self.words.iter().flat_map(|w| w.chars()).eq(joined.chars()) {
+                return true;
+            }
+            // A repeated, truncated first word followed by the exact rest
+            // of a phrase can be one stuttered name. A shared surname alone
+            // is insufficient to replace a different given name.
+            heard.len() == self.words.len() + 1
+                && heard[0] == heard[1]
+                && heard[0].chars().count() >= 3
+                && self.words[0].starts_with(&heard[0])
+                && heard[2..] == self.words[1..]
+        }
+    }
+
+    #[test]
+    fn rescoring_requires_more_than_a_similar_sounding_name() {
+        let eligible = |heard: &str, term: &str| {
+            let heard: Vec<_> = heard.split_whitespace().map(str::to_lowercase).collect();
+            Term::new(term).is_some_and(|term| term.anchored(&heard, &heard.concat()))
+        };
+        assert!(!eligible("Clara", "Klara"));
+        assert!(!eligible("Dan", "Dylan"));
+        assert!(!eligible("Marie Hall", "Maria Hall"));
+        assert!(!eligible("Park", "GreenPark"));
+        assert!(!eligible("Green", "GreenPark"));
+        assert!(!eligible("Green Bay", "GreenPark"));
+        assert!(!eligible("is", "iSeries"));
+        assert!(!eligible("Card five", "Card6"));
+        assert!(eligible("River bank", "RiverBank"));
+        assert!(eligible("Green Par", "GreenPark"));
+        assert!(eligible("Ann Abel Lee", "Annabel Lee"));
+        assert!(eligible("Alex Alex Chan", "Alexander Chan"));
     }
 
     pub(super) fn proposals(
@@ -86,21 +166,7 @@ mod scoring {
         let terms: Vec<_> = terms
             .iter()
             .take(128)
-            .filter_map(|text| {
-                let words = words(text);
-                if !(1..=MAX_WORDS).contains(&words.len()) {
-                    return None;
-                }
-                Some(Term {
-                    text,
-                    words: words
-                        .iter()
-                        .map(|span| text[span.clone()].to_lowercase())
-                        .collect(),
-                    lower: text.to_lowercase(),
-                    title: title_case(text),
-                })
-            })
+            .filter_map(|text| Term::new(text))
             .collect();
         if terms.is_empty() {
             return Vec::new();
@@ -173,11 +239,16 @@ mod scoring {
                     maxima: &maxima,
                     frames,
                 };
+                let joined = lexical[i..=j].concat();
+                if !joined.chars().all(char::is_alphabetic) {
+                    break;
+                }
                 let mut possible_gaps = HashMap::new();
                 for (term_index, term) in terms.iter().enumerate() {
                     let count = term.words.len();
                     if count.abs_diff(j + 1 - i) > 1
                         || lexical[i..=j].windows(count).any(|run| run == term.words)
+                        || !term.anchored(&lexical[i..=j], &joined)
                     {
                         continue;
                     }
