@@ -615,9 +615,7 @@ fn scan<'a>(
                 break;
             }
             let range = list[first].stem.start..token.stem.end;
-            let next_join = joins.partition_point(|&join| join <= range.start);
-            if joins.get(next_join).is_some_and(|&join| join < range.end) || !allows(range.start, range.end)
-            {
+            if spans_join(joins, range.start, range.end) || !allows(range.start, range.end) {
                 break;
             }
             if index == first && gate.single {
@@ -667,6 +665,12 @@ fn scan<'a>(
             }
         }
     }
+}
+
+/// Does an independent recognition boundary fall inside the candidate?
+pub(crate) fn spans_join(joins: &[usize], start: usize, end: usize) -> bool {
+    let next = joins.partition_point(|&join| join <= start);
+    joins.get(next).is_some_and(|&join| join < end)
 }
 
 /// Adjacent tokens `first..=last` whose folded letters are joined.

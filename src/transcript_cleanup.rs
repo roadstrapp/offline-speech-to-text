@@ -38,7 +38,7 @@ pub(crate) fn finish_with_joins(
     corrections: Option<&[crate::personal_corrections::Rule]>,
     joins: &[usize],
 ) -> String {
-    finish_body(raw_text, language, preferred_terms, corrections, joins, &[], |_, _| {})
+    finish_body(raw_text, language, preferred_terms, corrections, joins, &[], &[], |_, _| {})
 }
 
 /// The cleanup of every job. `joins` are byte offsets in `raw_text` where two
@@ -54,7 +54,22 @@ pub(crate) fn finish_request(
     joins: &[usize],
     request_terms: &[String],
 ) -> String {
-    finish_body(raw_text, language, preferred_terms, corrections, joins, request_terms, |_, _| {})
+    finish_body(raw_text, language, preferred_terms, corrections, joins, request_terms, &[], |_, _| {})
+}
+
+pub(crate) fn finish_request_with_acoustic(
+    raw_text: String,
+    language: OutputLanguage,
+    preferred_terms: Option<&[String]>,
+    corrections: Option<&[crate::personal_corrections::Rule]>,
+    joins: &[usize],
+    request_terms: &[String],
+    acoustic: &[crate::granite_acoustic::Edit],
+) -> String {
+    if acoustic.is_empty() {
+        return finish_request(raw_text, language, preferred_terms, corrections, joins, request_terms);
+    }
+    finish_body(raw_text, language, preferred_terms, corrections, joins, request_terms, acoustic, |_, _| {})
 }
 
 /// Per-stage UTF-8 byte ceiling for opt-in caller-audio transcript diagnostics.
@@ -118,6 +133,33 @@ pub(crate) fn finish_request_with_trace(
     joins: &[usize],
     request_terms: &[String],
 ) -> (String, CleanupTrace) {
+    trace_request(raw_text, language, preferred_terms, corrections, joins, request_terms, &[])
+}
+
+pub(crate) fn trace_request_with_acoustic(
+    raw_text: String,
+    language: OutputLanguage,
+    preferred_terms: Option<&[String]>,
+    corrections: Option<&[crate::personal_corrections::Rule]>,
+    joins: &[usize],
+    request_terms: &[String],
+    acoustic: &[crate::granite_acoustic::Edit],
+) -> (String, CleanupTrace) {
+    if acoustic.is_empty() {
+        return finish_request_with_trace(raw_text, language, preferred_terms, corrections, joins, request_terms);
+    }
+    trace_request(raw_text, language, preferred_terms, corrections, joins, request_terms, acoustic)
+}
+
+fn trace_request(
+    raw_text: String,
+    language: OutputLanguage,
+    preferred_terms: Option<&[String]>,
+    corrections: Option<&[crate::personal_corrections::Rule]>,
+    joins: &[usize],
+    request_terms: &[String],
+    acoustic: &[crate::granite_acoustic::Edit],
+) -> (String, CleanupTrace) {
     let mut raw_before_cleanup = String::new();
     let mut after_corrections = String::new();
     let mut after_preferred = String::new();
@@ -129,6 +171,7 @@ pub(crate) fn finish_request_with_trace(
         corrections,
         joins,
         request_terms,
+        acoustic,
         |stage, text| {
             let bounded = bound_trace_text(text, MAX_TRACE_STAGE_BYTES);
             match stage {
@@ -160,7 +203,7 @@ pub(crate) fn finish_snapshots(
     joins: &[usize],
 ) -> (String, Vec<String>) {
     let mut snapshots = Vec::new();
-    let text = finish_body(raw_text, language, preferred_terms, corrections, joins, &[], |stage, text| {
+    let text = finish_body(raw_text, language, preferred_terms, corrections, joins, &[], &[], |stage, text| {
         if matches!(stage, CleanupStage::AfterCorrections | CleanupStage::AfterPreferred) {
             snapshots.push(text.to_string());
         }
@@ -175,6 +218,7 @@ fn finish_body(
     corrections: Option<&[crate::personal_corrections::Rule]>,
     joins: &[usize],
     request_terms: &[String],
+    acoustic: &[crate::granite_acoustic::Edit],
     mut snapshot: impl FnMut(CleanupStage, &str),
 ) -> String {
     snapshot(CleanupStage::RawBeforeCleanup, &raw_text);
@@ -183,23 +227,26 @@ fn finish_body(
     joins.dedup();
     // Match explicit rules against the raw assembled recognition result.
     // Joins exist only where long audio fell back to concatenation.
-    let (text, protected) = match corrections {
-        Some(rules) if joins.is_empty() => {
-            crate::personal_corrections::apply_with_ranges(&raw_text, rules)
-        }
-        Some(rules) => crate::personal_corrections::apply_with_joins(&raw_text, rules, &mut joins),
-        None => (raw_text, Vec::new()),
+    let saved_terms = preferred_terms.unwrap_or_default();
+    let (text, protected) = if acoustic.is_empty() || saved_terms.is_empty() {
+        let exact = match corrections {
+            Some(rules) if joins.is_empty() => crate::personal_corrections::apply_with_ranges(&raw_text, rules),
+            Some(rules) => crate::personal_corrections::apply_with_joins(&raw_text, rules, &mut joins),
+            None => (raw_text, Vec::new()),
+        };
+        snapshot(CleanupStage::AfterCorrections, &exact.0);
+        exact
+    } else {
+        crate::personal_corrections::apply_with_acoustic(raw_text, corrections, &mut joins, acoustic, saved_terms, |exact| {
+            snapshot(CleanupStage::AfterCorrections, exact)
+        })
     };
-    snapshot(CleanupStage::AfterCorrections, &text);
     // `looks_english` of the current text, once known.
     let mut english_looking = None;
     let (text, protected) = if let Some(terms) = preferred_terms {
         let gate = sound_alike_gate(language, &text, &mut english_looking);
-        let (preferred, protected) = if gate.is_open() {
-            crate::preferred_terms::apply_with_sound_alike(&text, terms, &protected, gate, &joins)
-        } else {
-            crate::preferred_terms::apply_with_ranges(&text, terms, &protected)
-        };
+        let (preferred, protected) =
+            crate::preferred_terms::apply_with_sound_alike(&text, terms, &protected, gate, &joins);
         if preferred != text {
             english_looking = None;
         }
@@ -234,6 +281,107 @@ fn finish_body(
 #[cfg(test)]
 mod transcript_diagnostic_tests {
     use super::*;
+
+    #[test]
+    fn acoustic_proposals_preserve_exact_rule_matches_and_trace() {
+        let raw = "Han Jin Man and Sanpec.";
+        let rules = crate::personal_corrections::parse("Han Jin Man => Han Jin-Man\nSinopec => Other").unwrap();
+        let terms = ["Han Jinman".to_owned(), "Sinopec".to_owned()];
+        let acoustic = [
+            crate::granite_acoustic::Edit { span: 0..11, heard: "Han Jin Man".into(), term: "Han Jinman".into() },
+            crate::granite_acoustic::Edit { span: 16..22, heard: "Sanpec".into(), term: "Sinopec".into() },
+        ];
+        let (text, trace) = trace_request_with_acoustic(
+            raw.into(), OutputLanguage::Other, Some(&terms), Some(&rules), &[], &[], &acoustic,
+        );
+        assert_eq!(trace.raw_before_cleanup, raw);
+        assert_eq!(trace.after_corrections, "Han Jin-Man and Sanpec.");
+        assert_eq!(trace.after_preferred, "Han Jin-Man and Sinopec.");
+        assert_eq!(text, trace.after_preferred);
+    }
+
+    #[test]
+    fn exact_rules_across_joins_remap_disjoint_acoustic_spans_and_caller_terms() {
+        let raw = "Àctual Han Jin Man and Sanpec.";
+        let join = raw.find("Jin").unwrap();
+        let rules = crate::personal_corrections::parse("Àctual Han Jin Man => Àctual H. J.").unwrap();
+        let terms = ["Han Jinman".to_owned(), "Sinopec".to_owned()];
+        let request = ["SINOPec".to_owned()];
+        let start = raw.find("Sanpec").unwrap();
+        let acoustic = [
+            crate::granite_acoustic::Edit { span: start..start + 6, heard: "Sanpec".into(), term: "Sinopec".into() },
+            crate::granite_acoustic::Edit { span: 8..19, heard: "Han Jin Man".into(), term: "Han Jinman".into() },
+        ];
+        assert_eq!(finish_request_with_acoustic(raw.to_owned(), OutputLanguage::Other, Some(&terms), Some(&rules), &[join], &request, &acoustic),
+                   "Àctual H. J. and Sinopec.");
+    }
+
+    #[test]
+    fn leading_case_and_terminal_period_settlement_keep_edit_offsets() {
+        // The owned decode was "Sanpec and Lou Lou vuitton.". The edge
+        // probes lower its first character and remove its final full stop.
+        let settled = "sanpec and Lou Lou vuitton";
+        let rules = crate::personal_corrections::parse("Sanpec => Exact Supplier").unwrap();
+        let terms = ["Sinopec".to_owned(), "Louis Vuitton".to_owned()];
+        let acoustic = [
+            crate::granite_acoustic::Edit { span: 0..6, heard: "Sanpec".into(), term: "Sinopec".into() },
+            crate::granite_acoustic::Edit { span: 11..26, heard: "Lou Lou vuitton".into(), term: "Louis Vuitton".into() },
+        ];
+        let finish = |rules| finish_request_with_acoustic(settled.into(), OutputLanguage::Other, Some(&terms), rules, &[], &[], &acoustic);
+        assert_eq!(finish(Some(&rules)), "Exact Supplier and Louis Vuitton");
+        assert_eq!(finish(None), "Sinopec and Louis Vuitton");
+    }
+
+    #[test]
+    fn acoustic_proposals_use_the_final_saved_identity_and_raw_case() {
+        let acoustic = [crate::granite_acoustic::Edit {
+            span: 0..7,
+            heard: "Salmpak".into(),
+            term: "sinopec".into(),
+        }];
+        let finish = |raw: &str, terms: &[String]| finish_request_with_acoustic(
+            raw.into(), OutputLanguage::Other, Some(terms), None, &[], &[], &acoustic,
+        );
+        assert_eq!(finish("Salmpak", &[]), "Salmpak");
+        assert_eq!(finish("Salmpak", &["Sinopec".into()]), "Salmpak");
+        assert_eq!(finish("Salmpak", &["sinopec".into()]), "Sinopec");
+        assert_eq!(finish("salmpak", &["sinopec".into()]), "sinopec");
+    }
+
+    #[test]
+    fn acoustic_proposals_respect_complete_raw_literals() {
+        let raw = "“Keep Salmpak” `Salmpak` https://Salmpak.example @Salmpak /Salmpak then Salmpak.";
+        let edits: Vec<_> = raw.match_indices("Salmpak").map(|(start, heard)| crate::granite_acoustic::Edit {
+            span: start..start + heard.len(),
+            heard: heard.into(),
+            term: "Sinopec".into(),
+        }).collect();
+        let join = raw.find("Salmpak").unwrap();
+        assert_eq!(
+            finish_request_with_acoustic(raw.into(), OutputLanguage::Other, Some(&["Sinopec".into()]), None, &[join], &[], &edits),
+            "“Keep Salmpak” `Salmpak` https://Salmpak.example @Salmpak /Salmpak then Sinopec.",
+        );
+    }
+
+    #[test]
+    fn acoustic_proposals_cannot_overwrite_a_different_exact_saved_spelling() {
+        let raw = "Clara Meyer met Clara and Salmpak.";
+        let terms = ["Clara Meyer".into(), "Clara".into(), "Klara".into(), "Sinopec".into()];
+        let mut edits: Vec<_> = raw.match_indices("Clara").map(|(start, heard)| crate::granite_acoustic::Edit {
+            span: start..start + heard.len(),
+            heard: heard.into(),
+            term: "Klara".into(),
+        }).collect();
+        let start = raw.find("Salmpak").unwrap();
+        edits.push(crate::granite_acoustic::Edit { span: start..start + 7, heard: "Salmpak".into(), term: "Sinopec".into() });
+        assert_eq!(
+            finish_request_with_acoustic(raw.into(), OutputLanguage::Other, Some(&terms), None, &[], &[], &edits),
+            "Clara Meyer met Clara and Sinopec.",
+        );
+        let terms = ["Clara Meyer".into(), "Klara".into(), "Sinopec".into()];
+        let (_, trace) = trace_request_with_acoustic(raw.into(), OutputLanguage::Other, Some(&terms), None, &[], &[], &edits[..1]);
+        assert!(trace.after_preferred.starts_with("Clara Meyer"));
+    }
 
     #[test]
     fn output_language_labels_are_stable() {

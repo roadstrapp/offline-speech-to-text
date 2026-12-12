@@ -1,9 +1,14 @@
 //! Delta edits only, after the final surviving set (including safety vetoes).
-use super::super::{atoms::Atoms, decode::Action, itn, safety};
+use super::super::{
+    atoms::{Atoms, CLOSING_MARKS, SENTENCE_MARKS},
+    decode::Action,
+    itn, safety,
+};
 use super::{
     Logits,
     config::{Asr, Decode, PairReadout},
 };
+use crate::guard::SavedAtom;
 
 fn winner(logits: &[f32], floor: f64) -> usize {
     let peak = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
@@ -27,14 +32,23 @@ fn casing(raw: &str, edit: usize) -> String {
     }
 }
 
-fn punctuation(core: &str, sep: &str, edit: usize, next: Option<&str>) -> (String, String) {
+fn punctuation(
+    core: &str,
+    sep: &str,
+    edit: usize,
+    next: Option<&str>,
+    saved_core_end: usize,
+) -> (String, String) {
     if edit == 0 || next.is_none() && matches!(edit, 7 | 8) {
         return (core.into(), sep.into());
     }
     let end = core
-        .trim_end_matches(['"', '\'', '”', '’', ')', ']', '}'])
-        .len();
-    let bare = core[..end].trim_end_matches([',', '.', '?', '!', ';', ':', '—', '–']);
+        .trim_end_matches(CLOSING_MARKS)
+        .len()
+        .max(saved_core_end);
+    let (preserved, editable) = core[..end].split_at(saved_core_end);
+    let bare =
+        editable.trim_end_matches(|ch| SENTENCE_MARKS.contains(&ch) || matches!(ch, '—' | '–'));
     let mark = match edit {
         2 => ",",
         3 => ".",
@@ -43,7 +57,16 @@ fn punctuation(core: &str, sep: &str, edit: usize, next: Option<&str>) -> (Strin
         6 => ":",
         _ => "",
     };
-    let out = format!("{bare}{mark}{}", &core[end..]);
+    let mark = if bare.len() == editable.len()
+        && preserved
+            .trim_end_matches(CLOSING_MARKS)
+            .ends_with(SENTENCE_MARKS)
+    {
+        ""
+    } else {
+        mark
+    };
+    let out = format!("{preserved}{bare}{mark}{}", &core[end..]);
     let mut gap: String = sep
         .chars()
         .filter(|c| !matches!(c, '—' | '–' | '-'))
@@ -58,6 +81,7 @@ fn punctuation(core: &str, sep: &str, edit: usize, next: Option<&str>) -> (Strin
                     && !bare
                         .chars()
                         .next_back()
+                        .or_else(|| preserved.chars().next_back())
                         .is_some_and(super::super::atoms::cjk)
             }) =>
         {
@@ -76,6 +100,7 @@ pub(super) fn render(
     pair: &PairReadout,
     decode: Decode,
     asr: Asr,
+    saved_atoms: Option<&[SavedAtom]>,
 ) -> String {
     let kept: Vec<usize> = actions
         .iter()
@@ -112,6 +137,7 @@ pub(super) fn render(
             }
         }
         let atom = atoms.items[i];
+        let saved = saved_atoms.map_or_else(SavedAtom::default, |atoms| atoms[i]);
         let next = kept.get(m + consumed).copied();
         let right = next.unwrap_or(actions.len());
         let seam = right > i + 1;
@@ -128,7 +154,7 @@ pub(super) fn render(
         ) as f32;
         features[130] = u8::from(atoms.items[i + 1..right].iter().any(|a| {
             a.core
-                .trim_end_matches(['\"', '\'', '”', '’', ')', ']', '}'])
+                .trim_end_matches(CLOSING_MARKS)
                 .ends_with(['.', '?', '!'])
         })) as f32;
         let mut scores: Vec<f32> = pair
@@ -139,8 +165,8 @@ pub(super) fn render(
             .collect();
         let raw_punct = atom
             .core
-            .trim_end_matches(['"', '\'', '”', '’', ')', ']', '}'])
-            .ends_with([',', '.', '?', '!', ';', ':'])
+            .trim_end_matches(CLOSING_MARKS)
+            .ends_with(SENTENCE_MARKS)
             || atom.trailing_sep.contains(['—', '–'])
             || atom.trailing_sep.contains("--");
         for (edit, score) in scores.iter_mut().enumerate().skip(1) {
@@ -153,7 +179,8 @@ pub(super) fn render(
                 *score = f32::NEG_INFINITY;
             }
         }
-        let locked = safety::surface_locked(&core)
+        let locked = saved.protects_separator
+            || safety::surface_locked(&core)
             || atoms.items[start..=i]
                 .iter()
                 .any(|a| safety::surface_locked(a.core));
@@ -169,7 +196,8 @@ pub(super) fn render(
                 },
             )
         };
-        let case = if safety::case_locked(&core)
+        let case = if saved.core_end > 0
+            || safety::case_locked(&core)
             || atoms.items[start..=i]
                 .iter()
                 .any(|a| safety::case_locked(a.core))
@@ -179,12 +207,18 @@ pub(super) fn render(
             winner(&logits[start].case, decode.min_case_edit_prob)
         };
         let core = casing(&core, case);
-        let trailing = if next.is_none() && seam {
+        let trailing = if next.is_none() && seam && !saved.protects_separator {
             atoms.items.last().unwrap().trailing_sep
         } else {
             atom.trailing_sep
         };
-        let (core, sep) = punctuation(&core, trailing, punct, next.map(|j| atoms.items[j].core));
+        let (core, sep) = punctuation(
+            &core,
+            trailing,
+            punct,
+            next.map(|j| atoms.items[j].core),
+            saved.core_end,
+        );
         out.push_str(&core);
         out.push_str(&sep);
         m += consumed;
@@ -204,9 +238,9 @@ mod tests {
         assert_eq!(casing("useState", 1), "UseState");
         assert_eq!(casing("IPhone", 2), "iPhone");
         assert_eq!(casing("“hello”", 1), "“hello”");
-        assert_eq!(punctuation("can,”", " ", 1, Some("ship")).0, "can”");
+        assert_eq!(punctuation("can,”", " ", 1, Some("ship"), 0).0, "can”");
         assert_eq!(
-            punctuation("So", "—", 1, Some("the")),
+            punctuation("So", "—", 1, Some("the"), 0),
             ("So".into(), " ".into())
         );
     }

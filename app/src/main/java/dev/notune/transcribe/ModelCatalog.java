@@ -15,7 +15,7 @@ public final class ModelCatalog {
     private static final long MIB = 1024L * 1024L;
     private static final String RUNTIME = "transcribe.cpp 0.5.2";
     static final String GRANITE_5_FILE = "granite-speech-5.0-470m-turboctc-Q8_0.gguf";
-    /** Granite 4.1 2B takes the personal word list as a keyword prompt while decoding. */
+    /** Filename of the pinned Granite Speech 4.1 2B download. */
     static final String GRANITE_4_1_2B_FILE = "granite-speech-4.1-2b-Q4_K_M.gguf";
     private static final LinkedHashSet<String> PARAKEET_V3_LANGUAGES =
             new LinkedHashSet<>(Arrays.asList(
@@ -128,8 +128,8 @@ public final class ModelCatalog {
             false, ModelDescriptor.Capability.UNKNOWN);
 
     /**
-     * IBM Granite Speech 4.1 2B (Q4_K_M), multilingual speech-LLM supporting native
-     * keyword-list biasing. Automatically handles its six languages without a language hint.
+     * IBM Granite Speech 4.1 2B (Q4_K_M), a multilingual speech LLM. The pinned
+     * GGUF uses the dictionary during text cleanup. It handles six languages in Auto mode.
      */
     private static final ModelDescriptor GRANITE_4_1_2B = new ModelDescriptor(
             "granite-speech-4-1-2b-q4-k-m-gguf", "Granite speech 4.1 2b · Q4", "Granite",

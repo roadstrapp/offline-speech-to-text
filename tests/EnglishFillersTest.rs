@@ -3,6 +3,9 @@
 mod dictation_artifacts;
 #[path = "../src/english_fillers.rs"]
 mod english_fillers;
+#[allow(dead_code)]
+#[path = "../src/granite_acoustic.rs"]
+mod granite_acoustic;
 #[path = "../src/personal_corrections.rs"]
 mod personal_corrections;
 #[path = "../src/preferred_terms.rs"]

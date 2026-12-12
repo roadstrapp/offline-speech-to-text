@@ -18,6 +18,7 @@ mod dictation_artifacts;
 mod english_fillers;
 mod file_audio;
 pub mod foreground_recording;
+mod granite_acoustic;
 pub mod ime;
 mod inference_gate;
 mod interactive_endpointing;

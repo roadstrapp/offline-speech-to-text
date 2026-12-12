@@ -118,6 +118,125 @@ fn a_protected_atom_restores_the_entire_structural_span() {
     assert_eq!(result.1, [0, 0, 0]);
     assert_eq!(result.2, 2);
 }
+
+#[test]
+fn preview_keeps_saved_entry_case_and_allows_punctuation_around_it() {
+    let atoms = Atoms::new("npub found white Noise and White mice");
+    let mut logits = keep(atoms.items.len());
+    for (index, edit) in [(0, 1), (1, 1), (2, 1), (3, 2), (5, 2)] {
+        logits[index].case = [0.; 4];
+        logits[index].case[edit] = 20.;
+    }
+    let mut c = config();
+    c.punct_pair.weight[3][0] = 20.;
+    for index in [0, 2, 3, 6] {
+        logits[index].left[0] = 1.;
+    }
+    let saved = ProtectedTerms::new(["npub", "White Noise"]);
+    assert_eq!(
+        decode_with_policy(&atoms, &logits, &c, Asr::Parakeet, &saved, true)
+            .unwrap()
+            .0,
+        "npub. Found white Noise. and white mice."
+    );
+}
+
+#[test]
+fn preview_uses_complete_saved_entries_with_literal_internal_boundaries() {
+    let saved = ProtectedTerms::new(["White Noise"]);
+    for (raw, expected) in [
+        ("(white Noise),", "(white Noise),"),
+        ("White Noise!", "White Noise!"),
+        ("White, Noise", "white, noise"),
+        ("White—Noise", "white—noise"),
+        ("White Noises", "white noises"),
+    ] {
+        let atoms = Atoms::new(raw);
+        let mut logits = keep(atoms.items.len());
+        for logit in &mut logits {
+            logit.case = [0.; 4];
+            logit.case[2] = 20.;
+        }
+        assert_eq!(
+            decode_with_policy(&atoms, &logits, &config(), Asr::Qwen3, &saved, true)
+                .unwrap()
+                .0,
+            expected
+        );
+    }
+}
+
+#[test]
+fn preview_keeps_saved_punctuation_and_edits_surrounding_text() {
+    let mut c = config();
+    c.punct_pair.bias[1] = 20.;
+    for (raw, saved, expected) in [
+        ("Refer to One—Two.", "One—Two", "refer to One—Two"),
+        ("Refer to One—Two.", "One Two", "refer to one two"),
+        ("Refer to One Two.", "One—Two", "refer to one two"),
+        ("Look at one--Two.", "One--Two", "look at one--Two"),
+        ("—one is here.", "—One", "—one is here"),
+        ("—one is here.", "One", "—ONE is here"),
+        ("Look at One— now.", "One—", "look at One— now"),
+        ("Look at One!— now.", "One—", "look at one now"),
+        (
+            "Send it to Yahoo! after lunch.",
+            "Yahoo!",
+            "send it to Yahoo! after lunch",
+        ),
+        (
+            "Send it to Yahoo! after lunch.",
+            "Yahoo",
+            "send it to Yahoo after lunch",
+        ),
+        (
+            "Send it to (Yahoo!,) after lunch.",
+            "Yahoo!",
+            "send it to (Yahoo!) after lunch",
+        ),
+    ] {
+        let atoms = Atoms::new(raw);
+        let mut logits = keep(atoms.items.len());
+        for logit in &mut logits {
+            logit.case = [0.; 4];
+            logit.case[2] = 20.;
+        }
+        if raw.starts_with('—') {
+            logits[0].case = [0., 0., 0., 20.];
+        }
+        let saved_terms = ProtectedTerms::new([saved]);
+        assert_eq!(
+            decode_with_policy(&atoms, &logits, &c, Asr::Qwen3, &saved_terms, true)
+                .unwrap()
+                .0,
+            expected,
+            "{raw:?} with saved term {saved:?}"
+        );
+    }
+}
+
+#[test]
+fn preview_keeps_hesitation_shaped_atoms_inside_saved_delimiters() {
+    let mut c = config();
+    c.punct_pair.bias[1] = 20.;
+    let saved = ProtectedTerms::new(["One—Um"]);
+    for (raw, filler, expected) in [
+        ("Call One—Um now.", 2, "Call One—Um now."),
+        ("Call Um now.", 1, "Call now"),
+    ] {
+        let atoms = Atoms::new(raw);
+        let mut logits = keep(atoms.items.len());
+        logits[filler].action = [0.; 15];
+        logits[filler].action[3] = 20.;
+        assert_eq!(
+            decode_with_policy(&atoms, &logits, &c, Asr::Qwen3, &saved, true)
+                .unwrap()
+                .0,
+            expected,
+        );
+    }
+}
+
 #[test]
 fn tail_terminal_migration_and_surface_masks_are_delta_only() {
     let atoms = Atoms::new("Ship it, uh.  ");

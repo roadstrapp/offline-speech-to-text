@@ -65,17 +65,21 @@ pub(crate) struct TranscriptionJob {
     window_joins: Vec<usize>,
     /// The same offsets in `text`.
     joins: Vec<usize>,
+    /// Proposed Preferred words replacements in the corresponding raw text.
+    window_edits: Vec<crate::granite_acoustic::Edit>,
+    acoustic_edits: Vec<crate::granite_acoustic::Edit>,
 }
 
 impl TranscriptionJob {
     pub(crate) fn finish(self) -> String {
-        crate::transcript_cleanup::finish_request(
+        crate::transcript_cleanup::finish_request_with_acoustic(
             self.text,
             self.output_language,
             self.preferred_terms.as_deref(),
             self.corrections.as_deref(),
             &self.joins,
             &self.request_terms,
+            &self.acoustic_edits,
         )
     }
 
@@ -87,13 +91,14 @@ impl TranscriptionJob {
         let preferred = self.preferred_terms.as_ref().map_or(0, Vec::len);
         let request_terms = self.request_terms.len();
         let vocabulary = self.vocabulary.len();
-        let (text, stages) = crate::transcript_cleanup::finish_request_with_trace(
+        let (text, stages) = crate::transcript_cleanup::trace_request_with_acoustic(
             self.text,
             output_language,
             self.preferred_terms.as_deref(),
             self.corrections.as_deref(),
             &self.joins,
             &self.request_terms,
+            &self.acoustic_edits,
         );
         let trace = TranscriptDiagnosticTrace {
             model,
@@ -165,6 +170,8 @@ mod transcript_diagnostic_tests {
             prepared_text: String::new(),
             window_joins: Vec::new(),
             joins: Vec::new(),
+            window_edits: Vec::new(),
+            acoustic_edits: Vec::new(),
         };
 
         let raw = "hello openai alpha".to_string();
@@ -263,6 +270,7 @@ pub struct Engine {
     is_granite_llm: bool,
     /// Granite Speech 5 writes `<|nospeech|>` into its text for silence.
     writes_control_markers: bool,
+    acoustic: crate::granite_acoustic::Spotter,
     /// The keyword-biased decode of this model drops sentence punctuation, so it is paired
     /// with a plain decode that supplies it.
     punctuates_keyword_runs_separately: bool,
@@ -289,6 +297,7 @@ impl Engine {
         if !model_path.is_file() {
             return Err(format!("model file not found: {}", model_path.display()));
         }
+        let acoustic_model = crate::granite_acoustic::ModelFile::snapshot(model_path);
         let model = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             transcribe_cpp::Model::load_with(model_path, &model_load_options())
         }))
@@ -368,6 +377,11 @@ impl Engine {
         let supports_vocabulary = (model.arch() == "parakeet" || is_granite_llm)
             && model.supports(transcribe_cpp::Feature::Vocabulary);
         let writes_control_markers = model.arch() == "granite_speech5_ctc";
+        let acoustic = if writes_control_markers {
+            crate::granite_acoustic::Spotter::bound_to_model(acoustic_model, model_path)
+        } else {
+            Default::default()
+        };
         let punctuates_keyword_runs_separately = is_granite_llm;
         // Whisper Turbo advertises translation despite being unreliable at
         // producing English output; don't apply English-only cleanup there.
@@ -446,6 +460,7 @@ impl Engine {
             supports_vocabulary,
             is_granite_llm,
             writes_control_markers,
+            acoustic,
             punctuates_keyword_runs_separately,
             custom_terms_path: files_dir.join(crate::custom_terms::FILE_NAME),
             files_dir,
@@ -496,6 +511,8 @@ impl Engine {
             prepared_text: String::new(),
             window_joins: Vec::new(),
             joins: Vec::new(),
+            window_edits: Vec::new(),
+            acoustic_edits: Vec::new(),
         }
     }
 
@@ -515,6 +532,7 @@ impl Engine {
                 job.prepared_windows = 0;
                 job.prepared_text.clear();
                 job.window_joins.clear();
+                job.window_edits.clear();
                 job.output_language = crate::transcript_cleanup::OutputLanguage::English;
             }
             let prepared_windows = std::mem::take(&mut job.prepared_windows);
@@ -531,7 +549,11 @@ impl Engine {
                 )?;
             }
             let window_joins = std::mem::take(&mut job.window_joins);
-            append_joined_piece(&mut job.text, &mut job.joins, &assembled, &window_joins);
+            let start = append_joined_piece(&mut job.text, &mut job.joins, &assembled, &window_joins);
+            let window_edits = std::mem::take(&mut job.window_edits);
+            job.acoustic_edits.extend(crate::granite_acoustic::retained_edits(
+                &assembled, &job.text[start..], start, window_edits,
+            ));
         } else {
             let mut audio;
             let samples = if pad_final {
@@ -563,6 +585,7 @@ impl Engine {
     pub(crate) fn finish_file_job(mut job: TranscriptionJob, text: String) -> String {
         job.joins = std::mem::take(&mut job.window_joins);
         job.joins.retain(|&join| join < text.len());
+        job.acoustic_edits = std::mem::take(&mut job.window_edits);
         job.text = text;
         job.finish()
     }
@@ -575,6 +598,7 @@ impl Engine {
     ) -> (String, TranscriptDiagnosticTrace) {
         job.joins = std::mem::take(&mut job.window_joins);
         job.joins.retain(|&join| join < text.len());
+        job.acoustic_edits = std::mem::take(&mut job.window_edits);
         job.text = text;
         job.finish_with_trace(model)
     }
@@ -669,23 +693,41 @@ impl Engine {
         } else {
             audio
         };
-        let transcript = self.run(audio, &job.run_ext, &job.vocabulary)?;
-        if !transcript.text.trim().is_empty() {
-            job.output_language = job.output_language.combine(self.output_language(transcript.language.as_deref()));
+        let terms = job.preferred_terms.as_deref().unwrap_or_default();
+        let (transcript, observed) = if self.writes_control_markers && !terms.is_empty() {
+            self.run_once_observed(audio, &job.run_ext, &job.vocabulary, terms)?
+        } else {
+            (self.run(audio, &job.run_ext, &job.vocabulary)?, Default::default())
+        };
+        let next = transcript.text.trim();
+        let language = self.output_language(transcript.language.as_deref());
+        if !next.is_empty() {
+            job.output_language = job.output_language.combine(language);
         }
-        let outcome = crate::long_audio::stitch_into(assembled, transcript.text.trim());
-        match outcome {
+        let outcome = crate::long_audio::stitch_into(assembled, next);
+        let next_start = match outcome {
             crate::long_audio::StitchOutcome::Aligned { truncated_at } => {
-                job.window_joins.retain(|&join| join < truncated_at)
+                job.window_joins.retain(|&join| join < truncated_at);
+                job.window_edits.retain(|edit| edit.span.end <= truncated_at);
+                (truncated_at + usize::from(truncated_at > 0 && !next.is_empty())).min(assembled.len())
             }
-            crate::long_audio::StitchOutcome::Fallback { join } => job.window_joins.push(join),
+            crate::long_audio::StitchOutcome::Fallback { join } => {
+                job.window_joins.push(join);
+                join
+            }
+        };
+        if language != crate::transcript_cleanup::OutputLanguage::Other {
+            let edits = observed.for_text(next);
+            job.window_edits.extend(crate::granite_acoustic::retained_edits(
+                next, &assembled[next_start..], next_start, edits,
+            ));
         }
         Ok(())
     }
 }
 
 /// Appends like `append_piece` and moves the piece's join offsets into `target_joins`.
-fn append_joined_piece(target: &mut String, target_joins: &mut Vec<usize>, piece: &str, joins: &[usize]) {
+fn append_joined_piece(target: &mut String, target_joins: &mut Vec<usize>, piece: &str, joins: &[usize]) -> usize {
     let leading = piece.len() - piece.trim_start().len();
     let trimmed = piece.trim();
     append_piece(target, trimmed);
@@ -696,6 +738,7 @@ fn append_joined_piece(target: &mut String, target_joins: &mut Vec<usize>, piece
             .filter(|&&join| join > leading && join < leading + trimmed.len())
             .map(|&join| start + join - leading),
     );
+    start
 }
 
 fn append_piece(target: &mut String, piece: &str) {
@@ -773,10 +816,20 @@ impl Engine {
         run_ext: &Option<transcribe_cpp::RunExtension>,
         vocabulary: &[String],
     ) -> Result<transcribe_cpp::Transcript, String> {
+        self.run_once_observed(samples, run_ext, vocabulary, &[]).map(|(transcript, _)| transcript)
+    }
+
+    fn run_once_observed(
+        &mut self,
+        samples: &[f32],
+        run_ext: &Option<transcribe_cpp::RunExtension>,
+        vocabulary: &[String],
+        terms: &[String],
+    ) -> Result<(transcribe_cpp::Transcript, crate::granite_acoustic::Observed), String> {
         let range = crate::endpoint::speech_range(samples);
         let samples = &samples[range];
         if samples.is_empty() {
-            return Ok(transcribe_cpp::Transcript::default());
+            return Ok((transcribe_cpp::Transcript::default(), Default::default()));
         }
         let samples = &*crate::model_output::padded_for_run(samples);
         // The detected language is per run: it never replaces the user's fixed hint, and a model
@@ -789,6 +842,11 @@ impl Engine {
                 detected.as_deref(),
                 self.language.as_deref(),
             );
+            let acoustic_terms = if run_language.as_deref().is_none_or(crate::english_fillers::is_english_tag) {
+                terms
+            } else {
+                &[]
+            };
             let opts = transcribe_cpp::RunOptions {
                 language: run_language,
                 target_language: self.target_language.clone(),
@@ -798,14 +856,15 @@ impl Engine {
                 ..Default::default()
             };
             let markers = self.writes_control_markers;
-            match self.session.run(samples, &opts).map(|t| without_control_markers(t, markers)) {
+            let (decoded, observed) = self.acoustic.run(acoustic_terms, || self.session.run(samples, &opts));
+            match decoded.map(|t| without_control_markers(t, markers)) {
                 Ok(mut transcript) => {
                     // Most models do not report a language when given one; the cleanup stage
                     // needs to know which language this was.
                     if transcript.language.is_none() {
                         transcript.language = detected.take();
                     }
-                    return Ok(transcript);
+                    return Ok((transcript, observed));
                 }
                 Err(transcribe_cpp::Error::OutputTruncated {
                     partial: Some(transcript),
@@ -817,7 +876,7 @@ impl Engine {
                 }) => {
                     let mut transcript = without_control_markers(*transcript, markers);
                     if transcript.language.is_none() { transcript.language = detected.take(); }
-                    return Ok(transcript);
+                    return Ok((transcript, Default::default()));
                 }
                 Err(transcribe_cpp::Error::Unsupported(msg)) if detected.is_some() => {
                     return Err(format!("The speech model rejected the chosen language: {msg}"));
@@ -1328,6 +1387,8 @@ mod tests {
             prepared_text: String::new(),
             window_joins: Vec::new(),
             joins: Vec::new(),
+            window_edits: Vec::new(),
+            acoustic_edits: Vec::new(),
         };
         assert_eq!(job(true).finish(), "I think so");
         assert_eq!(job(false).finish(), "I uh think so");

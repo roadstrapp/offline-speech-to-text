@@ -2,16 +2,19 @@
 //! and full-width punctuation are individual atoms. Dashes belong to the
 //! preceding atom's separator. URLs, emails and leading CLI flags are opaque.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Atom<'a> {
+pub(crate) struct Atom<'a> {
     pub core: &'a str,
     pub trailing_sep: &'a str,
 }
 
 #[derive(Debug)]
-pub(super) struct Atoms<'a> {
+pub(crate) struct Atoms<'a> {
     pub leading: &'a str,
     pub items: Vec<Atom<'a>>,
 }
+
+pub(crate) const CLOSING_MARKS: [char; 7] = ['"', '\'', '”', '’', ')', ']', '}'];
+pub(crate) const SENTENCE_MARKS: [char; 6] = [',', '.', '?', '!', ';', ':'];
 
 pub(super) fn cjk(ch: char) -> bool {
     matches!(ch as u32, 0x3400..=0x4dbf | 0x4e00..=0x9fff | 0xf900..=0xfaff |

@@ -91,7 +91,8 @@ pub(super) fn decode_with_policy(
     let paired: Vec<_> = states.iter().map(|s| *s >= 11).collect();
     let words: Vec<_> = atoms.items.iter().map(|a| a.core).collect();
     let mut restored = safety::enforce(&words, &mut actions, &paired, protected);
-    if conservative {
+    let saved_atoms = conservative.then(|| protected.matching_atoms(&atoms.items));
+    if let Some(saved_atoms) = &saved_atoms {
         // Apply policy AFTER the model's ordinary confidence gate, not by
         // redistributing probability to the few allowable states. The entire
         // original contiguous deletion span is kept if any part is unsafe.
@@ -114,7 +115,10 @@ pub(super) fn decode_with_policy(
                 // "10 um" can be a literal measurement. Do not delete a
                 // hesitation-shaped token after a numeric surface.
                 let after_number = i > 0 && words[i - 1].chars().any(char::is_numeric);
-                hesitation && !after_number && actions[i] == Action::DeleteFiller
+                hesitation
+                    && !after_number
+                    && saved_atoms[i].core_end == 0
+                    && actions[i] == Action::DeleteFiller
             });
             if !allowed {
                 // Case and punctuation heads describe the model's proposed
@@ -147,6 +151,7 @@ pub(super) fn decode_with_policy(
             &config.punct_pair,
             settings,
             asr,
+            saved_atoms.as_deref(),
         ),
         states,
         restored,

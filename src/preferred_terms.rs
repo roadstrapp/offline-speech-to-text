@@ -9,7 +9,7 @@
 
 use crate::transcript_guard::{left_boundary, match_folded, right_boundary, ProtectedText};
 use sound_alike::Candidate;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 #[path = "sound_alike.rs"]
@@ -82,12 +82,32 @@ pub(crate) fn apply_with_protected(
 }
 
 /// Return protection in OUTPUT coordinates for the final filler pass.
+#[cfg(test)]
 pub(crate) fn apply_with_ranges(
     text: &str,
     terms: &[String],
     protected: &[Range<usize>],
 ) -> (String, Vec<Range<usize>>) {
     apply_inner(text, terms, protected, None, OWN_LIST)
+}
+
+/// Exact saved spellings already present in the input own their entire span.
+pub(crate) fn exact_name_ranges(text: &str, terms: &[String]) -> Vec<Range<usize>> {
+    let folded: Vec<_> = terms.iter().filter(|term| exact_name(term)).map(|term| term.to_lowercase()).collect();
+    let mut matched = Vec::new();
+    for (start, ch) in text.char_indices() {
+        if !ch.is_alphanumeric() || !left_boundary(text, start) {
+            continue;
+        }
+        for term in &folded {
+            if let Some(end) = match_folded(text, start, term) {
+                if right_boundary(text, end) && !compound_component(text, start, end) {
+                    matched.push(start..end);
+                }
+            }
+        }
+    }
+    matched
 }
 
 /// Words another app sent for this one request. Applied after the user's own list,
@@ -137,6 +157,7 @@ fn apply_inner<'a>(
     // Listed words and names a sound-alike window may become.
     let mut eligible = Vec::new();
     let mut seen = HashSet::new();
+    let joins = sound.map(|(_, joins)| joins).unwrap_or_default();
     for (index, term) in terms.iter().enumerate() {
         let folded = term.to_lowercase();
         if !seen.insert(folded.clone()) {
@@ -231,7 +252,9 @@ fn apply_inner<'a>(
         // Exact names may contain digits (or start with one). Match the whole
         // name before the alphabetic fuzzy-word scan; digits are never guessed.
         if ch.is_alphanumeric() && left_boundary(text, offset) {
-            if let Some((end, written)) = match_phrase(text, offset, &phrases, &guard, policy.distinctive_case_only) {
+            if let Some((end, written)) =
+                match_phrase(text, offset, &phrases, &guard, joins, policy.distinctive_case_only)
+            {
                 hard.push(Candidate { range: offset..end, written });
                 offset = end;
                 continue;
@@ -345,7 +368,7 @@ fn apply_inner<'a>(
         }
     }
     if !policy.distinctive_case_only && sound.is_some_and(|(gate, _)| gate.single) {
-        slot_homophones(text, &words, &hard, &mut fuzzy, &guard);
+        slot_homophones(text, &words, &hard, &mut fuzzy, &guard, joins);
     }
     if let Some((gate, joins)) = sound.filter(|(gate, _)| gate.is_open()) {
         let terms = sound_alike::Terms::new(&eligible);
@@ -436,22 +459,33 @@ fn apply_inner<'a>(
 /// proposed where the listing itself marks a name slot: after another listed name
 /// in a list ("Opus, then Neon, then so."), or as the object of a request to a
 /// person ("ask so to review") when another listed name appears in the text. The
-/// word must also end its clause or lead into a verb.
+/// heard word must be missing a final consonant and either end its clause
+/// or lead into a verb.
 fn slot_homophones<'a>(
     text: &str,
     words: &[Word<'a>],
     hard: &[Candidate<'a>],
     fuzzy: &mut Vec<Candidate<'a>>,
     guard: &ProtectedText,
+    joins: &[usize],
 ) {
     const SEPARATORS: [&str; 3] = ["then", "and", "or"];
-    const ASKS: [&str; 6] = ["ask", "tell", "ping", "with", "from", "cc"];
-    const FOLLOWERS: [&str; 7] = ["to", "should", "can", "will", "and", "then", "please"];
-    let short: Vec<&Word> =
-        words.iter().filter(|w| w.guessed && !w.keeps_case && (3..=4).contains(&w.folded.len())).collect();
-    if short.is_empty() {
+    const ASKS: [&str; 4] = ["ask", "tell", "ping", "cc"];
+    const ANCHOR_BYTES: usize = 120;
+    let mut by_stem: HashMap<&[char], Vec<&str>> = HashMap::new();
+    for word in words.iter().filter(|w| w.guessed && !w.keeps_case && (3..=4).contains(&w.folded.len())) {
+        let Some((&last, stem)) = word.folded.split_last() else { continue };
+        if last.is_ascii_lowercase() && !matches!(last, 'a' | 'e' | 'i' | 'o' | 'u') {
+            by_stem.entry(stem).or_default().push(word.written);
+        }
+    }
+    if by_stem.is_empty() {
         return;
     }
+    let named_spans: HashSet<_> = hard.iter().chain(fuzzy.iter())
+        .map(|candidate| (candidate.range.start, candidate.range.end))
+        .collect();
+    let named_words: HashSet<_> = words.iter().map(|word| word.folded_str.as_str()).collect();
     let mut tokens: Vec<(usize, usize)> = Vec::new();
     let mut start = None;
     for (at, ch) in text.char_indices().chain(std::iter::once((text.len(), ' '))) {
@@ -466,44 +500,71 @@ fn slot_homophones<'a>(
     }
     let lower = |index: usize| text[tokens[index].0..tokens[index].1].to_lowercase();
     let named = |index: usize| {
-        let (from, to) = tokens[index];
-        let heard = lower(index);
-        hard.iter().chain(fuzzy.iter()).any(|c| c.range == (from..to))
-            || words.iter().any(|w| w.folded_str == heard)
+        named_spans.contains(&tokens[index]) || named_words.contains(lower(index).as_str())
     };
     let gap_is_plain = |from: usize, to: usize| {
-        text[from..to].chars().all(|c| c.is_whitespace() || c == ',')
+        let next = joins.partition_point(|&join| join < from);
+        joins.get(next).is_none_or(|&join| join > to)
+            && text[from..to].chars().all(|c| matches!(c, ' ' | '\t' | ','))
     };
     let mut found = Vec::new();
     for index in 1..tokens.len() {
         let (from, to) = tokens[index];
-        let heard = lower(index);
-        let chars: Vec<char> = heard.chars().collect();
-        if !(2..=4).contains(&chars.len()) || !sound_alike::is_common_word(&heard) || !guard.allows(from, to) {
+        if !(2..=4).contains(&(to - from)) {
             continue;
         }
-        let Some(word) = short.iter().find(|w| w.folded != chars && one_edit_away(&w.folded, &chars)) else {
+        let heard = lower(index);
+        let chars: Vec<char> = heard.chars().collect();
+        let Some(spellings) = by_stem.get(chars.as_slice()) else { continue };
+        if !sound_alike::is_common_word(&heard)
+            || matches!(heard.as_str(), "me" | "us" | "him" | "her" | "you" | "them" | "it" | "no" | "not")
+            || !guard.allows(from, to)
+            || !sound_alike::is_stem(text, from, to)
+            || compound_component(text, from, to)
+        {
             continue;
-        };
-        let rest = text[to..].trim_start_matches(' ');
-        let ends_clause = rest.is_empty() || rest.starts_with(['.', '?', '!', ';', ',']);
-        let leads_verb = rest
-            .split(|c: char| !c.is_alphabetic())
-            .next()
-            .is_some_and(|next| FOLLOWERS.contains(&next.to_lowercase().as_str()));
+        }
+        let boundary = joins.partition_point(|&join| join < to);
+        let context_end = joins.get(boundary).copied().unwrap_or(text.len());
+        let rest = text[to..context_end].trim_start_matches(' ');
+        let ends_clause = rest.starts_with(['.', '?', '!', ';'])
+            || (context_end == text.len() && rest.trim_end_matches([',', ' ']).is_empty());
+        let leads_verb = tokens.get(index + 1).is_some_and(|&(next_start, next_end)| {
+            next_end <= context_end && text[to..next_start].bytes().all(|byte| byte == b' ')
+                && text[next_start..next_end].eq_ignore_ascii_case("to")
+        });
         if !(ends_clause || leads_verb) || !gap_is_plain(tokens[index - 1].1, from) {
             continue;
         }
         let previous = lower(index - 1);
         let in_list = if SEPARATORS.contains(&previous.as_str()) {
-            index >= 2 && gap_is_plain(tokens[index - 2].1, tokens[index - 1].0) && named(index - 2)
+            index >= 2 && !text[tokens[index - 1].1..from].contains(',')
+                && gap_is_plain(tokens[index - 2].1, tokens[index - 1].0) && named(index - 2)
         } else {
-            named(index - 1) && text[tokens[index - 1].1..from].contains(',')
+            text[tokens[index - 1].1..from].contains(',') && named(index - 1)
         };
-        let asked = ASKS.contains(&previous.as_str())
-            && hard.iter().chain(fuzzy.iter()).any(|c| c.written != word.written);
-        if in_list || asked {
-            found.push(Candidate { range: from..to, written: word.written });
+        let first = hard.partition_point(|candidate| candidate.range.end < from.saturating_sub(ANCHOR_BYTES));
+        for &written in spellings {
+            let asked = ASKS.contains(&previous.as_str())
+                && hard[first..].iter().take_while(|candidate| {
+                    candidate.range.start <= to.saturating_add(ANCHOR_BYTES)
+                }).any(|candidate| {
+                    let context = if candidate.range.end <= from {
+                        candidate.range.end..from
+                    } else if to <= candidate.range.start {
+                        to..candidate.range.start
+                    } else {
+                        return false;
+                    };
+                    candidate.written != written
+                        && !text[context].contains(['.', '?', '!', '\n'])
+                        && !sound_alike::spans_join(
+                            joins, from.min(candidate.range.start), to.max(candidate.range.end),
+                        )
+                });
+            if in_list || asked {
+                found.push(Candidate { range: from..to, written });
+            }
         }
     }
     fuzzy.extend(found);
@@ -546,12 +607,20 @@ fn match_phrase<'a>(
     start: usize,
     phrases: &[Phrase<'a>],
     guard: &ProtectedText,
+    joins: &[usize],
     preserve_caps: bool,
 ) -> Option<(usize, &'a str)> {
     for phrase in phrases {
         let Some(end) = match_folded(text, start, &phrase.folded) else {
             continue;
         };
+        if phrase.is_alias
+            && (sound_alike::spans_join(joins, start, end)
+                || (matches!(phrase.folded.as_str(), "white mice" | "white nice")
+                    && !has_product_suffix(text, end, joins)))
+        {
+            continue;
+        }
         if right_boundary(text, end)
             && guard.allows(start, end)
             && !compound_component(text, start, end)
@@ -563,6 +632,19 @@ fn match_phrase<'a>(
         }
     }
     None
+}
+
+fn has_product_suffix(text: &str, end: usize, joins: &[usize]) -> bool {
+    let tail = &text[end..];
+    let word_tail = tail.trim_start_matches([' ', '\t']);
+    let start = text.len() - word_tail.len();
+    let word_end = word_tail.find(|ch: char| !ch.is_alphabetic()).unwrap_or(word_tail.len());
+    let suffix = &word_tail[..word_end];
+    let join = joins.partition_point(|&join| join < end);
+    start > end
+        && (suffix.eq_ignore_ascii_case("app") || suffix.eq_ignore_ascii_case("android"))
+        && right_boundary(text, start + word_end)
+        && joins.get(join).is_none_or(|&join| join >= start + word_end)
 }
 
 fn exact_name(term: &str) -> bool {

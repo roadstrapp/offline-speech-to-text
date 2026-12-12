@@ -61,6 +61,27 @@ fn real_model_changes_text_and_keeps_structured_surfaces() {
             "We can ship today."
         );
     }
+    let prefix = "npub is the public key";
+    assert_eq!(
+        model
+            .cleanup_conservative(prefix, Asr::Qwen3, false, &["npub".into()], None)
+            .unwrap()
+            .text,
+        prefix
+    );
+    let split_term = "Call One—um now.";
+    for (saved, expected) in [
+        (vec!["One—um".into()], split_term),
+        (vec![], "Call One now."),
+    ] {
+        assert_eq!(
+            model
+                .cleanup_conservative(split_term, Asr::Qwen3, false, &saved, None)
+                .unwrap()
+                .text,
+            expected
+        );
+    }
     assert!(changed > 0, "real inference must exercise edits");
     let whitespace = " \n\t  \n ";
     assert_eq!(

@@ -8,6 +8,9 @@ mod dictation_artifacts;
 #[path = "../src/english_fillers.rs"]
 mod english_fillers;
 #[allow(dead_code)]
+#[path = "../src/granite_acoustic.rs"]
+mod granite_acoustic;
+#[allow(dead_code)]
 #[path = "../src/long_audio.rs"]
 mod long_audio;
 #[allow(dead_code)]
@@ -838,11 +841,42 @@ fn a_short_name_heard_as_a_common_word_is_restored_only_in_a_name_slot() {
         "so we left early",
         "I did so.",
         "ask so many people",
+        "I asked Neon, and so, we left.",
+        "I talked to Neon and, so to speak, I saw the light.",
+        "This is Opus, and so should you.",
+        "I heard from so-and-so about Neon.",
+        "I asked Neon, then so_1.",
     ] {
         assert_eq!(fin(text, &terms), text);
     }
     // Without a listed name next to it, nothing changes.
     assert_eq!(fin("ask so to review it", &["Sol"]), "ask so to review it");
+    assert_eq!(fin("I asked Neon, and no.", &["Neon", "Nox"]), "I asked Neon, and no.");
+    assert_eq!(
+        fin("Please tell me to call Neon.", &["Meg", "Neon"]),
+        "Please tell me to call Neon."
+    );
+    assert_eq!(
+        fin("Neon approved. Please ask so to review.", &terms),
+        "Neon approved. Please ask so to review."
+    );
+    for listed in [["Opus", "Sol", "Sop"], ["Opus", "Sop", "Sol"]] {
+        assert_eq!(fin("Opus, then so.", &listed), "Opus, then so.");
+    }
+    assert_eq!(
+        transcript_cleanup::finish_with_joins(
+            "Opus, then so.".to_string(), OutputLanguage::English,
+            Some(&["Opus".into(), "Sol".into()]), None, &[5],
+        ),
+        "Opus, then so."
+    );
+    assert_eq!(
+        transcript_cleanup::finish_with_joins(
+            "Opus and so to review.".to_string(), OutputLanguage::English,
+            Some(&["Opus".into(), "Sol".into()]), None, &[12],
+        ),
+        "Opus and so to review."
+    );
 }
 
 #[test]
@@ -850,10 +884,36 @@ fn known_mishears_of_a_listed_name_are_restored_only_when_it_is_listed() {
     assert_eq!(fin("Ask Whemice Android to open it", &["White Noise"]), "Ask White Noise Android to open it");
     assert_eq!(fin("The White Mice app talks to mdk", &["White Noise"]), "The White Noise app talks to mdk");
     assert_eq!(fin("Zapster and Enberost need it", &["Amber", "Zapstore"]), "Zapstore and Amber need it");
-    assert_eq!(fin("The white mice escaped", &["Amber"]), "The white mice escaped");
+    assert_eq!(fin("The white mice escaped", &["White Noise"]), "The white mice escaped");
+    assert_eq!(fin("A white nice shirt", &["White Noise"]), "A white nice shirt");
+    assert_eq!(
+        transcript_cleanup::finish_with_joins(
+            "The white mice app.".to_string(), OutputLanguage::Unknown,
+            Some(&terms(&["White Noise"])), None, &[9],
+        ),
+        "The white mice app."
+    );
+    let rule = personal_corrections::parse("white mice => White Noise").unwrap();
+    assert_eq!(
+        transcript_cleanup::finish(
+            "Open white mice.".to_string(), OutputLanguage::Unknown,
+            Some(&terms(&["White Noise"])), Some(&rule),
+        ),
+        "Open White Noise."
+    );
     assert_eq!(fin("Whemice", &["Marmot"]), "Whemice");
     assert_eq!(
         fin("awakened through yoga postures, breathing exercises", &["Postgres"]),
         "awakened through yoga postures, breathing exercises"
     );
+}
+#[test]
+fn automatic_commands_require_evidence_for_a_name_substitution() {
+    for (heard, listed) in [("Call Deepak.", "Dipak"), ("Call Chinedu.", "Chinedo")] {
+        assert_eq!(finish(heard, OutputLanguage::Unknown, &[listed]), heard);
+    }
+    let rule = personal_corrections::parse("Zapster => Zapstore").unwrap();
+    assert_eq!(transcript_cleanup::finish(
+        "Open Zapster.".to_string(), OutputLanguage::Unknown, None, Some(&rule)
+    ), "Open Zapstore.");
 }

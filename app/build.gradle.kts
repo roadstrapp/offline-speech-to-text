@@ -31,8 +31,8 @@ android {
         applicationId = "app.offlinespeechtotext"
         minSdk = 26
         targetSdk = 36
-        versionCode = 81
-        versionName = "0.32.5"
+        versionCode = 82
+        versionName = "0.32.6"
         testInstrumentationRunner = "dev.notune.transcribe.AutoStopDeviceInstrumentation"
         buildConfigField("boolean", "HAS_BUNDLED_MODEL", includeBundledModel.toString())
         buildConfigField("boolean", "HAS_CLEANUP_PREVIEW", includeCleanupPreview.toString())
@@ -161,16 +161,25 @@ val ndkDir = project.findProperty("ndk.dir")?.toString()
     ?: System.getenv("ANDROID_NDK_HOME")
     ?: System.getenv("ANDROID_NDK")
     ?: android.ndkDirectory.absolutePath
+val graniteCtcPrebuilt = providers.gradleProperty("graniteCtcNativeRoot")
+    .map { rootProject.file(it) }
+    .orNull
+val graniteCtcNativeRoot = graniteCtcPrebuilt
+    ?: layout.buildDirectory.dir("granite-ctc").get().asFile
+val graniteCtcCrate = providers.gradleProperty("graniteCtcCrate")
+    .map { rootProject.file(it) }
+    .orNull
 
-fun nativeVariant(name: String, armArch: String) = tasks.register<Exec>("cargoNdkBuild$name") {
+fun nativeVariant(name: String) = tasks.register<Exec>("cargoNdkBuild$name") {
     description = "Build the $name Rust native backend via cargo-ndk"
     group = "build"
+    val prefix = graniteCtcNativeRoot.resolve(name)
     workingDir = rootProject.projectDir
     environment("ANDROID_NDK_HOME", ndkDir)
     environment("ANDROID_NDK_ROOT", ndkDir)
     environment("ANDROID_NDK", ndkDir)
     environment("CARGO_TARGET_DIR", layout.buildDirectory.dir("rust-$name").get().asFile)
-    environment("TRANSCRIBE_CMAKE_ARGS", "-DGGML_CPU_ARM_ARCH=$armArch")
+    environment("TRANSCRIBE_DIR", prefix.absolutePath)
     val packagedName = if (name == "Armv8") {
         "libandroid_transcribe_app_armv8.so"
     } else {
@@ -179,13 +188,34 @@ fun nativeVariant(name: String, armArch: String) = tasks.register<Exec>("cargoNd
     environment("RUSTFLAGS", "-C link-arg=-Wl,-soname,$packagedName")
     val output = layout.buildDirectory.dir("jni-$name").get().asFile
     commandLine("cargo", "ndk", "-t", "arm64-v8a", "-o", output.absolutePath,
-        "build", "--release")
+        "build", "--release", "--features", "granite-ctc-emissions")
     outputs.dir(output)
     outputs.upToDateWhen { false }
 }
 
-val cargoNdkBuildArmv8 = nativeVariant("Armv8", "armv8-a")
-val cargoNdkBuildDotprod = nativeVariant("Dotprod", "armv8.2-a+dotprod+fp16")
+fun prepareGraniteCtc(name: String) = tasks.register<Exec>("prepareGraniteCtc$name") {
+    description = "Prepare the pinned $name Granite CTC native archive"
+    group = "build"
+    workingDir = rootProject.projectDir
+    val tools = rootProject.file("tools/granite-ctc")
+    val script = tools.resolve("native-archive.sh")
+    val mode = if (graniteCtcPrebuilt == null) "stage" else "verify"
+    commandLine("bash", script.absolutePath, mode, graniteCtcNativeRoot.absolutePath,
+        name, ndkDir, graniteCtcCrate?.absolutePath ?: "-")
+    inputs.files(script, tools.resolve("observer.patch"), rootProject.file("Cargo.lock"),
+        File(ndkDir, "source.properties"))
+    if (graniteCtcPrebuilt == null) {
+        graniteCtcCrate?.let { inputs.file(it) }
+        outputs.dir(graniteCtcNativeRoot.resolve(name))
+    }
+}
+
+val prepareGraniteCtcArmv8 = prepareGraniteCtc("Armv8")
+val prepareGraniteCtcDotprod = prepareGraniteCtc("Dotprod")
+val cargoNdkBuildArmv8 = nativeVariant("Armv8")
+val cargoNdkBuildDotprod = nativeVariant("Dotprod")
+cargoNdkBuildArmv8.configure { dependsOn(prepareGraniteCtcArmv8) }
+cargoNdkBuildDotprod.configure { dependsOn(prepareGraniteCtcDotprod) }
 
 val compileCpuProbe by tasks.registering(Exec::class) {
     description = "Build the baseline CPU feature probe"

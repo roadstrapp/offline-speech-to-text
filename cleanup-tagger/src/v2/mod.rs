@@ -1,5 +1,5 @@
 //! Hex cleanup kernel, restricted to schema 3.
-mod atoms;
+pub(crate) mod atoms;
 mod bpe;
 mod clock;
 mod crf;

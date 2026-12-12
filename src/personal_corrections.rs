@@ -169,6 +169,11 @@ pub(crate) fn apply_with_joins(
     joins: &mut Vec<usize>,
 ) -> (String, Vec<std::ops::Range<usize>>) {
     let (result, protected, edits) = apply_recording(text, rules);
+    remap_joins(joins, &edits);
+    (result, protected)
+}
+
+fn remap_joins(joins: &mut Vec<usize>, edits: &[Edit]) {
     joins.retain_mut(|join| {
         let index = edits.partition_point(|edit| edit.input_end <= *join);
         if edits
@@ -182,7 +187,91 @@ pub(crate) fn apply_with_joins(
         }
         true
     });
-    (result, protected)
+}
+
+/// Apply exact rules on the unchanged recognition text, then insert only
+/// disjoint acoustic proposals. A proposal can neither erase nor create an
+/// exact-rule match. Both sets of written ranges are protected downstream.
+pub(crate) fn apply_with_acoustic(
+    text: String,
+    rules: Option<&[Rule]>,
+    joins: &mut Vec<usize>,
+    acoustic: &[crate::granite_acoustic::Edit],
+    terms: &[String],
+    after_corrections: impl FnOnce(&str),
+) -> (String, Vec<std::ops::Range<usize>>) {
+    let saved = crate::preferred_terms::exact_name_ranges(&text, terms);
+    let guard = ProtectedText::new(&text, &saved);
+    let mut eligible = Vec::new();
+    for edit in acoustic {
+        if edit.span.is_empty()
+            || !guard.allows(edit.span.start, edit.span.end)
+            || !terms.contains(&edit.term)
+        {
+            continue;
+        }
+        let Some(heard) = text.get(edit.span.clone()) else { continue };
+        if heard != edit.heard && heard.to_lowercase() != edit.heard.to_lowercase() {
+            continue;
+        }
+        let mut replacement = Cow::Borrowed(edit.term.as_str());
+        if edit.span.start == 0
+            && heard.chars().next().is_some_and(char::is_uppercase)
+            && edit.term.chars().any(char::is_lowercase)
+            && !edit.term.chars().any(char::is_uppercase)
+        {
+            let first = edit.term.chars().next().expect("nonempty term");
+            let (initial, remainder) = edit.term.split_at(first.len_utf8());
+            replacement = Cow::Owned(initial.to_uppercase() + remainder);
+        }
+        eligible.push((edit, replacement));
+    }
+    let (mut output, mut protected, exact) = match rules {
+        Some(rules) => apply_recording(&text, rules),
+        None => (text, Vec::new(), Vec::new()),
+    };
+    remap_joins(joins, &exact);
+    after_corrections(&output);
+
+    let mut translated = Vec::new();
+    for (edit, replacement) in eligible {
+        let index = exact.partition_point(|exact| exact.input_end <= edit.span.start);
+        if exact.get(index).is_some_and(|exact| exact.input_start < edit.span.end) {
+            continue;
+        }
+        let span = if index == 0 {
+            edit.span.clone()
+        } else {
+            let before = &exact[index - 1];
+            edit.span.start - before.input_end + before.output_end
+                ..edit.span.end - before.input_end + before.output_end
+        };
+        translated.push((span, replacement));
+    }
+    translated.sort_unstable_by_key(|(span, _)| std::cmp::Reverse(span.start));
+    let mut cutoff = output.len();
+    for (span, replacement) in translated {
+        if span.end > cutoff {
+            continue;
+        }
+        cutoff = span.start;
+        let edit = Edit {
+            input_start: span.start,
+            input_end: span.end,
+            output_end: span.start + replacement.len(),
+        };
+        output.replace_range(span, &replacement);
+        remap_joins(joins, std::slice::from_ref(&edit));
+        for range in &mut protected {
+            if range.start >= edit.input_end {
+                range.start = range.start - edit.input_end + edit.output_end;
+                range.end = range.end - edit.input_end + edit.output_end;
+            }
+        }
+        protected.push(edit.input_start..edit.output_end);
+    }
+    protected.sort_unstable_by_key(|range| range.start);
+    (output, protected)
 }
 
 struct Edit {
