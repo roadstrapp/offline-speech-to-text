@@ -308,16 +308,5 @@ final class ModelsUi {
         feature(parent, R.string.models_compare_corrections, first,
                 context.getString(R.string.models_compare_yes), second,
                 second == null ? null : context.getString(R.string.models_compare_yes));
-        note(parent, R.drawable.ostt_timer, context.getString(R.string.guidance_speed_scope));
-        int firstDetail = ModelGuidanceText.dictionaryDetail(first);
-        int secondDetail = second == null ? firstDetail : ModelGuidanceText.dictionaryDetail(second);
-        String description = context.getString(firstDetail);
-        if (firstDetail != secondDetail) {
-            description = context.getString(R.string.models_compact_meta,
-                    ModelPresentation.shortName(first), description) + "\n"
-                    + context.getString(R.string.models_compact_meta,
-                    ModelPresentation.shortName(second), context.getString(secondDetail));
-        }
-        note(parent, R.drawable.ostt_info, description);
     }
 }

@@ -149,10 +149,12 @@ class ReleaseConfigurationTest(unittest.TestCase):
         self.assertNotIn("spinner_catalog_family", layout)
         self.assertIn("@layout/ostt_navigation", layout)
         ui = (ROOT / "app/src/main/java/dev/notune/transcribe/ModelsUi.java").read_text()
-        for feature in ("speed", "dictionary", "dictionaryDetail"):
+        for feature in ("speed", "dictionary"):
             self.assertIn("ModelGuidanceText." + feature + "(first)", ui)
             self.assertIn("ModelGuidanceText." + feature + "(second)", ui)
-        self.assertIn("R.string.guidance_speed_scope", ui)
+        features = ui.split("void features(", 1)[1]
+        self.assertIn("R.string.models_compare_corrections", features)
+        self.assertNotIn("note(parent,", features)
         for flag in ("translation", "detection", "languageLock"):
             self.assertIn("ModelGuidance." + flag + "(first)", ui)
             self.assertIn("ModelGuidance." + flag + "(second)", ui)

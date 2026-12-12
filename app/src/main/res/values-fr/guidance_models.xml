@@ -1,16 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="guidance_speed_scope">5× signifie cinq secondes de parole traitées par seconde. Estimations sur des extraits de 6 à 13 s en anglais ou en allemand avec deux fils d’exécution sur un Pixel 6a, hors chargement. Les résultats peuvent varier avec des extraits plus courts ou d’autres téléphones.</string>
     <string name="guidance_speed_unknown">Non mesuré</string>
     <string name="guidance_audio">Vérif. audio</string>
     <string name="guidance_hints">Indices écrits</string>
     <string name="guidance_boost">Priorité</string>
     <string name="guidance_text">Texte seul</string>
     <string name="guidance_unknown">Non vérifié</string>
-    <string name="guidance_audio_detail">Compare les expressions enregistrées à l’audio en mode automatique ou en anglais.</string>
-    <string name="guidance_hints_detail">Utilise les premiers mots favoris comme indices pendant la reconnaissance.</string>
-    <string name="guidance_boost_detail">Donne plus de poids aux mots favoris pendant la reconnaissance.</string>
-    <string name="guidance_text_detail">Applique l’orthographe préférée après la transcription.</string>
     <string name="guidance_granite_5">Messages courts et noms enregistrés</string>
     <string name="guidance_granite_4">Six langues et traduction vers l’anglais</string>
     <string name="guidance_choose_language">Choisissez la langue parlée</string>

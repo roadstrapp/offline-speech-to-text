@@ -1,16 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="guidance_speed_scope">5× bedeutet fünf Sekunden Sprache pro Sekunde Rechenzeit. Schätzwerte für 6–13 s lange englische oder deutsche Aufnahmen auf einem Pixel 6a mit zwei CPU-Threads, ohne Ladezeit. Kürzere Aufnahmen und andere Geräte können abweichen.</string>
     <string name="guidance_speed_unknown">Nicht gemessen</string>
     <string name="guidance_audio">Audioabgleich</string>
     <string name="guidance_hints">Texthinweise</string>
     <string name="guidance_boost">Wortvorrang</string>
     <string name="guidance_text">Nur Text</string>
     <string name="guidance_unknown">Unbestätigt</string>
-    <string name="guidance_audio_detail">Gleicht gespeicherte Ausdrücke im Automatikmodus oder auf Englisch mit dem Ton ab.</string>
-    <string name="guidance_hints_detail">Nutzt die ersten bevorzugten Wörter als Hinweise bei der Erkennung.</string>
-    <string name="guidance_boost_detail">Gewichtet bevorzugte Wörter bei der Erkennung stärker.</string>
-    <string name="guidance_text_detail">Wendet bevorzugte Schreibweisen nach der Transkription an.</string>
     <string name="guidance_granite_5">Kurze Nachrichten und gespeicherte Namen</string>
     <string name="guidance_granite_4">Sechs Sprachen und Übersetzung ins Englische</string>
     <string name="guidance_choose_language">Gesprochene Sprache selbst festlegen</string>

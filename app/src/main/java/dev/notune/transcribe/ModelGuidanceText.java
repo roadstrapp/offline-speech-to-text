@@ -25,16 +25,6 @@ final class ModelGuidanceText {
         }
     }
 
-    static int dictionaryDetail(ModelDescriptor model) {
-        switch (ModelGuidance.preferredWords(model)) {
-            case AUDIO_CHECK: return R.string.guidance_audio_detail;
-            case TEXT_HINTS: return R.string.guidance_hints_detail;
-            case WORD_BOOST: return R.string.guidance_boost_detail;
-            case TEXT_ONLY: return R.string.guidance_text_detail;
-            default: return R.string.guidance_unknown;
-        }
-    }
-
     static int subtitle(ModelDescriptor model) {
         switch (model.fileName) {
             case ModelCatalog.GRANITE_5_FILE: return R.string.guidance_granite_5;

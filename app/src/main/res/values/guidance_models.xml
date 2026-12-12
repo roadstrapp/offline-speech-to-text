@@ -5,17 +5,12 @@
     <string name="guidance_speed_10" translatable="false">≈10×</string>
     <string name="guidance_speed_8" translatable="false">≈8×</string>
     <string name="guidance_speed_below_one" translatable="false">&lt;1×</string>
-    <string name="guidance_speed_scope">5× means five seconds of speech per second of processing. Pixel 6a estimates use 6–13 s English or German clips and two CPU threads, excluding loading. Shorter clips and other phones may differ.</string>
     <string name="guidance_speed_unknown">Not timed</string>
     <string name="guidance_audio">Audio check</string>
     <string name="guidance_hints">Text hints</string>
     <string name="guidance_boost">Word boost</string>
     <string name="guidance_text">Text only</string>
     <string name="guidance_unknown">Unverified</string>
-    <string name="guidance_audio_detail">Checks saved phrases against the audio in Auto or English.</string>
-    <string name="guidance_hints_detail">Uses the first preferred words as hints during recognition.</string>
-    <string name="guidance_boost_detail">Gives preferred words more weight during recognition.</string>
-    <string name="guidance_text_detail">Applies preferred spellings after transcription.</string>
     <string name="guidance_granite_5">Short messages and saved names</string>
     <string name="guidance_granite_4">Six languages and translation to English</string>
     <string name="guidance_choose_language">Choose the spoken language yourself</string>

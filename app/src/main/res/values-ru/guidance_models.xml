@@ -1,16 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="guidance_speed_scope">5× означает пять секунд речи за секунду обработки. Оценка по записям длиной 6–13 с на английском или немецком на Pixel 6a в два потока без учёта загрузки модели. Для более коротких записей и других телефонов скорость может отличаться.</string>
     <string name="guidance_speed_unknown">Нет замера</string>
     <string name="guidance_audio">Сверка с аудио</string>
     <string name="guidance_hints">Подсказки</string>
     <string name="guidance_boost">Приоритет</string>
     <string name="guidance_text">Только текст</string>
     <string name="guidance_unknown">Не проверено</string>
-    <string name="guidance_audio_detail">Сверяет сохранённые фразы с аудио в автоматическом режиме или при выборе английского.</string>
-    <string name="guidance_hints_detail">Использует первые слова из списка как подсказки при распознавании.</string>
-    <string name="guidance_boost_detail">Повышает приоритет слов из списка при распознавании.</string>
-    <string name="guidance_text_detail">Применяет предпочтительное написание после распознавания.</string>
     <string name="guidance_granite_5">Короткие сообщения и сохранённые имена</string>
     <string name="guidance_granite_4">Шесть языков и перевод на английский</string>
     <string name="guidance_choose_language">Выберите язык речи вручную</string>
