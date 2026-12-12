@@ -417,10 +417,11 @@ fn apply_inner<'a>(
     // Without language evidence, allow only one edit when joining common
     // words by sound. Apply both vetoes after resolving overlaps so that
     // rejecting one suggestion cannot promote a competing guess.
+    let literals = std::cell::OnceCell::new();
     let common_only = sound.is_some_and(|(gate, _)| gate.multi_common_only);
     hard.retain(|edit| {
         (!common_only || edit.joined_edits <= 1)
-            && !active.reverses(&text[edit.range.clone()], edit.written)
+            && !active.reverses(text, &edit.range, edit.written, &literals)
     });
 
     // Bound the whole output, not each edit, so a later shrinking edit can

@@ -312,6 +312,52 @@ mod transcript_diagnostic_tests {
     }
 
     #[test]
+    fn exact_direction_also_protects_the_changed_words_in_context() {
+        let terms = ["Kotlin".into()];
+        for (pair, text) in [
+            ("open Kotlin => open Kotolin", "Open kotolin today"),
+            ("Kotlin now => Kotolin now", "Use kotolin now."),
+            ("İ Kotlin => İ Kotolin", "Then İ kotolin."),
+            ("écris Kotlin ici => écris Kotolin ici", "Écris kotolin ici."),
+        ] {
+            let rules = crate::personal_corrections::parse(pair).unwrap();
+            for (saved, caller) in [(Some(&terms[..]), &[][..]), (None, &terms[..])] {
+                let finish = |input: &str| finish_request_with_acoustic(
+                    input.into(), OutputLanguage::English, saved, Some(&rules), &[], caller, &[],
+                );
+                assert_eq!(finish(text), text);
+                assert_eq!(finish("Try kotolin instead.").to_lowercase(), "try kotlin instead.");
+                assert_eq!(finish("Reopen kotolin nowish.").to_lowercase(), "reopen kotlin nowish.");
+            }
+        }
+    }
+
+    #[test]
+    fn protected_literal_cannot_trigger_a_context_rule() {
+        let terms = ["Kotlin".into()];
+        let rules = crate::personal_corrections::parse("com Kotlin => com Kotolin").unwrap();
+        let finish = |rules| finish_request_with_acoustic(
+            "api.example.com kotolin".into(), OutputLanguage::English,
+            Some(&terms), rules, &[], &[], &[],
+        );
+        assert_eq!(finish(Some(&rules)), finish(None));
+        assert_eq!(finish(None).to_lowercase(), "api.example.com kotlin");
+    }
+
+    #[test]
+    fn protected_context_still_counts_when_a_caller_suggests_the_old_spelling() {
+        let saved = ["Open".into()];
+        let caller = ["Kotlin".into()];
+        let rules = crate::personal_corrections::parse("open Kotlin => open Kotolin").unwrap();
+        let finish = |rules| finish_request_with_acoustic(
+            "Open kotolin.".into(), OutputLanguage::English,
+            Some(&saved), rules, &[], &caller, &[],
+        );
+        assert_eq!(finish(Some(&rules)), "Open kotolin.");
+        assert_eq!(finish(None).to_lowercase(), "open kotlin.");
+    }
+
+    #[test]
     fn acoustic_suggestion_cannot_reverse_a_rule_after_an_offset_change() {
         let raw = "show resume then Pine Park";
         let terms = ["PinePark".into()];
