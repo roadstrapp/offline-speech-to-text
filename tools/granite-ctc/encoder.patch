@@ -351,3 +351,56 @@
  }
 
  #if defined __riscv_zvfh
+--- a/src/granite_conformer/shaw_attn.cpp
++++ b/src/granite_conformer/shaw_attn.cpp
+@@ -40,6 +40,23 @@
+                               float                   layer_norm_eps,
+                               ggml_tensor *           pos_rows) {
+     const int64_t inner_dim = static_cast<int64_t>(n_heads) * head_dim;
++    const bool granite5 = pos_rows != nullptr && x->ne[2] == 1 && context_size == 128 &&
++                          inner_dim == 1024 && T_enc > 0 && zero_pad != nullptr &&
++                          w.attn_q_w->type == GGML_TYPE_Q8_0 && w.attn_kv_w->type == GGML_TYPE_Q8_0;
++
++    // With a single block, every removed key is masked and every removed
++    // query is discarded. Keep a multiple of 16 for the CPU reductions and
++    // at least one padding row: the caller writes zero_pad after graph allocation.
++    if (granite5 && num_blocks == 1 && T_enc < context_size - 16) {
++        const int width = (T_enc / 16 + 1) * 16;
++        // Offset zero is the middle position. Keep the original relative
++        // offsets and the top-left part of the mask for the retained rows.
++        pos_rows = ggml_view_1d(ctx, pos_rows, 2 * width - 1, (context_size - width) * pos_rows->nb[0]);
++        pad_mask_3d = ggml_cont(ctx, ggml_view_2d(ctx, pad_mask_3d, width, width, pad_mask_3d->nb[1], 0));
++        zero_pad = ggml_view_2d(ctx, zero_pad, zero_pad->ne[0], width - T_enc, zero_pad->nb[1], 0);
++        context_size = width;
++    }
++
+     const int64_t T_pad     = static_cast<int64_t>(context_size) * num_blocks;
+     const float   scale     = 1.0f / std::sqrt(static_cast<float>(head_dim));
+
+@@ -68,10 +85,24 @@
+     }
+     // h ne = [d_model, T_pad]
+
++    // Multiple blocks must retain their boundaries. Skip only complete
++    // four-row groups of zeros in the bias-free projections, then restore
++    // their shape. Avoid copying long sequences to save a small tail.
++    int skipped = 0;
++    if (granite5 && num_blocks > 1 && T_pad - T_enc >= T_pad / 8) {
++        skipped = static_cast<int>((T_pad - T_enc) / 4 * 4);
++        h = ggml_view_2d(ctx, h, h->ne[0], T_pad - skipped, h->nb[1], 0);
++    }
++
+     // QKV projections. q has no bias; kv is fused (2*inner_dim) with no
+     // bias; out has bias.
+-    ggml_tensor * q  = ggml_mul_mat(ctx, w.attn_q_w, h);   // [inner_dim, T_pad]
+-    ggml_tensor * kv = ggml_mul_mat(ctx, w.attn_kv_w, h);  // [2*inner_dim, T_pad]
++    ggml_tensor * q  = ggml_mul_mat(ctx, w.attn_q_w, h);   // [inner_dim, T_pad - skipped]
++    ggml_tensor * kv = ggml_mul_mat(ctx, w.attn_kv_w, h);  // [2*inner_dim, T_pad - skipped]
++
++    if (skipped > 0) {
++        q  = ggml_pad(ctx, q, 0, skipped, 0, 0);
++        kv = ggml_pad(ctx, kv, 0, skipped, 0, 0);
++    }
+
+     // Split kv into k, v along ne[0]. The mul_mat output is contiguous, so
+     // views with a strided ne[0] are safe. ne[2] carries the utterance batch

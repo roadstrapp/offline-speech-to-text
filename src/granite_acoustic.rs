@@ -68,8 +68,6 @@ mod scoring {
     struct Term<'a> {
         text: &'a str,
         words: Vec<String>,
-        lower: String,
-        title: String,
         compound: Option<(String, String)>,
     }
 
@@ -84,7 +82,6 @@ mod scoring {
             if !(1..=MAX_WORDS).contains(&words.len()) {
                 return None;
             }
-            let lower = text.to_lowercase();
             let compound = if words.len() == 1 {
                 let (index, _) = text.char_indices().skip(1).find(|&(i, ch)| {
                     ch.is_uppercase() && text[..i].ends_with(char::is_lowercase)
@@ -97,10 +94,21 @@ mod scoring {
             Some(Self {
                 text,
                 words,
-                lower,
-                title: title_case(text),
                 compound,
             })
+        }
+
+        // Every accepted compound contains one complete component. Both
+        // exact and stuttered phrases contain the complete final word.
+        // Look in all lexical bytes joined together so word splits are
+        // harmless. A false positive only runs the normal scorer.
+        fn possible_in(&self, joined: &str) -> bool {
+            if let Some((left, right)) = &self.compound {
+                return [left, right]
+                    .into_iter()
+                    .any(|part| part.chars().count() >= 3 && joined.contains(part));
+            }
+            self.words.last().is_some_and(|last| joined.contains(last))
         }
 
         fn anchored(&self, heard: &[String], joined: &str) -> bool {
@@ -152,6 +160,63 @@ mod scoring {
         assert!(eligible("Alex Alex Chan", "Alexander Chan"));
     }
 
+    #[test]
+    fn prefilter_keeps_splits_repetitions_and_either_compound_anchor() {
+        for (text, term) in [
+            ("Han Jin Man", "Han Jinman"),
+            ("lou Lou vuitton", "Louis Vuitton"),
+            ("Spliceet", "SpliceKit"),
+            ("Slice Kit", "SpliceKit"),
+            ("Grün Par", "GrünPark"),
+            ("Éva Mar tin", "Éva Martin"),
+        ] {
+            let terms = [term.to_owned()];
+            let prepared = prepare(text, &terms).expect(text);
+            let lexical = &prepared.lexical;
+            assert!(
+                prepared.terms[0].anchored(lexical, &lexical.concat()),
+                "{text}"
+            );
+        }
+        let mut terms = vec!["Single".to_owned(); 128];
+        terms.push("SpliceKit".into());
+        assert!(prepare("Spliceet", &terms).is_none());
+        terms[127] = "SpliceKit".into();
+        assert!(prepare("Spliceet", &terms).is_some());
+        assert!(prepare("An ordinary unrelated sentence.", &terms).is_none());
+    }
+
+    struct Prepared<'a> {
+        terms: Vec<Term<'a>>,
+        words: Vec<Range<usize>>,
+        lexical: Vec<String>,
+    }
+
+    /// Skip the second scan of the frame-by-vocabulary matrix when the
+    /// transcript lacks any anchor for a preferred term.
+    fn prepare<'a>(baseline: &str, terms: &'a [String]) -> Option<Prepared<'a>> {
+        let mut terms: Vec<_> = terms
+            .iter()
+            .take(128)
+            .filter_map(|text| Term::new(text))
+            .collect();
+        if terms.is_empty() {
+            return None;
+        }
+        let words = words(baseline);
+        let lexical: Vec<_> = words
+            .iter()
+            .map(|word| baseline[word.clone()].to_lowercase())
+            .collect();
+        let joined = lexical.concat();
+        terms.retain(|term| term.possible_in(&joined));
+        (!terms.is_empty()).then_some(Prepared {
+            terms,
+            words,
+            lexical,
+        })
+    }
+
     pub(super) fn proposals(
         logits: &[f32],
         vocab: usize,
@@ -163,24 +228,18 @@ mod scoring {
         if vocab != tokenizer.pieces().len() || logits.is_empty() || logits.len() % vocab != 0 {
             return Vec::new();
         }
-        let terms: Vec<_> = terms
-            .iter()
-            .take(128)
-            .filter_map(|text| Term::new(text))
-            .collect();
-        if terms.is_empty() {
+        let Some(prepared) = prepare(baseline, terms) else {
             return Vec::new();
-        }
-
+        };
         let (labels, maxima) = greedy(logits, vocab, blank);
         let Some(owners) = exact_owners(&labels, tokenizer, baseline) else {
             return Vec::new();
         };
-        let words = words(baseline);
-        let lexical: Vec<_> = words
-            .iter()
-            .map(|word| baseline[word.clone()].to_lowercase())
-            .collect();
+        let Prepared {
+            terms,
+            words,
+            lexical,
+        } = prepared;
         let mut encodings = HashMap::<(usize, &str), Vec<Vec<usize>>>::new();
         let mut candidates = Vec::new();
         for (i, start_word) in words.iter().enumerate() {
@@ -254,7 +313,7 @@ mod scoring {
                     }
                     let variants = encodings.entry((term_index, suffix)).or_insert_with(|| {
                         let mut encodings = Vec::new();
-                        for form in [term.text, &term.lower, &term.title] {
+                        for form in [term.text, &term.text.to_lowercase(), &title_case(term.text)] {
                             if let Some(ids) = tokenizer.encode(&format!("{form}{suffix}")) {
                                 if !encodings.contains(&ids) {
                                     encodings.push(ids);
@@ -307,19 +366,67 @@ mod scoring {
         accepted
     }
 
+    /// Test blocks with independent comparisons so the compiler can use
+    /// SIMD. Only blocks that beat the running maximum need a sequential
+    /// search. Strict comparison preserves the first tied ID and the
+    /// original behavior for signed zero and NaNs, including a NaN at ID 0.
+    fn row_peak(row: &[f32]) -> (usize, f32) {
+        const WIDTH: usize = 32;
+        let mut peak = row[0];
+        let mut id = 0;
+        for (block, values) in row.chunks(WIDTH).enumerate() {
+            if values.len() == WIDTH && !values.iter().fold(false, |any, &v| any | (v > peak)) {
+                continue;
+            }
+            for (index, &value) in values.iter().enumerate() {
+                if value > peak {
+                    peak = value;
+                    id = block * WIDTH + index;
+                }
+            }
+        }
+        (id, peak)
+    }
+
+    #[test]
+    fn block_peaks_match_sequential_ids_and_bits() {
+        let compare = |row: &[f32]| {
+            let mut first = 0;
+            for i in 1..row.len() {
+                if row[i] > row[first] {
+                    first = i;
+                }
+            }
+            let (id, value) = row_peak(row);
+            assert_eq!((id, value.to_bits()), (first, row[first].to_bits()));
+        };
+        let mut seed = 41_u32;
+        for len in [1, 2, 31, 32, 33, 63, 64, 65, 1024, 16384] {
+            let mut row = vec![-0.0; len];
+            row[len - 1] = 0.0;
+            compare(&row);
+            for _ in 0..8 {
+                for value in &mut row {
+                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                    *value = f32::from_bits(seed);
+                }
+                compare(&row);
+            }
+            row.fill(f32::NEG_INFINITY);
+            row[len / 2] = f32::INFINITY;
+            row[len - 1] = f32::INFINITY;
+            compare(&row);
+            row[0] = f32::NAN;
+            compare(&row);
+        }
+    }
+
     fn greedy(logits: &[f32], vocab: usize, blank: usize) -> (Vec<Emission>, Vec<f64>) {
         let mut labels: Vec<Emission> = Vec::new();
         let mut maxima = Vec::with_capacity(logits.len() / vocab);
         let mut previous = blank;
         for (time, row) in logits.chunks_exact(vocab).enumerate() {
-            let mut peak = row[0];
-            let mut id = 0;
-            for (index, &value) in row.iter().enumerate().skip(1) {
-                if value > peak {
-                    peak = value;
-                    id = index;
-                }
-            }
+            let (id, peak) = row_peak(row);
             maxima.push(f64::from(peak));
             if id != blank {
                 if id == previous {

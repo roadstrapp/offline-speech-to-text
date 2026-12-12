@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Linux host regression check for the two packed CPU encoder formats.
+# Set TRANSCRIBE_HOST_LIB to the static lib directory from a CPU-only host
+# build of the pinned transcribe.cpp to compare full attention outputs too.
 # Set REPEATS=20 for a counterbalanced timing comparison of the pack step alone.
 set -euo pipefail
 
@@ -24,7 +26,18 @@ for version in original patched; do
         -fvisibility=hidden -Wl,--gc-sections -DGGML_USE_CPU_REPACK \
         -I"$ggml"/{src,src/ggml-cpu,include} "$ggml/src/ggml-cpu/repack.cpp" \
         "$here/check-repack.cpp" -o "$work/$version"
+    if [[ -n ${TRANSCRIBE_HOST_LIB:-} ]]; then
+        "${CXX:-clang++}" -std=c++17 -O2 -UNDEBUG -I"$source"/{include,src,ggml/include} \
+            "$here/check-attention.cpp" "$source/src/granite_conformer/shaw_attn.cpp" \
+            -L"$TRANSCRIBE_HOST_LIB" -Wl,--start-group -ltranscribe -lggml -lggml-cpu -lggml-base \
+            -Wl,--end-group -pthread -ldl -o "$work/attention-$version"
+        "$work/attention-$version" > "$work/attention-$version.bin"
+    fi
 done
+if [[ -n ${TRANSCRIBE_HOST_LIB:-} ]]; then
+    cmp "$work/attention-original.bin" "$work/attention-patched.bin"
+    echo 'Granite 5 attention output bytes match across padding boundaries and batches.'
+fi
 compare() {
     for version in "$@"; do
         echo "$version" >&2

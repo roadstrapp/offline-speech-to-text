@@ -16,7 +16,7 @@ pub(super) struct Tokenizer {
     pieces: Vec<String>,
     blank: usize,
     normal: HashMap<String, usize>,
-    merges: HashMap<String, HashMap<String, usize>>,
+    merges: HashMap<String, usize>,
 }
 
 impl Tokenizer {
@@ -38,15 +38,20 @@ impl Tokenizer {
             symbols.push(MARKER.to_string());
             symbols.extend(word.chars().map(|ch| ch.to_string()));
         }
+        // The metadata keys are "left right". Symbols start as individual
+        // non-whitespace characters or MARKER and merges only concatenate
+        // them, so the separator is unambiguous. Reuse one lookup buffer.
+        let mut key = String::new();
         while symbols.len() > 1 {
             let best = symbols
                 .windows(2)
                 .enumerate()
                 .filter_map(|(index, pair)| {
-                    self.merges
-                        .get(&pair[0])?
-                        .get(&pair[1])
-                        .map(|&rank| (rank, index))
+                    key.clear();
+                    key.push_str(&pair[0]);
+                    key.push(' ');
+                    key.push_str(&pair[1]);
+                    self.merges.get(&key).map(|&rank| (rank, index))
                 })
                 .min();
             let Some((_, index)) = best else { break };
@@ -122,27 +127,53 @@ fn read_tokenizer(source: impl Read + Seek) -> io::Result<Tokenizer> {
         }
         _ => return Err(invalid()),
     };
-    let normal = pieces
-        .iter()
-        .zip(types)
-        .enumerate()
-        .filter(|(index, (piece, kind))| *index != blank && *kind == 1 && !piece.starts_with("<|"))
-        .map(|(index, (piece, _))| (piece.clone(), index))
-        .collect();
-    let mut merges = HashMap::<String, HashMap<String, usize>>::new();
-    for (rank, pair) in ranks.into_iter().enumerate() {
-        let (left, right) = pair.split_once(' ').ok_or_else(invalid)?;
-        merges
-            .entry(left.to_owned())
-            .or_default()
-            .insert(right.to_owned(), rank);
+    let mut normal = HashMap::with_capacity(pieces.len());
+    for (index, (piece, kind)) in pieces.iter().zip(types).enumerate() {
+        if index != blank && kind == 1 && !piece.starts_with("<|") {
+            normal.insert(piece.clone(), index);
+        }
     }
+    let merges = merge_ranks(ranks)?;
     Ok(Tokenizer {
         pieces,
         blank,
         normal,
         merges,
     })
+}
+
+fn merge_ranks(ranks: Vec<String>) -> io::Result<HashMap<String, usize>> {
+    // Move the existing GGUF strings into one index. Repeated pairs keep
+    // the last rank, matching the original nested lookup.
+    let mut merges = HashMap::with_capacity(ranks.len());
+    for (rank, pair) in ranks.into_iter().enumerate() {
+        if !pair.contains(' ') {
+            return Err(invalid());
+        }
+        merges.insert(pair, rank);
+    }
+    Ok(merges)
+}
+
+#[test]
+fn metadata_pair_keys_preserve_merge_order_duplicates_and_word_boundaries() {
+    assert!(merge_ranks(vec!["malformed".into()]).is_err());
+    let pairs = ["▁ a", "a b", "▁ a", "▁ é", "a a"];
+    let tokenizer = Tokenizer {
+        pieces: Vec::new(),
+        blank: 0,
+        normal: ["▁", "ab", "▁a", "b", "▁é", "aa", "a"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, piece)| (piece.to_string(), i + 1))
+            .collect(),
+        merges: merge_ranks(pairs.map(str::to_owned).into()).unwrap(),
+    };
+    // "▁ a" uses the last occurrence, so "a b" merges first.
+    assert_eq!(tokenizer.encode("ab"), Some(vec![1, 2]));
+    assert_eq!(tokenizer.encode("é\té ab"), Some(vec![5, 5, 1, 2]));
+    assert_eq!(tokenizer.encode("aaa"), Some(vec![3, 6]));
+    assert_eq!(tokenizer.encode("unknown"), None);
 }
 
 fn string_array(r: &mut impl Read, max: usize) -> io::Result<Vec<String>> {
