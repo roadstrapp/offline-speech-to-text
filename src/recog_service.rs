@@ -797,6 +797,7 @@ fn read_caller_audio(job: Arc<CallerJob>, source: File, format: SourceFormat) {
     let mut carry: Vec<u8> = Vec::new();
     let mut mono: Vec<f32> = Vec::new();
     let mut frames: Vec<f32> = Vec::new();
+    let mut own = Vec::new();
     let mut analyzer = AudioAnalyzer::new();
 
     let end = caller_audio_input::drain(
@@ -814,7 +815,7 @@ fn read_caller_audio(job: Arc<CallerJob>, source: File, format: SourceFormat) {
             frames.clear();
             resampler.push(&mono, &mut frames);
             if !frames.is_empty() {
-                caller_audio_callback(&job, &frames, &mut analyzer);
+                caller_audio_callback(&job, &frames, &mut analyzer, &mut own);
             }
         },
     );
@@ -882,18 +883,23 @@ fn lock_edges(job: &CallerJob) -> std::sync::MutexGuard<'_, crate::context_edges
 }
 
 /// Separates declared context from the request's own audio, then queues the latter.
-fn caller_audio_callback(job: &Arc<CallerJob>, data: &[f32], analyzer: &mut AudioAnalyzer) {
-    let mut own = Vec::new();
+fn caller_audio_callback(
+    job: &Arc<CallerJob>,
+    data: &[f32],
+    analyzer: &mut AudioAnalyzer,
+    own: &mut Vec<f32>,
+) {
     {
         let mut edges = lock_edges(job);
         if !edges.is_active() {
             drop(edges);
             return queue_own_audio(job, data, analyzer);
         }
-        edges.admit(data, &mut own);
+        edges.admit(data, own);
     }
     if !own.is_empty() {
-        queue_own_audio(job, &own, analyzer);
+        queue_own_audio(job, own, analyzer);
+        own.clear();
     }
 }
 
