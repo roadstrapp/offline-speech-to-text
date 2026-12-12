@@ -34,6 +34,14 @@ Model downloads resume after interruptions and verify their exact size and SHA-2
 
 For extended capture, open **Settings → Recording & pauses**, choose recording, and select **Start recording**. Its notification offers **Stop and transcribe** or **Stop and discard**. Review the result before explicitly sharing it. The foreground recording flow retains its own lifecycle and notification safeguards.
 
+## Faster dictation and personal spellings
+
+For short messages, try Granite Speech 5 if it supports your language, or Whisper Base. Whisper Large v3 Turbo processes a 30-second window even for a short phrase. Use **Run benchmark** to compare models on the same English recording on your phone.
+
+On supported Arm phones, OSTT rearranges the encoder weights for Granite Speech 5 and Whisper Large v3 Turbo when the model loads. Loading can take a little longer, but each transcription takes less CPU time. Audio stays on the phone.
+
+In Auto or English, Granite Speech 5 checks likely matches for saved phrases and mixed-case names against the audio scores it already computed. For a recurring error, put the spelling the model produces in **What was heard** and the spelling you want in **Replace with**. Exact corrections take priority over suggestions. Granite 4.1 2B applies the dictionary after transcription.
+
 ## Compatibility and fallback
 
 HeliBoard and several other open-source keyboards switch to the configured voice IME. SwiftKey can open the voice-input popup; disable its own multi-modal voice typing when needed. Gboard uses its own voice typing. If the caller fails to accept a result, use OSTT's recovery or copy controls.
@@ -52,7 +60,7 @@ Diagnostics are disabled by default. Ordinary logging contains fixed timing and 
 
 ## Build and contribute
 
-Use JDK 17 or later with Android SDK 36 and NDK 29.0.14206865. Install Rust's `aarch64-linux-android` target, `cargo-ndk`, CMake, and GNU `patch`. Configure the SDK path in a local `local.properties` file, then run `./gradlew assembleDebug`. Gradle uses the locked transcribe.cpp 0.5.2 archive and applies the Granite CTC observer patch while building both Android native variants. Run `tests/run_focused_tests.sh` for the focused host regressions.
+Use JDK 17 or later with Android SDK 36 and NDK 29.0.14206865. Install Rust's `aarch64-linux-android` target, `cargo-ndk`, CMake, and GNU `patch`. Configure the SDK path in a local `local.properties` file, then run `./gradlew assembleDebug`. Gradle uses the locked transcribe.cpp 0.5.2 archive and applies the Granite CTC observer patch while building both Android native variants. The dot-product variant also applies the encoder layout patch. Run `tests/run_focused_tests.sh` for the focused host regressions.
 
 Normal APKs download models after setup. The optional `-PincludeBundledModel=true` build is intended for controlled offline testing. Release updates retain the established package and signing identity. A side-by-side validation build uses `-PisolatedDebugPackage=true`.
 

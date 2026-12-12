@@ -14,6 +14,7 @@ public final class ModelCatalog {
     static final String CANARY_FLASH_FILE = "canary-180m-flash-Q4_K_M.gguf";
     private static final long MIB = 1024L * 1024L;
     private static final String RUNTIME = "transcribe.cpp 0.5.2";
+    static final String WHISPER_TURBO_FILE = "whisper-large-v3-turbo-Q4_K_M.gguf";
     static final String GRANITE_5_FILE = "granite-speech-5.0-470m-turboctc-Q8_0.gguf";
     /** Filename of the pinned Granite Speech 4.1 2B download. */
     static final String GRANITE_4_1_2B_FILE = "granite-speech-4.1-2b-Q4_K_M.gguf";
@@ -36,14 +37,14 @@ public final class ModelCatalog {
     private static final LinkedHashSet<String> WHISPER_V3_FILES =
             new LinkedHashSet<>(Arrays.asList(
                     "whisper-large-v3-Q4_K_M.gguf",
-                    "whisper-large-v3-turbo-Q4_K_M.gguf"));
+                    WHISPER_TURBO_FILE));
     private static final LinkedHashSet<String> WHISPER_MULTILINGUAL_FILES =
             new LinkedHashSet<>(Arrays.asList(
                     "whisper-tiny-Q4_K_M.gguf", "whisper-base-Q4_K_M.gguf",
                     "whisper-small-Q4_K_M.gguf", "whisper-medium-Q4_K_M.gguf",
                     "whisper-large-Q4_K_M.gguf", "whisper-large-v2-Q4_K_M.gguf",
                     "whisper-large-v3-Q4_K_M.gguf",
-                    "whisper-large-v3-turbo-Q4_K_M.gguf"));
+                    WHISPER_TURBO_FILE));
     private static final LinkedHashSet<String> WHISPER_TRANSLATING_FILES =
             new LinkedHashSet<>(Arrays.asList(
                     "whisper-tiny-Q4_K_M.gguf", "whisper-base-Q4_K_M.gguf",
@@ -229,7 +230,7 @@ public final class ModelCatalog {
         add(models, "Whisper", "whisper-large-gguf", "3fd31d8c72ee5fd06ecc6b4a74f85a951c106173", "whisper-large-Q4_K_M.gguf", 996526048L, "7d7693afc06096de46f2a41309ac479909e131824e78dae4e205f35463aaec09");
         add(models, "Whisper", "whisper-large-v2-gguf", "86dd8fbcd7324624f86d826e7fc241f4922ee987", "whisper-large-v2-Q4_K_M.gguf", 996526080L, "76aa37b205abc1fb7a9e7aaf0655b8747995b81e6bb72c18f4b1acf59e222f79");
         add(models, "Whisper", "whisper-large-v3-gguf", "274ad1d1cf680b7ee53cc70f78461394cd3a344b", "whisper-large-v3-Q4_K_M.gguf", 997303008L, "6fe933811cec4cd3159debc46520ecd3aac6c7e322ece2ac61fcfdab184e1fe0");
-        add(models, "Whisper", "whisper-large-v3-turbo-gguf", "ceea6c8a94a21ab85be244d311e874a39344dbf5", "whisper-large-v3-turbo-Q4_K_M.gguf", 536069728L, "ecfe9b6beb4ab18fef49187cc968cc74b5168b94629c8830e2ca6b794c6e25ed");
+        add(models, "Whisper", "whisper-large-v3-turbo-gguf", "ceea6c8a94a21ab85be244d311e874a39344dbf5", WHISPER_TURBO_FILE, 536069728L, "ecfe9b6beb4ab18fef49187cc968cc74b5168b94629c8830e2ca6b794c6e25ed");
         DOWNLOADS = Collections.unmodifiableList(models);
     }
 
@@ -262,7 +263,7 @@ public final class ModelCatalog {
                 "whisper-tiny.en-Q4_K_M.gguf",
                 "whisper-tiny-Q4_K_M.gguf", "whisper-base-Q4_K_M.gguf",
                 "whisper-small-Q4_K_M.gguf", "whisper-medium-Q4_K_M.gguf",
-                "whisper-large-v3-turbo-Q4_K_M.gguf", "whisper-large-v3-Q4_K_M.gguf"));
+                WHISPER_TURBO_FILE, "whisper-large-v3-Q4_K_M.gguf"));
         List<ModelDescriptor> result = new ArrayList<>();
         for (ModelDescriptor model : DOWNLOADS) {
             if (choices.contains(model.fileName)) result.add(model);

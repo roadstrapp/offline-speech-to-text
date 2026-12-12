@@ -452,6 +452,9 @@ public class ModelsActivity extends AppCompatActivity {
             ((TextView) row.findViewById(R.id.txt_download_model_meta)).setText(
                     Formatter.formatShortFileSize(this, model.byteSize));
             String guidance = deviceFitLabel(ModelGuidance.fit(model, device));
+            if (ModelCatalog.WHISPER_TURBO_FILE.equals(model.fileName)) {
+                guidance = getString(R.string.model_desc_whisper_turbo, guidance);
+            }
             if (ModelCatalog.CANARY_FLASH_FILE.equals(model.fileName)) {
                 guidance = getString(R.string.models_canary_flash_guidance, guidance);
             }

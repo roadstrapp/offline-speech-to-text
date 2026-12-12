@@ -540,6 +540,14 @@ public final class BehaviorTest {
         ModelRecommendation.DeviceProfile highMemoryPhone =
                 new ModelRecommendation.DeviceProfile(
                         true, true, true, 12L << 30, 16L << 30, null);
+        for (String file : new String[]{ModelCatalog.WHISPER_TURBO_FILE, ModelCatalog.GRANITE_4_1_2B_FILE}) {
+            ModelDescriptor heavy = ModelCatalog.findByFileName(file);
+            assertEquals(ModelGuidance.DeviceFit.DEMANDING, ModelGuidance.fit(heavy, highMemoryPhone),
+                    "plenty of RAM does not make an expensive encoder fast");
+            assertEquals(ModelGuidance.DeviceFit.NOT_ENOUGH_STORAGE, ModelGuidance.fit(heavy,
+                    new ModelRecommendation.DeviceProfile(true, true, true, 12L << 30, 0L, null)),
+                    "a storage warning takes precedence over speed advice");
+        }
         ModelDescriptor largeCanary = ModelGuidance.largestComfortableInFamily(
                 ModelCatalog.verifiedDownloads(), "Canary", highMemoryPhone);
         assertEquals("canary-qwen-2.5b-Q4_K_M.gguf", largeCanary.fileName,

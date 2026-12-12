@@ -1,1 +1,1 @@
-Granite Speech 5 uses speech scores to recognize more of your saved names and phrases. Exact corrections still take priority. Preferred words are less likely to replace ordinary phrases. Cleanup Preview preserves capitalization and punctuation inside complete saved entries.
+Granite Speech 5 and Whisper Large v3 Turbo transcribe faster on supported Arm phones. Granite Speech 5 checks saved phrases and mixed-case names against the audio. Exact corrections take priority. Cleanup Preview keeps the capitalization and punctuation inside saved entries.

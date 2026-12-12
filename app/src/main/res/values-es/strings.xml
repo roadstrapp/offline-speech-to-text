@@ -53,7 +53,7 @@
     <string name="model_desc_whisper_small">99 idiomas, compacto; traduce al inglés</string>
     <string name="model_desc_nemotron">40 idiomas incl. chino, japonés, coreano, árabe, hindi; con puntuación</string>
 
-    <string name="model_desc_whisper_turbo">99 idiomas, el más preciso de esta lista; no traduce</string>
+    <string name="model_desc_whisper_turbo">%1$s · Prueba Base para dictar más rápido</string>
     <string name="model_desc_browse">Explorar todos los modelos de transcribe.cpp</string>
 
     <string name="models_loading">Cargando modelo…</string>

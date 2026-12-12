@@ -53,7 +53,7 @@
     <string name="model_desc_whisper_small">99 langues, compact ; traduit vers l\'anglais</string>
     <string name="model_desc_nemotron">40 langues dont chinois, japonais, coréen, arabe, hindi ; avec ponctuation</string>
 
-    <string name="model_desc_whisper_turbo">99 langues, le plus précis de cette liste ; ne traduit pas</string>
+    <string name="model_desc_whisper_turbo">%1$s · Pour dicter plus vite, essayez Base</string>
     <string name="model_desc_browse">Parcourir tous les modèles transcribe.cpp</string>
 
     <string name="models_loading">Chargement du modèle…</string>
