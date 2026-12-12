@@ -433,7 +433,8 @@ public class ModelsActivity extends AppCompatActivity {
         }
         if (!home || fromSetup) {
             String previous = routes.size() > 1 ? titleOf(routes.get(routes.size() - 2))
-                    : getString(fromSetup ? R.string.ostt_title : R.string.home_settings_title);
+                    : getString(fromSetup ? R.string.ostt_title : page == PAGE_PREFERENCES
+                    ? R.string.home_advanced_title : R.string.home_settings_title);
             ui.back(header, previous, this::handleBackNavigation);
         }
         String title = titleOf(current());
@@ -905,7 +906,8 @@ public class ModelsActivity extends AppCompatActivity {
         canaryAction.setText(installed
                 ? R.string.spoken_languages_use_canary : R.string.spoken_languages_get_canary);
         canaryAction.setOnClickListener(v -> {
-            if (installed) selectModel(canary.fileName); else if (canary != null) showModelDetails(canary);
+            if (installed) selectModel(canary.fileName);
+            else if (canary != null) showModelDetails(canary);
         });
     }
 
@@ -1242,7 +1244,9 @@ public class ModelsActivity extends AppCompatActivity {
         ModelDescriptor model = ModelCatalog.findById(snapshot.modelId);
         boolean importing = IMPORT_LIFECYCLE.isRunning();
         boolean failed = !importing && snapshot.state == ModelDownloadLifecycle.State.FAILED;
-        boolean offline = failed && !hasUsableNetworkAccess();
+        boolean offline = failed && !hasUsableNetworkAccess()
+                && (snapshot.failure == null || snapshot.failure.startsWith("Network")
+                || snapshot.failure.startsWith("Download interrupted"));
         long bytes = failed && model != null ? partialBytes(model) : 0L;
         int title = importing ? R.string.models_transfer_import
                 : !failed ? R.string.models_transfer_title
@@ -1266,7 +1270,7 @@ public class ModelsActivity extends AppCompatActivity {
                 ui.note(recovery, 0, getString(R.string.models_transfer_reconnect));
                 ui.action(recovery, false, getString(R.string.models_open_app_settings),
                         R.drawable.ostt_gear, this::openAppSettings);
-            } else {
+            } else if (!failure.startsWith("Download interrupted")) {
                 ui.note(recovery, 0, getString(R.string.models_download_failed, failure));
             }
             if (model != null && catalogModel(model.id) != null && !isInstalled(model)) {
