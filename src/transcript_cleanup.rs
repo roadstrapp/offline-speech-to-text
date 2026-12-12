@@ -349,6 +349,36 @@ mod transcript_diagnostic_tests {
     }
 
     #[test]
+    fn exact_writes_can_protect_a_disjoint_proposal() {
+        let raw = "Keep start code Green Park end code then go to Green Park.";
+        let rules = crate::personal_corrections::parse("start code => `\nend code => `").unwrap();
+        let edits: Vec<_> = raw.match_indices("Green Park").map(|(start, heard)| crate::granite_acoustic::Edit {
+            span: start..start + heard.len(), heard: heard.into(), term: "GreenPark".into(),
+        }).collect();
+        let (text, trace) = trace_request_with_acoustic(
+            raw.into(), OutputLanguage::Other, Some(&["GreenPark".into()]), Some(&rules), &[], &[], &edits,
+        );
+        assert_eq!(trace.after_corrections, "Keep ` Green Park ` then go to Green Park.");
+        assert_eq!(text, "Keep ` Green Park ` then go to GreenPark.");
+    }
+
+    #[test]
+    fn exact_write_can_complete_a_whole_saved_phrase() {
+        let raw = "Look at red Green Par now.";
+        let rules = crate::personal_corrections::parse("red => Project").unwrap();
+        let terms = ["GreenPark".into(), "Project Green Par".into()];
+        let start = raw.find("Green Par").unwrap();
+        let acoustic = [crate::granite_acoustic::Edit {
+            span: start..start + "Green Par".len(), heard: "Green Par".into(), term: "GreenPark".into(),
+        }];
+        let finish = |rules| finish_request_with_acoustic(
+            raw.into(), OutputLanguage::Unknown, Some(&terms), rules, &[], &[], &acoustic,
+        );
+        assert_eq!(finish(Some(&rules)), "Look at Project Green Par now.");
+        assert_eq!(finish(None), "Look at red GreenPark now.");
+    }
+
+    #[test]
     fn acoustic_proposals_respect_complete_raw_literals() {
         let raw = "“Keep Salmpak” `Salmpak` https://Salmpak.example @Salmpak /Salmpak then Salmpak.";
         let edits: Vec<_> = raw.match_indices("Salmpak").map(|(start, heard)| crate::granite_acoustic::Edit {

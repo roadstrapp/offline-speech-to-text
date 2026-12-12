@@ -233,6 +233,11 @@ pub(crate) fn apply_with_acoustic(
     remap_joins(joins, &exact);
     after_corrections(&output);
 
+    // An exact write can quote a disjoint proposal or complete a saved
+    // phrase around it. Inspect these boundaries in the corrected text.
+    let corrected_guard = (!exact.is_empty() && !eligible.is_empty()).then(|| {
+        ProtectedText::new(&output, &crate::preferred_terms::exact_name_ranges(&output, terms))
+    });
     let mut translated = Vec::new();
     for (edit, replacement) in eligible {
         let index = exact.partition_point(|exact| exact.input_end <= edit.span.start);
@@ -246,6 +251,9 @@ pub(crate) fn apply_with_acoustic(
             edit.span.start - before.input_end + before.output_end
                 ..edit.span.end - before.input_end + before.output_end
         };
+        if corrected_guard.as_ref().is_some_and(|guard| !guard.allows(span.start, span.end)) {
+            continue;
+        }
         translated.push((span, replacement));
     }
     translated.sort_unstable_by_key(|(span, _)| std::cmp::Reverse(span.start));
