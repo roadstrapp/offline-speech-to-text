@@ -280,7 +280,12 @@ final class ModelsUi {
                   Consumer<Boolean> changeColumn) {
         if (second != null) {
             LinearLayout row = group(LinearLayout.HORIZONTAL);
-            if (!narrow) cell(row, new View(context), 1.18f);
+            // Reserve the label column horizontally only. A plain View with
+            // wrap_content height takes the full viewport when the table fits.
+            if (!narrow) {
+                row.addView(new android.widget.Space(context),
+                        new LinearLayout.LayoutParams(0, 0, 1.18f));
+            }
             cell(row, columnTitle(first, R.id.models_left, () -> changeColumn.accept(true)), 1f);
             cell(row, columnTitle(second, R.id.models_right, () -> changeColumn.accept(false)), 1f);
             row.setPadding(0, 0, 0, dp(6));
