@@ -1,0 +1,153 @@
+--- a/src/transcribe-load-common.h
++++ b/src/transcribe-load-common.h
+@@ -112,6 +112,9 @@
+     // again harmlessly.
+     void reset() noexcept;
+
++    // Reserve ggml's CPU layout only for validated encoder matrix products.
++    void prepare_encoder(const BackendPlan & plan, const std::vector<ggml_tensor *> & matrices);
++
+     // True when `t`'s data lives in the file mapping.
+     bool is_mapped(const ggml_tensor * t) const noexcept;
+
+@@ -131,6 +134,7 @@
+     MappedFile            file_;
+     ggml_backend_buffer_t mapped_buffer_ = nullptr;
+     ggml_backend_buffer_t copy_buffer_   = nullptr;
++    ggml_backend_buffer_t packed_buffer_ = nullptr;
+ };
+
+ // Whether a load may memory-map weights: false when params->no_mmap is set
+--- a/src/transcribe-load-common.cpp
++++ b/src/transcribe-load-common.cpp
+@@ -6,6 +6,10 @@
+ #include "transcribe-load-common.h"
+
+ #include "ggml-alloc.h"
++#include "ggml-cpu.h"
++
++// This internal ggml entry point is part of the pinned CPU_REPACK build.
++ggml_backend_buffer_type_t ggml_backend_cpu_repack_buffer_type();
+ #include "ggml-backend.h"
+ #include "ggml.h"
+ #include "gguf.h"
+@@ -452,9 +456,63 @@
+     // (its free never touches them), but it must not outlive them.
+     safe_buffer_free(mapped_buffer_);
+     mapped_buffer_ = nullptr;
++    safe_buffer_free(packed_buffer_);
++    packed_buffer_ = nullptr;
+     safe_buffer_free(copy_buffer_);
+     copy_buffer_ = nullptr;
+     file_.reset();
++}
++
++void WeightStorage::prepare_encoder(const BackendPlan & plan, const std::vector<ggml_tensor *> & matrices) {
++    // The packed layout has no generic readback or cross-device copy. Never
++    // use it with an accelerator or any second participant in the scheduler.
++    if (packed_buffer_ || plan.primary_kind != BackendKind::Cpu || plan.scheduler_list.size() != 1 ||
++        plan.scheduler_list.front() != plan.primary || !ggml_cpu_has_dotprod()) {
++        return;
++    }
++    const auto type = ggml_backend_cpu_repack_buffer_type();
++    const auto alignment = ggml_backend_buft_get_alignment(type);
++    size_t bytes = 0;
++    for (auto * t : matrices) {
++        // Only the dot-product kernels verified for these two encoder layouts.
++        // Set_tensor must receive each matrix in one bounded staging write.
++        if (!t || t->data || t->buffer || t->view_src || t->extra || ggml_n_dims(t) != 2 ||
++            (t->type != GGML_TYPE_Q8_0 && t->type != GGML_TYPE_Q4_K) ||
++            t->ne[0] % 256 || t->ne[1] % 8 || !ggml_is_contiguous(t)) {
++            return;
++        }
++        const auto size = ggml_nbytes(t);
++        if (!size || size > (size_t(16) << 20) || size % alignment || size > SIZE_MAX - bytes) {
++            return;
++        }
++        bytes += size;
++    }
++    if (!bytes) {
++        return;
++    }
++    packed_buffer_ = ggml_backend_buft_alloc_buffer(type, bytes);
++    if (!packed_buffer_) {
++        return; // Normal allocation below remains available.
++    }
++    auto * next = static_cast<uint8_t *>(ggml_backend_buffer_get_base(packed_buffer_));
++    for (auto * t : matrices) {
++        if (ggml_backend_tensor_alloc(packed_buffer_, t, next) != GGML_STATUS_SUCCESS || !t->extra) {
++            // No data has been read yet. Restore ordinary allocation for all matrices.
++            for (auto * bound : matrices) {
++                if (bound->buffer == packed_buffer_) {
++                    bound->buffer = nullptr;
++                    bound->data   = nullptr;
++                    bound->extra  = nullptr;
++                }
++            }
++            safe_buffer_free(packed_buffer_);
++            packed_buffer_ = nullptr;
++            return;
++        }
++        next += ggml_nbytes(t);
++    }
++    ggml_backend_buffer_set_usage(packed_buffer_, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
++    log_msg(TRANSCRIBE_LOG_LEVEL_INFO, "CPU: packed layout for %zu encoder matrices", matrices.size());
+ }
+
+ bool WeightStorage::is_mapped(const ggml_tensor * t) const noexcept {
+@@ -666,7 +724,7 @@
+
+     size_t n_copied = 0, copied_bytes = 0;
+     for (ggml_tensor * t = ggml_get_first_tensor(ctx_meta); t != nullptr; t = ggml_get_next_tensor(ctx_meta, t)) {
+-        if (out.copy_buffer_ != nullptr && t->buffer == out.copy_buffer_) {
++        if (t->buffer && (t->buffer == out.copy_buffer_ || t->buffer == out.packed_buffer_)) {
+             ++n_copied;
+             copied_bytes += ggml_nbytes(t);
+         }
+@@ -758,7 +816,7 @@
+         // copy. Everything else (Metal, Vulkan, CUDA, ...) is uploaded in
+         // chunks through ggml_backend_tensor_set, which needs a buffer type
+         // that accepts partial writes: every default one does (ggml's CPU
+-        // repack buffers would not, and assert).
++        // repack buffers are restricted to one staging chunk above).
+         if (t->buffer != nullptr && ggml_backend_buffer_is_host(t->buffer)) {
+             fin.read(static_cast<char *>(t->data), static_cast<std::streamsize>(nbytes));
+             if (!fin) {
+--- a/src/arch/granite5_ctc/model.cpp
++++ b/src/arch/granite5_ctc/model.cpp
+@@ -233,6 +233,16 @@
+     }
+     m->backend         = ggml_backend_name(m->plan.primary);
+     m->primary_backend = m->plan.primary;
++
++    if (params && params->no_mmap && m->hparams.enc_n_layers == 16 && m->hparams.enc_hidden == 1024) {
++        std::vector<ggml_tensor *> matrices;
++        for (const auto & b : m->weights.enc_blocks) {
++            matrices.insert(matrices.end(), {b.ff1_lin1_w, b.ff1_lin2_w, b.attn_q_w, b.attn_kv_w,
++                                             b.attn_out_w, b.conv_pointwise1_w, b.conv_pointwise2_w,
++                                             b.ff2_lin1_w, b.ff2_lin2_w});
++        }
++        m->weight_storage.prepare_encoder(m->plan, matrices);
++    }
+
+     if (const transcribe_status st = transcribe::load_common::load_weights(
+             loader.path(), gguf_data, m->ctx_meta, m->plan, params, "granite5_ctc", m->weight_storage);
+--- a/src/arch/whisper/model.cpp
++++ b/src/arch/whisper/model.cpp
+@@ -476,6 +476,16 @@
+     }
+     m->backend         = ggml_backend_name(m->plan.primary);
+     m->primary_backend = m->plan.primary;
++
++    if (params && params->no_mmap && m->hparams.enc_n_layers == 32 && m->hparams.enc_d_model == 1280 &&
++        m->hparams.dec_n_layers == 4) {
++        std::vector<ggml_tensor *> matrices;
++        for (const auto & b : m->weights.enc_blocks) {
++            matrices.insert(matrices.end(), {b.attn_q_w, b.attn_k_w, b.attn_v_w,
++                                             b.attn_out_w, b.ffn_fc1_w, b.ffn_fc2_w});
++        }
++        m->weight_storage.prepare_encoder(m->plan, matrices);
++    }
+
+     if (const transcribe_status st = transcribe::load_common::load_weights(
+             loader.path(), gguf_data, m->ctx_meta, m->plan, params, "whisper", m->weight_storage);

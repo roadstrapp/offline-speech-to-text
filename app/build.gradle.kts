@@ -178,7 +178,16 @@ fun nativeVariant(name: String) = tasks.register<Exec>("cargoNdkBuild$name") {
     environment("ANDROID_NDK_HOME", ndkDir)
     environment("ANDROID_NDK_ROOT", ndkDir)
     environment("ANDROID_NDK", ndkDir)
-    environment("CARGO_TARGET_DIR", layout.buildDirectory.dir("rust-$name").get().asFile)
+    // The Rust sys crate watches the external link JSON but not the archives.
+    // Replacing a verified prebuild in place must relink native code too.
+    val target = layout.buildDirectory.dir("rust-$name").get().asFile
+    val cargo = this
+    doFirst {
+        val archives = prefix.resolve("granite-ctc-archives.sha256").readBytes()
+        val key = MessageDigest.getInstance("SHA-256").digest(archives)
+            .joinToString("") { "%02x".format(it) }
+        cargo.environment("CARGO_TARGET_DIR", target.resolve(key))
+    }
     environment("TRANSCRIBE_DIR", prefix.absolutePath)
     val packagedName = if (name == "Armv8") {
         "libandroid_transcribe_app_armv8.so"
@@ -202,7 +211,7 @@ fun prepareGraniteCtc(name: String) = tasks.register<Exec>("prepareGraniteCtc$na
     val mode = if (graniteCtcPrebuilt == null) "stage" else "verify"
     commandLine("bash", script.absolutePath, mode, graniteCtcNativeRoot.absolutePath,
         name, ndkDir, graniteCtcCrate?.absolutePath ?: "-")
-    inputs.files(script, tools.resolve("observer.patch"), rootProject.file("Cargo.lock"),
+    inputs.files(script, tools.resolve("observer.patch"), tools.resolve("encoder.patch"), rootProject.file("Cargo.lock"),
         File(ndkDir, "source.properties"))
     if (graniteCtcPrebuilt == null) {
         graniteCtcCrate?.let { inputs.file(it) }

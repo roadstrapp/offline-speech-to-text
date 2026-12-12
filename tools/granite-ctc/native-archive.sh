@@ -18,13 +18,14 @@ patch_file="$script_dir/observer.patch"
 version=0.5.2
 name="transcribe-cpp-sys-$version"
 expected_checksum=b6d94c272d5610ec0cc79ada0ad4c18ec7d265196eedd8f811781bb101e8dc7b
-patch_checksum=$(sha256sum "$patch_file" | cut -d' ' -f1)
+patches=("$patch_file")
 
 case "$variant" in
     Armv8) arm_arch=armv8-a ;;
-    Dotprod) arm_arch=armv8.2-a+dotprod+fp16 ;;
+    Dotprod) arm_arch=armv8.2-a+dotprod+fp16; patches+=("$script_dir/encoder.patch") ;;
     *) usage ;;
 esac
+patch_checksum=$(cat -- "${patches[@]}" | sha256sum | cut -d' ' -f1)
 ndk_revision=$(sed -n 's/^Pkg.Revision[[:blank:]]*=[[:blank:]]*//p' "$ndk/source.properties")
 [[ -n $ndk_revision ]] || usage
 
@@ -88,17 +89,19 @@ mkdir -p -- "$work"
 if [[ ! -d $source ]]; then
     tar -xf "$archive" -C "$work"
 fi
-if patch --batch --forward --dry-run --fuzz=0 -p1 -d "$source" < "$patch_file" >/dev/null 2>&1; then
-    patch --batch --forward --fuzz=0 -p1 -d "$source" < "$patch_file"
-elif ! patch --batch --reverse --dry-run --fuzz=0 -p1 -d "$source" < "$patch_file" >/dev/null 2>&1; then
-    printf 'Could not apply the pinned observer patch to %s.\n' "$source" >&2
-    exit 1
-fi
+for patch_file in "${patches[@]}"; do
+    if patch --batch --forward --dry-run --fuzz=0 -p1 -d "$source" < "$patch_file" >/dev/null 2>&1; then
+        patch --batch --forward --fuzz=0 -p1 -d "$source" < "$patch_file"
+    elif ! patch --batch --reverse --dry-run --fuzz=0 -p1 -d "$source" < "$patch_file" >/dev/null 2>&1; then
+        printf 'Could not apply the pinned observer patch to %s.\n' "$source" >&2
+        exit 1
+    fi
+done
 
 cmake -S "$source" -B "$work/build" \
     "-DCMAKE_TOOLCHAIN_FILE=$ndk/build/cmake/android.toolchain.cmake" \
     -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_shared \
-    "-DGGML_CPU_ARM_ARCH=$arm_arch" -DCMAKE_BUILD_TYPE=Release \
+    "-DGGML_CPU_ARM_ARCH=$arm_arch" -DGGML_CPU_REPACK=ON -DCMAKE_BUILD_TYPE=Release \
     "-DCMAKE_INSTALL_PREFIX=$prefix" -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
     -DTRANSCRIBE_INSTALL=ON -DTRANSCRIBE_BUILD_TESTS=OFF -DTRANSCRIBE_BUILD_EXAMPLES=OFF \
     -DTRANSCRIBE_BUILD_TOOLS=OFF -DTRANSCRIBE_BUILD_SHARED=OFF \
