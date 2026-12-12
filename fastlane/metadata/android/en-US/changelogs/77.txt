@@ -1,0 +1,1 @@
+Dictation with Granite Speech 5 is cleaned up more reliably. Filler words are removed, stray hyphens and lower-case sentence starts are repaired, and a preferred word now also fixes a close mishear of its name, such as Kotling for Kotlin.

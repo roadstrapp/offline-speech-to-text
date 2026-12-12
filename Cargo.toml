@@ -11,6 +11,11 @@ crate-type = ["cdylib"]
 # the native model-loader boundary instead of aborting the app process.
 panic = "unwind"
 
+[features]
+# This opt-in links the pinned Granite CTC observer patch. Stock builds use
+# the released static runtime and keep the text-only Preferred words path.
+granite-ctc-emissions = []
+
 [dependencies]
 cpal = "0.15"
 log = "0.4"

@@ -1,0 +1,13 @@
+[package]
+name = "ostt-cleanup-preview"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "ostt_cleanup_preview"
+crate-type = ["cdylib"]
+
+[dependencies]
+cleanup_tagger = { path = "../cleanup-tagger" }
+jni = "0.21"

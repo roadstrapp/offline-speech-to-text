@@ -15,6 +15,12 @@ val includeBundledModel = providers.gradleProperty("includeBundledModel")
 val isolatedDebugPackage = providers.gradleProperty("isolatedDebugPackage")
     .orNull?.toBooleanStrictOrNull() ?: false
 
+// Explicitly bundled experimental cleanup; both the shipping and isolated validation
+// builds use the same verified assets and native library when enabled.
+val includeCleanupPreview = providers.gradleProperty("includeCleanupPreview")
+    .orNull?.toBooleanStrictOrNull() ?: false
+val cleanupPreviewAssets = providers.gradleProperty("cleanupPreviewAssets")
+
 android {
     namespace = "dev.notune.transcribe"
     compileSdk = 36
@@ -25,10 +31,13 @@ android {
         applicationId = "app.offlinespeechtotext"
         minSdk = 26
         targetSdk = 36
-        versionCode = 71
-        versionName = "0.29.0"
+        versionCode = 82
+        versionName = "0.33.0"
         testInstrumentationRunner = "dev.notune.transcribe.AutoStopDeviceInstrumentation"
         buildConfigField("boolean", "HAS_BUNDLED_MODEL", includeBundledModel.toString())
+        buildConfigField("boolean", "HAS_CLEANUP_PREVIEW", includeCleanupPreview.toString())
+        manifestPlaceholders["cleanupPreviewEnabled"] = includeCleanupPreview.toString()
+        manifestPlaceholders["appLabel"] = "@string/app_name"
         ndk {
             abiFilters += "arm64-v8a"
         }
@@ -57,6 +66,9 @@ android {
         debug {
             if (isolatedDebugPackage) {
                 applicationIdSuffix = ".validation"
+                if (includeCleanupPreview) {
+                    manifestPlaceholders["appLabel"] = "@string/cleanup_preview_app_name"
+                }
                 isMinifyEnabled = true
                 isShrinkResources = true
                 proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -149,16 +161,34 @@ val ndkDir = project.findProperty("ndk.dir")?.toString()
     ?: System.getenv("ANDROID_NDK_HOME")
     ?: System.getenv("ANDROID_NDK")
     ?: android.ndkDirectory.absolutePath
+val graniteCtcPrebuilt = providers.gradleProperty("graniteCtcNativeRoot")
+    .map { rootProject.file(it) }
+    .orNull
+val graniteCtcNativeRoot = graniteCtcPrebuilt
+    ?: layout.buildDirectory.dir("granite-ctc").get().asFile
+val graniteCtcCrate = providers.gradleProperty("graniteCtcCrate")
+    .map { rootProject.file(it) }
+    .orNull
 
-fun nativeVariant(name: String, armArch: String) = tasks.register<Exec>("cargoNdkBuild$name") {
+fun nativeVariant(name: String) = tasks.register<Exec>("cargoNdkBuild$name") {
     description = "Build the $name Rust native backend via cargo-ndk"
     group = "build"
+    val prefix = graniteCtcNativeRoot.resolve(name)
     workingDir = rootProject.projectDir
     environment("ANDROID_NDK_HOME", ndkDir)
     environment("ANDROID_NDK_ROOT", ndkDir)
     environment("ANDROID_NDK", ndkDir)
-    environment("CARGO_TARGET_DIR", layout.buildDirectory.dir("rust-$name").get().asFile)
-    environment("TRANSCRIBE_CMAKE_ARGS", "-DGGML_CPU_ARM_ARCH=$armArch")
+    // The Rust sys crate watches the external link JSON but not the archives.
+    // Replacing a verified prebuild in place must relink native code too.
+    val target = layout.buildDirectory.dir("rust-$name").get().asFile
+    val cargo = this
+    doFirst {
+        val archives = prefix.resolve("granite-ctc-archives.sha256").readBytes()
+        val key = MessageDigest.getInstance("SHA-256").digest(archives)
+            .joinToString("") { "%02x".format(it) }
+        cargo.environment("CARGO_TARGET_DIR", target.resolve(key))
+    }
+    environment("TRANSCRIBE_DIR", prefix.absolutePath)
     val packagedName = if (name == "Armv8") {
         "libandroid_transcribe_app_armv8.so"
     } else {
@@ -167,13 +197,34 @@ fun nativeVariant(name: String, armArch: String) = tasks.register<Exec>("cargoNd
     environment("RUSTFLAGS", "-C link-arg=-Wl,-soname,$packagedName")
     val output = layout.buildDirectory.dir("jni-$name").get().asFile
     commandLine("cargo", "ndk", "-t", "arm64-v8a", "-o", output.absolutePath,
-        "build", "--release")
+        "build", "--release", "--features", "granite-ctc-emissions")
     outputs.dir(output)
     outputs.upToDateWhen { false }
 }
 
-val cargoNdkBuildArmv8 = nativeVariant("Armv8", "armv8-a")
-val cargoNdkBuildDotprod = nativeVariant("Dotprod", "armv8.2-a+dotprod+fp16")
+fun prepareGraniteCtc(name: String) = tasks.register<Exec>("prepareGraniteCtc$name") {
+    description = "Prepare the pinned $name Granite CTC native archive"
+    group = "build"
+    workingDir = rootProject.projectDir
+    val tools = rootProject.file("tools/granite-ctc")
+    val script = tools.resolve("native-archive.sh")
+    val mode = if (graniteCtcPrebuilt == null) "stage" else "verify"
+    commandLine("bash", script.absolutePath, mode, graniteCtcNativeRoot.absolutePath,
+        name, ndkDir, graniteCtcCrate?.absolutePath ?: "-")
+    inputs.files(script, tools.resolve("observer.patch"), tools.resolve("encoder.patch"), rootProject.file("Cargo.lock"),
+        File(ndkDir, "source.properties"))
+    if (graniteCtcPrebuilt == null) {
+        graniteCtcCrate?.let { inputs.file(it) }
+        outputs.dir(graniteCtcNativeRoot.resolve(name))
+    }
+}
+
+val prepareGraniteCtcArmv8 = prepareGraniteCtc("Armv8")
+val prepareGraniteCtcDotprod = prepareGraniteCtc("Dotprod")
+val cargoNdkBuildArmv8 = nativeVariant("Armv8")
+val cargoNdkBuildDotprod = nativeVariant("Dotprod")
+cargoNdkBuildArmv8.configure { dependsOn(prepareGraniteCtcArmv8) }
+cargoNdkBuildDotprod.configure { dependsOn(prepareGraniteCtcDotprod) }
 
 val compileCpuProbe by tasks.registering(Exec::class) {
     description = "Build the baseline CPU feature probe"
@@ -247,6 +298,58 @@ val cargoNdkBuild by tasks.registering {
 // Wire the cargo-ndk build into the Android build lifecycle
 tasks.named("preBuild") {
     dependsOn(cargoNdkBuild)
+}
+
+// Build just one additional baseline ARM64 library, separately from both speech backends.
+if (includeCleanupPreview) {
+    val previewDir = layout.buildDirectory.dir("cleanup-preview")
+    val verifyCleanupAssets by tasks.registering {
+        doLast {
+            val folder = file(cleanupPreviewAssets.get()).resolve("cleanup-v3")
+            val pinned = mapOf(
+                "cleanup_tagger_v3.int8.onnx" to "432c7dcecd4e28af0f6a54af746636ba760f087ccdd08b239cd8485c68e927b7",
+                "runtime.json" to "257880bae3920c19d96a77b5e81ed3024762b5f26c0d88775b7bc529e80b4d3c",
+                "tokenizer.json" to "688b8465db1b50e35d32988347ece2923244b57f4f00db0dffde1b51940ffcbe"
+            )
+            val destination = previewDir.get().asFile.resolve("assets/cleanup-v3")
+            destination.mkdirs()
+            for ((name, expected) in pinned) {
+                val source = folder.resolve(name)
+                require(source.isFile) { "Missing exact preview model: $name" }
+                val digest = MessageDigest.getInstance("SHA-256")
+                source.inputStream().use { stream ->
+                    val bytes = ByteArray(32768)
+                    while (true) {
+                        val n = stream.read(bytes)
+                        if (n < 0) break
+                        digest.update(bytes, 0, n)
+                    }
+                }
+                require(digest.digest().joinToString("") { "%02x".format(it) } == expected) {
+                    "Preview model digest mismatch: $name"
+                }
+                source.copyTo(destination.resolve(name), overwrite = true)
+            }
+            rootProject.file("cleanup-tagger/LICENSE-HEX").copyTo(destination.resolve("LICENSE-HEX"), overwrite = true)
+            rootProject.file("cleanup-preview-native/LICENSE-model-APACHE-2.0").copyTo(destination.resolve("LICENSE-model-APACHE-2.0"), overwrite = true)
+            rootProject.file("cleanup-preview-native/MODEL-NOTICE").copyTo(destination.resolve("MODEL-NOTICE"), overwrite = true)
+        }
+    }
+    val cargoCleanupPreview by tasks.registering(Exec::class) {
+        workingDir = rootProject.file("cleanup-preview-native")
+        environment("ANDROID_NDK_HOME", ndkDir)
+        environment("ANDROID_NDK_ROOT", ndkDir)
+        environment("ANDROID_NDK", ndkDir)
+        environment("CARGO_TARGET_DIR", previewDir.get().asFile.resolve("rust"))
+        environment("RUSTFLAGS", "-C link-arg=-Wl,-z,max-page-size=16384")
+        commandLine("cargo", "ndk", "-t", "arm64-v8a", "-o",
+            previewDir.get().asFile.resolve("jni").absolutePath, "build", "--release", "--locked")
+    }
+    android.sourceSets.getByName("main") {
+        assets.srcDir(previewDir.map { it.dir("assets") })
+        jniLibs.srcDir(previewDir.map { it.dir("jni") })
+    }
+    tasks.configureEach { if (name == "preBuild") dependsOn(verifyCleanupAssets, cargoCleanupPreview) }
 }
 
 // ---------------------------------------------------------------------------

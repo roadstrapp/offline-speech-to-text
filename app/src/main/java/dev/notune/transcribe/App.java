@@ -14,6 +14,13 @@ public class App extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        try {
+            int bootCount = android.provider.Settings.Global.getInt(getContentResolver(),
+                    android.provider.Settings.Global.BOOT_COUNT);
+            TranscriptDiagnostics.configureClock(bootCount, android.os.SystemClock::elapsedRealtime);
+        } catch (android.provider.Settings.SettingNotFoundException | RuntimeException ignored) {
+            // Sensitive diagnostics remain unavailable when a boot-scoped clock cannot be established.
+        }
         Thread migration = new Thread(() -> {
             try {
                 SettingsSchema.migrate(getFilesDir());

@@ -7,14 +7,24 @@
 //! output, `sound_alike` may also propose short spoken windows that sound like
 //! a listed name; exact matches always win over those proposals.
 
+use crate::personal_corrections::ActiveRules;
 use crate::transcript_guard::{left_boundary, match_folded, right_boundary, ProtectedText};
 use sound_alike::Candidate;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 #[path = "sound_alike.rs"]
 pub(crate) mod sound_alike;
 
+/// Forms the speech models are known to write for names that users list often.
+/// An entry applies only when the user lists the name itself.
+const LISTED_NAME_MISHEARS: &[(&str, &str)] = &[
+    ("white noise", "whemice"),
+    ("white noise", "white mice"),
+    ("white noise", "white nice"),
+    ("white noise", "white moise"),
+    ("amber", "enberost"),
+];
 const MAX_EXPANSION_BYTES: usize = 4096;
 /// How many of a request's words, in the caller's order, may also replace a close
 /// spelling. It is the size the user's own list is limited to, the size these guesses
@@ -27,10 +37,13 @@ pub(crate) const REQUEST_GUESSED_TERMS: usize = 128;
 struct Word<'a> {
     written: &'a str,
     folded: Vec<char>,
+    /// Lowercase spelling used when a `keeps_case` request term fixes a close
+    /// spelling on a lowercase token without injecting untrusted capitalization.
+    folded_str: String,
     /// A close spelling of this word may be replaced, not only its exact form.
     guessed: bool,
-    /// A request word written without capitals: it never changes the capitalization
-    /// the recognizer chose (a sentence start stays capitalized).
+    /// A caller-request word without orthographically distinctive casing: never
+    /// rewrites the capitalization the recognizer chose.
     keeps_case: bool,
 }
 
@@ -39,12 +52,14 @@ struct Word<'a> {
 struct Policy {
     /// Only this many leading terms may replace anything but their exact form.
     guessed_terms: usize,
-    /// Terms written without capitals leave capitalization alone.
-    lowercase_keeps_case: bool,
+    /// Only orthographically distinctive terms may rewrite capitalization; plain
+    /// lowercase, simple Titlecase, ALL-CAPS, and non-distinctive phrases leave
+    /// the recognizer's capitalization alone.
+    distinctive_case_only: bool,
 }
 
-const OWN_LIST: Policy = Policy { guessed_terms: usize::MAX, lowercase_keeps_case: false };
-const REQUEST: Policy = Policy { guessed_terms: REQUEST_GUESSED_TERMS, lowercase_keeps_case: true };
+const OWN_LIST: Policy = Policy { guessed_terms: usize::MAX, distinctive_case_only: false };
+const REQUEST: Policy = Policy { guessed_terms: REQUEST_GUESSED_TERMS, distinctive_case_only: true };
 
 struct Phrase<'a> {
     written: &'a str,
@@ -68,29 +83,52 @@ pub(crate) fn apply_with_protected(
 }
 
 /// Return protection in OUTPUT coordinates for the final filler pass.
+#[cfg(test)]
 pub(crate) fn apply_with_ranges(
     text: &str,
     terms: &[String],
     protected: &[Range<usize>],
 ) -> (String, Vec<Range<usize>>) {
-    apply_inner(text, terms, protected, None, OWN_LIST)
+    apply_inner(text, terms, protected, None, OWN_LIST, &ActiveRules::default())
+}
+
+/// Exact saved spellings already present in the input own their entire span.
+pub(crate) fn exact_name_ranges(text: &str, terms: &[String]) -> Vec<Range<usize>> {
+    let folded: Vec<_> = terms.iter().filter(|term| exact_name(term)).map(|term| term.to_lowercase()).collect();
+    let mut matched = Vec::new();
+    for (start, ch) in text.char_indices() {
+        if !ch.is_alphanumeric() || !left_boundary(text, start) {
+            continue;
+        }
+        for term in &folded {
+            if let Some(end) = match_folded(text, start, term) {
+                if right_boundary(text, end) && !compound_component(text, start, end) {
+                    matched.push(start..end);
+                }
+            }
+        }
+    }
+    matched
 }
 
 /// Words another app sent for this one request. Applied after the user's own list,
 /// whose matches arrive in `protected`, so a request can add spellings but never
 /// change or weaken what the user's list did. The first `REQUEST_GUESSED_TERMS`
-/// words are matched like the user's own words and names (exact form, close
-/// spelling, known spoken forms); the rest restore only their exact spelling and
-/// case. No request word is matched by sound: that guess joins ordinary words into a
-/// listed name and is kept for the list the user wrote. A keyboard's dictionary is
-/// mostly ordinary lowercase words, so a word sent without capitals never lowers a
-/// capital the recognizer wrote, for example at the start of a sentence.
+/// words may also repair close misspellings and known spoken aliases; later words
+/// only match their exact form (and still block close-spelling guesses). No request
+/// word is matched by sound: that guess joins ordinary words into a listed name and
+/// is kept for the list the user wrote. Caller vocabularies are not trusted casing
+/// instructions, so only orthographically distinctive identifiers (such as CamelCase
+/// words, letter-leading alphanumeric identifiers, or exact multiword phrases whose
+/// cased tokens are all distinctive) rewrite capitalization; plain lowercase,
+/// Titlecase, ALL-CAPS, and ordinary phrases leave the recognizer's case alone.
 pub(crate) fn apply_request(
     text: &str,
     terms: &[String],
     protected: &[Range<usize>],
+    active: &ActiveRules<'_>,
 ) -> (String, Vec<Range<usize>>) {
-    apply_inner(text, terms, protected, None, REQUEST)
+    apply_inner(text, terms, protected, None, REQUEST, active)
 }
 
 /// As `apply_with_ranges`, also proposing English sound-alike windows that
@@ -102,8 +140,9 @@ pub(crate) fn apply_with_sound_alike(
     protected: &[Range<usize>],
     gate: sound_alike::Gate,
     joins: &[usize],
+    active: &ActiveRules<'_>,
 ) -> (String, Vec<Range<usize>>) {
-    apply_inner(text, terms, protected, Some((gate, joins)), OWN_LIST)
+    apply_inner(text, terms, protected, Some((gate, joins)), OWN_LIST, active)
 }
 
 fn apply_inner<'a>(
@@ -112,6 +151,7 @@ fn apply_inner<'a>(
     protected: &[Range<usize>],
     sound: Option<(sound_alike::Gate, &[usize])>,
     policy: Policy,
+    active: &ActiveRules<'_>,
 ) -> (String, Vec<Range<usize>>) {
     if text.is_empty() || terms.is_empty() {
         return (text.to_string(), protected.to_vec());
@@ -121,33 +161,52 @@ fn apply_inner<'a>(
     // Listed words and names a sound-alike window may become.
     let mut eligible = Vec::new();
     let mut seen = HashSet::new();
+    let joins = sound.map(|(_, joins)| joins).unwrap_or_default();
     for (index, term) in terms.iter().enumerate() {
         let folded = term.to_lowercase();
         if !seen.insert(folded.clone()) {
             continue;
         }
+        if !policy.distinctive_case_only {
+            // Mishearings of a listed name that no spelling rule can reach.
+            for (name, heard) in LISTED_NAME_MISHEARS {
+                if *name == folded {
+                    phrases.push(Phrase {
+                        written: term,
+                        folded: (*heard).to_string(),
+                        char_count: heard.chars().count(),
+                        is_alias: true,
+                    });
+                }
+            }
+        }
         let guessed = index < policy.guessed_terms;
-        let keeps_case = policy.lowercase_keeps_case && !term.chars().any(char::is_uppercase);
-        // A lowercase word past the guessed tier changes nothing itself, but it stays
-        // listed so that its exact form still blocks a close-spelling guess.
-        if keeps_case && !term.chars().all(char::is_alphabetic) {
-            // Its exact form is already written as the caller wants it.
+        let is_word = !term.is_empty() && term.chars().all(char::is_alphabetic);
+        let keeps_case = policy.distinctive_case_only && !has_distinctive_case(term);
+        // A non-distinctive request word past the guessed tier changes nothing itself,
+        // but stays listed so its exact form still blocks a close-spelling guess.
+        if keeps_case && !is_word {
+            // Non-distinctive phrase casing is left to the recognizer.
             continue;
         }
-        if term.chars().all(char::is_alphabetic) {
+        if is_word {
+            let is_npub = folded == "npub";
+            let folded_chars = folded.chars().collect();
             words.push(Word {
                 written: term,
-                folded: folded.chars().collect(),
+                folded: folded_chars,
+                folded_str: folded,
                 guessed,
                 keeps_case,
             });
             eligible.push(term.as_str());
-            if folded == "npub" && guessed {
+            if is_npub && guessed {
+                let alias_written = if keeps_case { "npub" } else { term.as_str() };
                 // Decoder output may split the spoken prefix into two words.
                 // Keep these forms tied to the user's explicit npub entry.
                 for heard in ["en pub", "en pop", "n pub", "n pop", "m pups"] {
                     phrases.push(Phrase {
-                        written: term,
+                        written: alias_written,
                         folded: heard.to_string(),
                         char_count: heard.chars().count(),
                         is_alias: true,
@@ -165,6 +224,16 @@ fn apply_inner<'a>(
             });
             eligible.push(term.as_str());
         }
+    }
+    // A bulk dictionary is particularly likely to contain ordinary words
+    // that are one edit from other valid words. Keep only distinctive guesses.
+    if policy.distinctive_case_only
+        && words.iter().filter(|word| word.keeps_case).count() > policy.guessed_terms
+    {
+        for word in &mut words {
+            if word.keeps_case { word.guessed = false; }
+        }
+        phrases.retain(|phrase| !phrase.is_alias);
     }
     if words.is_empty() && phrases.is_empty() {
         return (text.to_string(), protected.to_vec());
@@ -187,8 +256,10 @@ fn apply_inner<'a>(
         // Exact names may contain digits (or start with one). Match the whole
         // name before the alphabetic fuzzy-word scan; digits are never guessed.
         if ch.is_alphanumeric() && left_boundary(text, offset) {
-            if let Some((end, written)) = match_phrase(text, offset, &phrases, &guard) {
-                hard.push(Candidate { range: offset..end, written });
+            if let Some((end, written)) =
+                match_phrase(text, offset, &phrases, &guard, joins, policy.distinctive_case_only)
+            {
+                hard.push(Candidate::new(offset..end, written));
                 offset = end;
                 continue;
             }
@@ -220,27 +291,32 @@ fn apply_inner<'a>(
             continue;
         }
         folded.clear();
-        folded.extend(text[start..offset].to_lowercase().chars());
+        let lower = text[start..offset].to_lowercase();
+        folded.extend(lower.chars());
+        let preserve_caps = policy.distinctive_case_only && is_all_caps(&text[start..offset]);
+        let common = policy.distinctive_case_only && sound_alike::is_common_word(&lower);
         let first_fuzzy = fuzzy.len();
         for word in &words {
             if word.folded == folded {
                 fuzzy.truncate(first_fuzzy);
-                if !word.keeps_case {
-                    hard.push(Candidate { range: start..offset, written: word.written });
+                if !word.keeps_case && !preserve_caps {
+                    hard.push(Candidate::new(start..offset, word.written));
                 }
                 break;
             }
-            if !word.guessed
-                || (word.keeps_case && text[start..offset].chars().any(char::is_uppercase))
+            if !word.guessed || preserve_caps || common
+                || (word.keeps_case && text[start..offset].chars().any(is_upper_or_title))
             {
                 continue;
             }
+            let guess_written =
+                if word.keeps_case { word.folded_str.as_str() } else { word.written };
             // A few spoken identifier forms are too different from their
             // spelling for edit distance to recover. Keep these aliases
             // explicit and conditional on the user listing that identifier;
             // a general phonetic rewrite would change ordinary words.
             if known_spoken_alias(&folded, &word.folded) {
-                fuzzy.push(Candidate { range: start..offset, written: word.written });
+                fuzzy.push(Candidate::new(start..offset, guess_written));
                 continue;
             }
             // Three common leading letters and the same ending make a one-
@@ -251,13 +327,41 @@ fn apply_inner<'a>(
             if word.folded.len() < 5
                 || folded.len() < 5
                 || word.folded.get(..3) != folded.get(..3)
-                || word.folded.last() != folded.last()
                 || word.folded.len().abs_diff(folded.len()) > 1
                 || !one_edit_away(&word.folded, &folded)
             {
                 continue;
             }
-            fuzzy.push(Candidate { range: start..offset, written: word.written });
+            // A different last letter is a grammatical suffix in an ordinary
+            // word. A word outside the English lexicon has no such reading, so
+            // a dropped or added final letter (Kotling -> Kotlin) is a mishear
+            // unless it is a plural or past-tense ending.
+            let ending_mishear = |l: Option<&char>| {
+                l.is_some_and(|l| l.is_ascii_lowercase() && !matches!(l, 'a' | 'e' | 'i' | 'o' | 'u' | 's' | 'd'))
+            };
+            let relaxed_ending = sound.is_some_and(|(gate, _)| gate.single);
+            if word.folded.last() != folded.last()
+                && (!relaxed_ending
+                    || !ending_mishear(folded.last())
+                    || !ending_mishear(word.folded.last())
+                    || sound_alike::is_common_word(&lower))
+            {
+                continue;
+            }
+            // An ordinary English word that happens to be one edit from a listed
+            // name ("postures" vs "Postgres") must sound the same before being
+            // rewritten; distinct consonant skeletons stay literal.
+            if sound_alike::is_common_word(&lower) {
+                let heard_key = sound_alike::fold(&lower).map(|f| sound_alike::key(&f));
+                let term_key = sound_alike::fold(&word.folded_str).map(|f| sound_alike::key(&f));
+                if !matches!(
+                    (heard_key, term_key),
+                    (Some(a), Some(b)) if sound_alike::keys_match(a.as_bytes(), b.as_bytes())
+                ) {
+                    continue;
+                }
+            }
+            fuzzy.push(Candidate::new(start..offset, guess_written));
         }
         // A guessed spelling must be a whole word: letters joined to a
         // combining mark, symbol or another script are left alone.
@@ -266,6 +370,9 @@ fn apply_inner<'a>(
         {
             fuzzy.truncate(first_fuzzy);
         }
+    }
+    if !policy.distinctive_case_only && sound.is_some_and(|(gate, _)| gate.single) {
+        slot_homophones(text, &words, &hard, &mut fuzzy, &guard, joins);
     }
     if let Some((gate, joins)) = sound.filter(|(gate, _)| gate.is_open()) {
         let terms = sound_alike::Terms::new(&eligible);
@@ -306,6 +413,16 @@ fn apply_inner<'a>(
         }
     }
     resolve(&mut hard, fuzzy);
+    // A shared surname or suffix can hide large changes to a short word.
+    // Without language evidence, allow only one edit when joining common
+    // words by sound. Apply both vetoes after resolving overlaps so that
+    // rejecting one suggestion cannot promote a competing guess.
+    let literals = std::cell::OnceCell::new();
+    let common_only = sound.is_some_and(|(gate, _)| gate.multi_common_only);
+    hard.retain(|edit| {
+        (!common_only || edit.joined_edits <= 1)
+            && !active.reverses(text, &edit.range, edit.written, &literals)
+    });
 
     // Bound the whole output, not each edit, so a later shrinking edit can
     // offset an earlier growing one.
@@ -351,6 +468,122 @@ fn apply_inner<'a>(
     (output, matched_ranges)
 }
 
+/// A short listed name (Sol) that the recognizer writes as a common word one
+/// letter away (so). The word alone is far too ordinary to change, so it is only
+/// proposed where the listing itself marks a name slot: after another listed name
+/// in a list ("Opus, then Neon, then so."), or as the object of a request to a
+/// person ("ask so to review") when another listed name appears in the text. The
+/// heard word must be missing a final consonant and either end its clause
+/// or lead into a verb.
+fn slot_homophones<'a>(
+    text: &str,
+    words: &[Word<'a>],
+    hard: &[Candidate<'a>],
+    fuzzy: &mut Vec<Candidate<'a>>,
+    guard: &ProtectedText,
+    joins: &[usize],
+) {
+    const SEPARATORS: [&str; 3] = ["then", "and", "or"];
+    const ASKS: [&str; 4] = ["ask", "tell", "ping", "cc"];
+    const ANCHOR_BYTES: usize = 120;
+    let mut by_stem: HashMap<&[char], Vec<&str>> = HashMap::new();
+    for word in words.iter().filter(|w| w.guessed && !w.keeps_case && (3..=4).contains(&w.folded.len())) {
+        let Some((&last, stem)) = word.folded.split_last() else { continue };
+        if last.is_ascii_lowercase() && !matches!(last, 'a' | 'e' | 'i' | 'o' | 'u') {
+            by_stem.entry(stem).or_default().push(word.written);
+        }
+    }
+    if by_stem.is_empty() {
+        return;
+    }
+    let named_spans: HashSet<_> = hard.iter().chain(fuzzy.iter())
+        .map(|candidate| (candidate.range.start, candidate.range.end))
+        .collect();
+    let named_words: HashSet<_> = words.iter().map(|word| word.folded_str.as_str()).collect();
+    let mut tokens: Vec<(usize, usize)> = Vec::new();
+    let mut start = None;
+    for (at, ch) in text.char_indices().chain(std::iter::once((text.len(), ' '))) {
+        match (ch.is_alphabetic(), start) {
+            (true, None) => start = Some(at),
+            (false, Some(from)) => {
+                tokens.push((from, at));
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    let lower = |index: usize| text[tokens[index].0..tokens[index].1].to_lowercase();
+    let named = |index: usize| {
+        named_spans.contains(&tokens[index]) || named_words.contains(lower(index).as_str())
+    };
+    let gap_is_plain = |from: usize, to: usize| {
+        let next = joins.partition_point(|&join| join < from);
+        joins.get(next).is_none_or(|&join| join > to)
+            && text[from..to].chars().all(|c| matches!(c, ' ' | '\t' | ','))
+    };
+    let mut found = Vec::new();
+    for index in 1..tokens.len() {
+        let (from, to) = tokens[index];
+        if !(2..=4).contains(&(to - from)) {
+            continue;
+        }
+        let heard = lower(index);
+        let chars: Vec<char> = heard.chars().collect();
+        let Some(spellings) = by_stem.get(chars.as_slice()) else { continue };
+        if !sound_alike::is_common_word(&heard)
+            || matches!(heard.as_str(), "me" | "us" | "him" | "her" | "you" | "them" | "it" | "no" | "not")
+            || !guard.allows(from, to)
+            || !sound_alike::is_stem(text, from, to)
+            || compound_component(text, from, to)
+        {
+            continue;
+        }
+        let boundary = joins.partition_point(|&join| join < to);
+        let context_end = joins.get(boundary).copied().unwrap_or(text.len());
+        let rest = text[to..context_end].trim_start_matches(' ');
+        let ends_clause = rest.starts_with(['.', '?', '!', ';'])
+            || (context_end == text.len() && rest.trim_end_matches([',', ' ']).is_empty());
+        let leads_verb = tokens.get(index + 1).is_some_and(|&(next_start, next_end)| {
+            next_end <= context_end && text[to..next_start].bytes().all(|byte| byte == b' ')
+                && text[next_start..next_end].eq_ignore_ascii_case("to")
+        });
+        if !(ends_clause || leads_verb) || !gap_is_plain(tokens[index - 1].1, from) {
+            continue;
+        }
+        let previous = lower(index - 1);
+        let in_list = if SEPARATORS.contains(&previous.as_str()) {
+            index >= 2 && !text[tokens[index - 1].1..from].contains(',')
+                && gap_is_plain(tokens[index - 2].1, tokens[index - 1].0) && named(index - 2)
+        } else {
+            text[tokens[index - 1].1..from].contains(',') && named(index - 1)
+        };
+        let first = hard.partition_point(|candidate| candidate.range.end < from.saturating_sub(ANCHOR_BYTES));
+        for &written in spellings {
+            let asked = ASKS.contains(&previous.as_str())
+                && hard[first..].iter().take_while(|candidate| {
+                    candidate.range.start <= to.saturating_add(ANCHOR_BYTES)
+                }).any(|candidate| {
+                    let context = if candidate.range.end <= from {
+                        candidate.range.end..from
+                    } else if to <= candidate.range.start {
+                        to..candidate.range.start
+                    } else {
+                        return false;
+                    };
+                    candidate.written != written
+                        && !text[context].contains(['.', '?', '!', '\n'])
+                        && !sound_alike::spans_join(
+                            joins, from.min(candidate.range.start), to.max(candidate.range.end),
+                        )
+                });
+            if in_list || asked {
+                found.push(Candidate::new(from..to, written));
+            }
+        }
+    }
+    fuzzy.extend(found);
+}
+
 /// Add each fuzzy cluster that one written form covers whole to `hard`.
 /// Fuzzy proposals overlapping an exact match are dropped. Overlapping
 /// proposals form a cluster; it is applied only if every proposal spanning
@@ -388,19 +621,44 @@ fn match_phrase<'a>(
     start: usize,
     phrases: &[Phrase<'a>],
     guard: &ProtectedText,
+    joins: &[usize],
+    preserve_caps: bool,
 ) -> Option<(usize, &'a str)> {
     for phrase in phrases {
         let Some(end) = match_folded(text, start, &phrase.folded) else {
             continue;
         };
+        if phrase.is_alias
+            && (sound_alike::spans_join(joins, start, end)
+                || (matches!(phrase.folded.as_str(), "white mice" | "white nice")
+                    && !has_product_suffix(text, end, joins)))
+        {
+            continue;
+        }
         if right_boundary(text, end)
             && guard.allows(start, end)
             && !compound_component(text, start, end)
+            && (!preserve_caps || (!overwrites_all_caps(&text[start..end], phrase.written)
+                && !(phrase.is_alias && phrase.written == "npub"
+                    && text[start..end].chars().any(is_upper_or_title))))
         {
             return Some((end, phrase.written));
         }
     }
     None
+}
+
+fn has_product_suffix(text: &str, end: usize, joins: &[usize]) -> bool {
+    let tail = &text[end..];
+    let word_tail = tail.trim_start_matches([' ', '\t']);
+    let start = text.len() - word_tail.len();
+    let word_end = word_tail.find(|ch: char| !ch.is_alphabetic()).unwrap_or(word_tail.len());
+    let suffix = &word_tail[..word_end];
+    let join = joins.partition_point(|&join| join < end);
+    start > end
+        && (suffix.eq_ignore_ascii_case("app") || suffix.eq_ignore_ascii_case("android"))
+        && right_boundary(text, start + word_end)
+        && joins.get(join).is_none_or(|&join| join >= start + word_end)
 }
 
 fn exact_name(term: &str) -> bool {
@@ -414,6 +672,72 @@ fn exact_name(term: &str) -> bool {
                     && chars[index - 1].is_alphanumeric()
                     && chars[index + 1].is_alphanumeric())
         })
+}
+
+fn is_all_caps(text: &str) -> bool {
+    text.chars().any(is_upper_or_title) && !text.chars().any(char::is_lowercase)
+}
+
+fn overwrites_all_caps(text: &str, written: &str) -> bool {
+    text.split_whitespace().zip(written.split_whitespace())
+        .any(|(source, target)| is_all_caps(source) && source != target)
+}
+
+fn is_upper_or_title(ch: char) -> bool {
+    ch.is_uppercase() || (!ch.is_lowercase() && ch.to_lowercase().ne(std::iter::once(ch)))
+}
+
+/// True when a caller term has orthographically distinctive casing across every
+/// cased token: CamelCase words (`GitHub`, `iOS`, `McDonald's`, `ÜberApp`,
+/// `МоскваСити`) or letter-leading alphanumeric codes (`GPT-4o`, `UTF-8`,
+/// `OAuth2`, `K8s`). Rejects lowercase, Titlecase, ALL-CAPS, pluralized
+/// acronyms (`ITs`), sticky-shift typos (`THis`), 2-char typos (`tO`, `iT`),
+/// and digit-leading ordinals/times (`1ST`, `5PM`).
+fn has_distinctive_case(term: &str) -> bool {
+    let is_cased = |ch: char| ch.is_lowercase() || is_upper_or_title(ch);
+    let is_camel = |seg: &str| {
+        let mut seen_lower = false;
+        seg.chars().count() >= 3
+            && seg.chars().all(char::is_alphabetic)
+            // Never interpret mistyped casing of an ordinary English function
+            // word as a distinctive identifier (e.g. aND or tHe).
+            && !sound_alike::is_function_word(&seg.to_lowercase())
+            && seg.chars().any(|ch| {
+                seen_lower |= ch.is_lowercase();
+                seen_lower && ch.is_uppercase()
+            })
+    };
+    let is_distinctive_token = |token: &str| {
+        let base = ["'s", "’s", "‘s"]
+            .into_iter()
+            .find_map(|suffix| token.strip_suffix(suffix))
+            .unwrap_or(token);
+        if !base.chars().any(|ch| matches!(ch, '\'' | '‘' | '’'))
+            && base.chars().next().is_some_and(char::is_alphabetic)
+            && base.chars().any(|ch| ch.is_ascii_digit())
+            && base.chars().any(char::is_uppercase)
+        {
+            return true;
+        }
+        let mut saw = false;
+        for seg in base.split('-') {
+            if is_camel(seg) {
+                saw = true;
+            } else if seg.chars().any(is_cased) {
+                return false;
+            }
+        }
+        saw
+    };
+    let mut saw = false;
+    for token in term.split(' ') {
+        if is_distinctive_token(token) {
+            saw = true;
+        } else if token.chars().any(is_cased) {
+            return false;
+        }
+    }
+    saw
 }
 
 fn compound_component(text: &str, start: usize, end: usize) -> bool {

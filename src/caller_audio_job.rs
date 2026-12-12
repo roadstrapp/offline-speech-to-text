@@ -69,6 +69,9 @@ const LIVE_OVERLAP_SPEECH_FRAMES: usize = 75;
 /// earlier windows would only add repeated work.
 const LIVE_RATE_PERCENT: u64 = 125;
 const LIVE_HEAD_START_MS: u64 = 2_000;
+/// Wall-clock interval over which recent arrival pacing is sampled so a live stream that
+/// starts with a buffered catch-up burst resumes pause-aligned cutting once real-time pacing settles.
+const LIVE_RATE_WINDOW_MS: u64 = 3_000;
 
 /// Where an early window may end: 200 ms into the latest pause that starts at or after
 /// `LIVE_MIN_WINDOW` within the first `limit` samples, if the audio before it is speech.
@@ -126,6 +129,12 @@ struct State {
     /// When the first and the latest audio arrived, for the live-stream test.
     first_audio: Option<Instant>,
     arrival_ms: u64,
+    /// Cumulative time spent blocked on queue backpressure, excluded from live pacing.
+    backpressure_wait_ms: u64,
+    /// Recent arrival-rate checkpoint so an initial catch-up burst does not suppress live cuts forever.
+    rate_window_samples: u64,
+    rate_window_ms: u64,
+    recent_live: bool,
     /// Buffer length at the last search that found no early cut; nothing to repeat
     /// until more audio arrives.
     searched: usize,
@@ -149,13 +158,18 @@ impl Queue {
         for chunk in samples.chunks(16_000) {
             let mut state = self.lock();
             let first = *state.first_audio.get_or_insert_with(Instant::now);
-            state.arrival_ms = first.elapsed().as_millis() as u64;
+            let mut backpressured = false;
+            let mut wait_ms = 0u64;
             while !state.ended && !state.stopped && state.buffer.len() + chunk.len() > state.bound() {
+                backpressured = true;
+                let wait_start = Instant::now();
                 state = self.changed.wait(state).unwrap_or_else(|p| p.into_inner());
+                wait_ms = wait_ms.saturating_add(wait_start.elapsed().as_millis() as u64);
             }
             if state.ended || state.stopped { return; }
             state.buffer.push(chunk);
-            state.total_samples = state.total_samples.saturating_add(chunk.len() as u64);
+            let arrival_ms = first.elapsed().as_millis() as u64;
+            state.note_arrival(arrival_ms, chunk.len() as u64, backpressured, wait_ms);
             drop(state);
             self.changed.notify_all();
         }
@@ -214,10 +228,36 @@ impl Queue {
 }
 
 impl State {
+    fn note_arrival(&mut self, arrival_ms: u64, added_samples: u64, backpressured: bool, wait_ms: u64) {
+        self.backpressure_wait_ms = self.backpressure_wait_ms.saturating_add(wait_ms);
+        let effective_ms = arrival_ms.saturating_sub(self.backpressure_wait_ms);
+        self.arrival_ms = effective_ms;
+        self.total_samples = self.total_samples.saturating_add(added_samples);
+        if backpressured {
+            self.rate_window_samples = self.total_samples;
+            self.rate_window_ms = effective_ms;
+            self.recent_live = false;
+            return;
+        }
+        let elapsed = effective_ms.saturating_sub(self.rate_window_ms);
+        let delta_audio_ms = self.total_samples.saturating_sub(self.rate_window_samples) / 16;
+        if elapsed >= LIVE_RATE_WINDOW_MS {
+            self.recent_live = delta_audio_ms <= elapsed * LIVE_RATE_PERCENT / 100;
+            self.rate_window_samples = self.total_samples;
+            self.rate_window_ms = effective_ms;
+        } else if delta_audio_ms > LIVE_RATE_WINDOW_MS * LIVE_RATE_PERCENT / 100 {
+            self.recent_live = false;
+            self.rate_window_samples = self.total_samples;
+            self.rate_window_ms = effective_ms;
+        }
+    }
+
     /// Audio arrives about as fast as it is spoken.
     fn live(&self) -> bool {
         let audio_ms = self.total_samples / 16;
-        audio_ms <= self.arrival_ms * LIVE_RATE_PERCENT / 100 + LIVE_HEAD_START_MS
+        let cumulative_live = self.backpressure_wait_ms == 0
+            && audio_ms <= self.arrival_ms * LIVE_RATE_PERCENT / 100 + LIVE_HEAD_START_MS;
+        cumulative_live || self.recent_live
     }
 
     /// The next window to decode, if one is complete. A live stream that is still open
@@ -608,6 +648,98 @@ mod tests {
     }
 
     #[test]
+    fn live_stream_after_initial_catchup_burst_resumes_pause_aligned_windows() {
+        let mut burst = Vec::new();
+        talk(9_500, 0.002, &mut burst);
+        hush(700, 0.002, &mut burst);
+
+        let mut live_part = Vec::new();
+        for _ in 0..3 {
+            talk(6_840, 0.002, &mut live_part);
+            hush(700, 0.002, &mut live_part);
+        }
+
+        let queue = Queue::default();
+        // Initial 10.2 s buffered burst arrives immediately (e.g., queued follow-up handoff).
+        queue.push_paced(&burst, 50);
+        assert!(queue.next_ready(MINUTE).is_none());
+
+        // Subsequent speech streams live at real-time speed (100 ms per 100 ms).
+        let mut windows = Vec::new();
+        for (index, buffer) in live_part.chunks(1_600).enumerate() {
+            let arrival_ms = 50 + (index as u64 + 1) * 100;
+            queue.push_paced(buffer, arrival_ms);
+            while let Some(window) = queue.next_ready(MINUTE) {
+                windows.push(window);
+            }
+        }
+        queue.end();
+        let tail = match queue.next(MINUTE) {
+            Work::Tail(tail, total) => {
+                assert_eq!(total, (burst.len() + live_part.len()) as u64);
+                tail
+            }
+            other => panic!("expected tail, got {other:?}"),
+        };
+        assert!(!windows.is_empty(), "expected pause-aligned cut once live pacing resumed");
+        assert!(tail.len() <= 20 * 16_000, "tail stayed short: {} samples", tail.len());
+    }
+
+    #[test]
+    fn backpressured_fast_writer_does_not_flip_to_live_cutting() {
+        let mut state = State::default();
+        state.note_arrival(0, 60 * 16_000, false, 0);
+        assert!(!state.live());
+        // Even a 60-second queue wait (long enough to cross the cumulative threshold) must stay non-live.
+        state.note_arrival(60_000, 16_000, true, 60_000);
+        assert!(!state.live());
+        state.note_arrival(60_050, 20 * 16_000, false, 0);
+        assert!(!state.live());
+    }
+
+    #[test]
+    fn queue_push_under_backpressure_keeps_model_windows_instead_of_live_cuts() {
+        let mut audio = Vec::new();
+        // 160 s of speech with clean pauses every 15 s (> MAX_QUEUED = 120 s).
+        for _ in 0..10 {
+            talk(15_300, 0.002, &mut audio);
+            hush(700, 0.002, &mut audio);
+        }
+        let queue = Arc::new(Queue::default());
+        let writer_queue = Arc::clone(&queue);
+        let total_samples = audio.len() as u64;
+        let writer = std::thread::spawn(move || {
+            writer_queue.push(&audio);
+            writer_queue.end();
+        });
+        // Hold the writer in Queue::push's backpressure wait before draining slowly.
+        let start = Instant::now();
+        while queue.total_samples() < MAX_QUEUED as u64 && start.elapsed() < Duration::from_secs(2) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        let mut window_lengths = Vec::new();
+        loop {
+            match queue.next(MINUTE) {
+                Work::Window(window) => window_lengths.push(window.len()),
+                Work::Tail(_, total) => {
+                    assert_eq!(total, total_samples);
+                    break;
+                }
+                Work::Stop => panic!("unexpected stop"),
+            }
+        }
+        writer.join().unwrap();
+        assert!(!window_lengths.is_empty());
+        assert!(
+            window_lengths.iter().all(|&len| len >= 45 * 16_000),
+            "backpressured fast writer must keep model-sized windows instead of ~15s live cuts, got {window_lengths:?}",
+        );
+        assert!(queue.lock().backpressure_wait_ms > 0);
+        assert!(!queue.lock().live());
+    }
+
+    #[test]
     fn recording_written_at_once_keeps_the_models_windows() {
         let mut audio = Vec::new();
         for _ in 0..7 {
@@ -705,9 +837,8 @@ mod tests {
         fn push_paced(&self, samples: &[f32], arrival_ms: u64) {
             let mut state = self.lock();
             state.first_audio.get_or_insert_with(Instant::now);
-            state.arrival_ms = arrival_ms;
             state.buffer.push(samples);
-            state.total_samples += samples.len() as u64;
+            state.note_arrival(arrival_ms, samples.len() as u64, false, 0);
         }
     }
 }

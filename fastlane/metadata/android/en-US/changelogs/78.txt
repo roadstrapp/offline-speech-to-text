@@ -1,0 +1,1 @@
+Granite Speech 4.1 2B is available as an optional download that hears your preferred words while decoding, so names like White Noise, Marmot and Zapstore come out right. It is slower than real time on phones, needs about 1.7 GB of memory and works best for short notes.

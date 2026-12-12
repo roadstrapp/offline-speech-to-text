@@ -14,6 +14,8 @@ Offline Speech to Text (OSTT) turns speech into text on your Android phone. Reco
 - Add preferred words or phrases in one private dictionary. Exact corrections have separate **What was heard** and **Replace with** fields. Matching protects quoted text and code. URLs and email addresses stay literal. In English, words or phrases of up to three words that sound like a preferred word are fixed after recognition, so “tail scale” can become Tailscale. Whisper also receives the preferred terms that fit its native prompt, and Parakeet v3 is nudged toward them while it decodes.
 - Select **Stop after silence** when you want automatic stopping. Choose a 2-second pause, 3 seconds or 5 seconds. Pause suspends microphone capture until Resume. Every interactive session has a ten-minute safety cap that transcribes the captured audio.
 - Turn on **Use Bluetooth microphone when connected** under **Settings → Recording & pauses** to dictate through a Bluetooth headset or LE Audio hearing aid on Android 12 and later. It applies to the voice keyboard, popup, long recording and voice input for other apps. While its microphone is on, the headset switches to call mode, so music sounds worse until recording ends. Without a Bluetooth microphone, or during a call, the phone microphone is used. While recording, the keyboard and popup show which microphone is in use and let you switch (the recording then starts over).
+- Speech model downloads continue when you leave the screen or switch apps. Return to Speech models to check progress or cancel, or use the notification when enabled.
+- Try **Settings → Advanced → AI cleanup preview** for English hesitation and punctuation suggestions. Compare them with the unchanged original before copying. This experimental feature does not replace arbitrary misspelled words or change other dictation results.
 - Run the built-in benchmark to compare thread settings for the active model. Automatic inference uses at most two performance cores. Optimized Arm64 inference has a baseline fallback for older phones.
 - Use a true-black AMOLED dark appearance, choose light, or follow the system setting. A bounded diagnostic log is available for troubleshooting. Detailed troubleshooting requires a separate timed consent; [the diagnostic guide](docs/power-diagnostics.md) explains its contents and limits.
 
@@ -32,6 +34,14 @@ Model downloads resume after interruptions and verify their exact size and SHA-2
 
 For extended capture, open **Settings → Recording & pauses**, choose recording, and select **Start recording**. Its notification offers **Stop and transcribe** or **Stop and discard**. Review the result before explicitly sharing it. The foreground recording flow retains its own lifecycle and notification safeguards.
 
+## Faster dictation and personal spellings
+
+For short messages, try Granite Speech 5 if it supports your language, or Whisper Base. Whisper Large v3 Turbo processes a 30-second window even for a short phrase. Use **Run benchmark** to compare models on the same English recording on your phone.
+
+On supported Arm phones, OSTT rearranges the encoder weights for Granite Speech 5 and Whisper Large v3 Turbo when the model loads. Loading can take a little longer, but each transcription takes less CPU time. Audio stays on the phone.
+
+In Auto or English, Granite Speech 5 checks likely matches for saved phrases and mixed-case names against the audio scores it already computed. For a recurring error, put the spelling the model produces in **What was heard** and the spelling you want in **Replace with**. Exact corrections take priority over suggestions. Granite 4.1 2B applies the dictionary after transcription.
+
 ## Compatibility and fallback
 
 HeliBoard and several other open-source keyboards switch to the configured voice IME. SwiftKey can open the voice-input popup; disable its own multi-modal voice typing when needed. Gboard uses its own voice typing. If the caller fails to accept a result, use OSTT's recovery or copy controls.
@@ -46,11 +56,11 @@ Apps can use OSTT through standard Android APIs. `ACTION_RECOGNIZE_SPEECH` opens
 
 The app makes no network request on launch. A network connection opens only after the user confirms a model download. Speech recognition and dictionary processing run on the device. Models remain in app-private storage across ordinary updates.
 
-Diagnostics are disabled by default. They contain fixed numeric timing and resource metadata, excluding audio and transcript content. Detailed collection offers 1 hour, 24 hours or continuous collection until manually disabled. Log export requires an explicit Save or Share action. Experimental long-dictation preparation is separately opt-in and disabled by default; its latency and battery effects depend on the phone and model.
+Diagnostics are disabled by default. Ordinary logging contains fixed timing and resource metadata, excluding audio and transcript content. Detailed collection offers 1 hour, 24 hours or continuous collection until manually disabled. Log export requires an explicit Save or Share action. A separate, one-hour sensitive transcript diagnostics mode can record raw and corrected caller-audio text locally, only after its own warning and consent. See the [diagnostics guide](docs/power-diagnostics.md#sensitive-transcript-diagnostics) for scope, retention and export. Experimental long-dictation preparation is separately opt-in and disabled by default; its latency and battery effects depend on the phone and model.
 
 ## Build and contribute
 
-Use JDK 17 or later with Android SDK 36 and NDK 29.0.14206865. Install Rust's `aarch64-linux-android` target and `cargo-ndk`. The lockfile binds the Rust wrapper to the matching transcribe.cpp 0.5.2 runtime. Configure the SDK path in a local `local.properties` file, then run `./gradlew assembleDebug`. Run `tests/run_focused_tests.sh` for the focused host regressions.
+Use JDK 17 or later with Android SDK 36 and NDK 29.0.14206865. Install Rust's `aarch64-linux-android` target, `cargo-ndk`, CMake, and GNU `patch`. Configure the SDK path in a local `local.properties` file, then run `./gradlew assembleDebug`. Gradle uses the locked transcribe.cpp 0.5.2 archive and applies the Granite CTC observer patch while building both Android native variants. The dot-product variant also applies the encoder layout patch. Run `tests/run_focused_tests.sh` for the focused host regressions.
 
 Normal APKs download models after setup. The optional `-PincludeBundledModel=true` build is intended for controlled offline testing. Release updates retain the established package and signing identity. A side-by-side validation build uses `-PisolatedDebugPackage=true`.
 

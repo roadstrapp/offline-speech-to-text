@@ -38,23 +38,30 @@ final class ModelDownloadTask {
 
     static final class Handle {
         private final AtomicBoolean cancelled;
+        private final AtomicBoolean interrupted = new AtomicBoolean(false);
         Handle(AtomicBoolean cancelled) { this.cancelled = cancelled; }
         void cancel() { cancelled.set(true); }
+        void interrupt() { interrupted.set(true); }
+        boolean isStopped() { return cancelled.get() || interrupted.get(); }
+        boolean isCancelled() { return cancelled.get(); }
     }
 
     private ModelDownloadTask() {}
 
     static Handle start(File filesDir, ModelDescriptor descriptor, Listener listener) {
-        AtomicBoolean cancelled = new AtomicBoolean(false);
-        Handle handle = new Handle(cancelled);
-        listener.onStarted(handle);
-        new Thread(() -> run(filesDir, descriptor, listener, cancelled, NETWORK),
-                "model-download").start();
+        Handle handle = new Handle(new AtomicBoolean(false));
+        start(filesDir, descriptor, listener, handle);
         return handle;
     }
 
+    static void start(File filesDir, ModelDescriptor descriptor, Listener listener, Handle handle) {
+        listener.onStarted(handle);
+        new Thread(() -> run(filesDir, descriptor, listener, handle, NETWORK),
+                "model-download").start();
+    }
+
     private static void run(File filesDir, ModelDescriptor descriptor, Listener listener,
-                            AtomicBoolean cancelled, ConnectionFactory connections) {
+                            Handle handle, ConnectionFactory connections) {
         if (!descriptor.isVerifiedDownload()) {
             listener.onFailure("This model is not approved for automatic download.");
             return;
@@ -78,27 +85,30 @@ final class ModelDownloadTask {
                 if (filesDir.getUsableSpace() < descriptor.minimumFreeBytes - part.length()) {
                     throw new IOException("Not enough free storage for this model.");
                 }
-                download(descriptor, part, validatorFile, listener, cancelled, connections);
-                if (cancelled.get()) throw new IOException("Download cancelled.");
-                String digest = sha256(part, cancelled);
+                checkStopped(handle);
+                download(descriptor, part, validatorFile, listener, handle, connections);
+                checkStopped(handle);
+                String digest = sha256(part, handle);
                 if (!ModelDownloadPolicy.acceptArtifact(part.length(), digest, descriptor)) {
                     Files.deleteIfExists(part.toPath());
                     Files.deleteIfExists(validatorFile.toPath());
                     throw new IOException("Downloaded file failed integrity verification.");
                 }
                 String installed = ModelInstaller.installVerified(
-                        filesDir, part, descriptor, cancelled::get);
+                        filesDir, part, descriptor, handle::isStopped);
                 Files.deleteIfExists(validatorFile.toPath());
                 listener.onComplete(installed);
             } catch (IOException | RuntimeException error) {
                 Exception reported = error;
-                if (cancelled.get()) {
+                if (handle.isCancelled()) {
                     reported = new IOException("Download cancelled.");
                     try {
                         discardStagedDownload(filesDir, descriptor);
                     } catch (IOException cleanupError) {
                         reported = cleanupError;
                     }
+                } else if (handle.isStopped()) {
+                    reported = new IOException("Download interrupted. Tap Download to resume.");
                 } else if (error.getMessage() != null
                         && error.getMessage().startsWith("Download exceeded")) {
                     try {
@@ -113,15 +123,26 @@ final class ModelDownloadTask {
             }
         } catch (IOException | RuntimeException error) {
             // Lock acquisition failed, so this invocation must never touch shared staging.
-            Exception reported = cancelled.get()
-                    ? new IOException("Download cancelled.") : error;
+            Exception reported = handle.isCancelled()
+                    ? new IOException("Download cancelled.")
+                    : handle.isStopped()
+                    ? new IOException("Download interrupted. Tap Download to resume.") : error;
             listener.onFailure(safeReason(reported));
         }
     }
 
     static void runForTest(File filesDir, ModelDescriptor descriptor, Listener listener,
                            AtomicBoolean cancelled, ConnectionFactory connections) {
-        run(filesDir, descriptor, listener, cancelled, connections);
+        run(filesDir, descriptor, listener, new Handle(cancelled), connections);
+    }
+
+    static void runForTest(File filesDir, ModelDescriptor descriptor, Listener listener,
+                           Handle handle, ConnectionFactory connections) {
+        run(filesDir, descriptor, listener, handle, connections);
+    }
+
+    private static void checkStopped(Handle handle) throws IOException {
+        if (handle.isStopped()) throw new IOException("Download cancelled.");
     }
 
     static void discardStagedDownload(File filesDir, ModelDescriptor descriptor)
@@ -154,7 +175,7 @@ final class ModelDownloadTask {
     }
 
     private static void download(ModelDescriptor descriptor, File part, File validatorFile,
-                                 Listener listener, AtomicBoolean cancelled,
+                                 Listener listener, Handle handle,
                                  ConnectionFactory connections) throws IOException {
         long existing = part.isFile() ? part.length() : 0;
         if (existing >= descriptor.byteSize) {
@@ -200,7 +221,7 @@ final class ModelDownloadTask {
             byte[] buffer = new byte[1024 * 1024];
             int read;
             while ((read = input.read(buffer)) != -1) {
-                if (cancelled.get()) throw new IOException("Download cancelled.");
+                checkStopped(handle);
                 output.write(buffer, 0, read);
                 downloaded += read;
                 if (downloaded > descriptor.byteSize) {
@@ -218,7 +239,7 @@ final class ModelDownloadTask {
     private static String safeReason(Exception error) {
         String message = error.getMessage() == null ? "" : error.getMessage();
         for (String safePrefix : new String[] {
-                "Not enough free storage", "Download cancelled", "Another model download",
+                "Not enough free storage", "Download cancelled", "Download interrupted", "Another model download",
                 "Downloaded file failed integrity", "Download server returned",
                 "Download host is not trusted", "Too many download redirects",
                 "A different model already uses this filename"
@@ -268,14 +289,14 @@ final class ModelDownloadTask {
         return modified == null ? "" : modified.trim();
     }
 
-    private static String sha256(File file, AtomicBoolean cancelled) throws IOException {
+    private static String sha256(File file, Handle handle) throws IOException {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             try (FileInputStream input = new FileInputStream(file)) {
                 byte[] buffer = new byte[1024 * 1024];
                 int read;
                 while ((read = input.read(buffer)) != -1) {
-                    if (cancelled.get()) throw new IOException("Download cancelled.");
+                    checkStopped(handle);
                     digest.update(buffer, 0, read);
                 }
             }

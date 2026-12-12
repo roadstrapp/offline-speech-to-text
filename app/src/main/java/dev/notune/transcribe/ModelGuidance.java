@@ -13,7 +13,11 @@ final class ModelGuidance {
                 || (model.requiresFp16 && !device.fp16)) return DeviceFit.UNSUPPORTED;
         if (device.totalRamBytes < model.minimumRamBytes) return DeviceFit.NOT_ENOUGH_RAM;
         if (device.freeStorageBytes < model.minimumFreeBytes) return DeviceFit.NOT_ENOUGH_STORAGE;
-        if (model.sizeTier() == ModelDescriptor.SizeTier.VERY_LARGE
+        // Download size understates the work for short recordings. Even a
+        // brief Turbo request goes through the full 30-second encoder.
+        if (ModelCatalog.WHISPER_TURBO_FILE.equals(model.fileName)
+                || ModelCatalog.GRANITE_4_1_2B_FILE.equals(model.fileName)
+                || model.sizeTier() == ModelDescriptor.SizeTier.VERY_LARGE
                 || (model.sizeTier() == ModelDescriptor.SizeTier.LARGE
                         && device.totalRamBytes < (8L << 30))
                 || model.minimumRamBytes > device.totalRamBytes / 100L * 55L) {

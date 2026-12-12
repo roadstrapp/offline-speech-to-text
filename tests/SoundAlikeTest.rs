@@ -2,8 +2,14 @@
 #[path = "../src/audio.rs"]
 mod audio;
 #[allow(dead_code)]
+#[path = "../src/dictation_artifacts.rs"]
+mod dictation_artifacts;
+#[allow(dead_code)]
 #[path = "../src/english_fillers.rs"]
 mod english_fillers;
+#[allow(dead_code)]
+#[path = "../src/granite_acoustic.rs"]
+mod granite_acoustic;
 #[allow(dead_code)]
 #[path = "../src/long_audio.rs"]
 mod long_audio;
@@ -43,7 +49,7 @@ fn old(text: &str, written: &[&str]) -> String {
 }
 
 fn sound(text: &str, written: &[&str]) -> String {
-    preferred_terms::apply_with_sound_alike(text, &terms(written), &[], ENGLISH, &[]).0
+    preferred_terms::apply_with_sound_alike(text, &terms(written), &[], ENGLISH, &[], &Default::default()).0
 }
 
 fn finish(text: &str, language: OutputLanguage, written: &[&str]) -> String {
@@ -170,7 +176,7 @@ fn many_spelled_and_heard_proposals() {
     let text = "nostrr tail scale ".repeat(count);
     let started = std::time::Instant::now();
     let (out, ranges) =
-        preferred_terms::apply_with_sound_alike(&text, &terms(&["Nostr", "Tailscale"]), &[], ENGLISH, &[]);
+        preferred_terms::apply_with_sound_alike(&text, &terms(&["Nostr", "Tailscale"]), &[], ENGLISH, &[], &Default::default());
     assert!(started.elapsed() < std::time::Duration::from_secs(20), "{:?}", started.elapsed());
     assert_eq!(out, "Nostr Tailscale ".repeat(count));
     assert_eq!(ranges.len(), 2 * count);
@@ -217,7 +223,7 @@ fn overlapping_proposals_resolve_whole_or_not_at_all() {
 
 #[test]
 fn eligibility_and_window_limits() {
-    assert!(sound_alike::Terms::new(&["Nost"]).is_empty());
+    assert!(sound_alike::Terms::new(&["Nos"]).is_empty());
     assert!(sound_alike::Terms::new(&["NOSTR"]).is_empty());
     assert!(sound_alike::Terms::new(&["Aeiou"]).is_empty());
     assert!(!sound_alike::Terms::new(&["Nostr"]).is_empty());
@@ -245,7 +251,7 @@ fn unicode_tokens_compared_with_the_baseline() {
         (
             baseline(text, &nostr, &[]).0,
             preferred_terms::apply_with_ranges(text, &nostr, &[]).0,
-            preferred_terms::apply_with_sound_alike(text, &nostr, &[], ENGLISH, &[]).0,
+            preferred_terms::apply_with_sound_alike(text, &nostr, &[], ENGLISH, &[], &Default::default()).0,
         )
     };
     // Letters joined to a combining mark or a hyphen-like mark are no
@@ -293,15 +299,15 @@ fn unicode_tokens_compared_with_the_baseline() {
 fn protected_ranges_move_with_edits() {
     let nostr = terms(&["Nostr"]);
     let (text, ranges) =
-        preferred_terms::apply_with_sound_alike("ab no stir cd", &nostr, &[0..3, 10..13], ENGLISH, &[]);
+        preferred_terms::apply_with_sound_alike("ab no stir cd", &nostr, &[0..3, 10..13], ENGLISH, &[], &Default::default());
     assert_eq!(text, "ab Nostr cd");
     assert_eq!(ranges, vec![0..3, 3..8, 8..11]);
     let (text, ranges) =
-        preferred_terms::apply_with_sound_alike("héllo no stir ünï", &nostr, &[], ENGLISH, &[]);
+        preferred_terms::apply_with_sound_alike("héllo no stir ünï", &nostr, &[], ENGLISH, &[], &Default::default());
     assert_eq!(text, "héllo Nostr ünï");
     assert_eq!(ranges.iter().map(|range| &text[range.clone()]).collect::<Vec<_>>(), ["Nostr"]);
     // A protected word is never a window.
-    let (text, _) = preferred_terms::apply_with_sound_alike("no stir", &nostr, &[3..7], ENGLISH, &[]);
+    let (text, _) = preferred_terms::apply_with_sound_alike("no stir", &nostr, &[3..7], ENGLISH, &[], &Default::default());
     assert_eq!(text, "no stir");
 }
 
@@ -310,11 +316,11 @@ fn growth_is_bounded_over_the_whole_output() {
     let long = format!("Ko{}lin", "t".repeat(4000));
     let written = vec![long.clone()];
     let one = "we use cotlin";
-    let (text, _) = preferred_terms::apply_with_sound_alike(one, &written, &[], ENGLISH, &[]);
+    let (text, _) = preferred_terms::apply_with_sound_alike(one, &written, &[], ENGLISH, &[], &Default::default());
     assert_eq!(text, format!("we use {long}"));
     let two = "cotlin and cotlin ok";
     let (text, ranges) =
-        preferred_terms::apply_with_sound_alike(two, &written, &[18..20], ENGLISH, &[]);
+        preferred_terms::apply_with_sound_alike(two, &written, &[18..20], ENGLISH, &[], &Default::default());
     assert_eq!(text, two);
     assert_eq!(ranges, vec![18..20]);
     // The bound covers the trailing text after the last edit (plan F); the
@@ -323,7 +329,7 @@ fn growth_is_bounded_over_the_whole_output() {
     let tail = format!("{}!!!", "ka ".repeat(2049));
     assert_eq!(baseline(&tail, &kelvin, &[]).0, format!("{}!!!", "\u{212A}a ".repeat(2049)));
     assert_eq!(preferred_terms::apply_with_ranges(&tail, &kelvin, &[]).0, tail);
-    assert_eq!(preferred_terms::apply_with_sound_alike(&tail, &kelvin, &[], ENGLISH, &[]).0, tail);
+    assert_eq!(preferred_terms::apply_with_sound_alike(&tail, &kelvin, &[], ENGLISH, &[], &Default::default()).0, tail);
 }
 
 /// Stitch windows as the decoder does, tracking unaligned joins.
@@ -410,6 +416,28 @@ fn gate_follows_language_evidence() {
     assert_eq!(
         finish("I think that the cotlin build has failed", OutputLanguage::Unknown, &["Kotlin"]),
         "I think that the Kotlin build has failed"
+    );
+}
+
+#[test]
+fn unknown_language_keeps_ordinary_words_when_a_join_needs_multiple_edits() {
+    for (text, term) in [
+        ("Use the moral link.", "MiraLink"),
+        ("Ask Neil Cooper about it.", "Niall Cooper"),
+        ("Set the clock back an hour.", "ClockBook"),
+    ] {
+        assert_eq!(finish(text, OutputLanguage::Unknown, &[term]), text);
+    }
+    // A weak alternative cannot turn an ambiguous match into a winner.
+    assert_eq!(finish("clock back", OutputLanguage::Unknown, &["ClockBack", "ClockBook"]), "clock back");
+    assert_eq!(finish("clock back", OutputLanguage::Unknown, &["ClockBack"]), "ClockBack");
+    assert_eq!(finish("clock back", OutputLanguage::English, &["ClockBook"]), "ClockBook");
+    let rules = personal_corrections::parse("clock back => ClockBook").unwrap();
+    assert_eq!(
+        transcript_cleanup::finish_with_joins(
+            "Open clock back.".to_string(), OutputLanguage::Unknown, None, Some(&rules), &[],
+        ),
+        "Open ClockBook."
     );
 }
 
@@ -522,7 +550,7 @@ fn closed_gate_matches_the_baseline() {
                 "{corrected:?} {set:?}"
             );
             assert_eq!(
-                preferred_terms::apply_with_sound_alike(&corrected, &written, &protected, CLOSED, &[]),
+                preferred_terms::apply_with_sound_alike(&corrected, &written, &protected, CLOSED, &[], &Default::default()),
                 expected,
                 "{corrected:?} {set:?}"
             );
@@ -770,7 +798,7 @@ fn bench() {
             });
             let (after_min, after) = time(|| {
                 std::hint::black_box(preferred_terms::apply_with_sound_alike(
-                    text, &written, &[], ENGLISH, &[],
+                    text, &written, &[], ENGLISH, &[], &Default::default(),
                 ));
             });
             println!(
@@ -807,4 +835,107 @@ fn bench() {
             }
         }
     }
+}
+
+#[test]
+fn unlisted_words_with_a_dropped_ending_or_short_names_match_by_sound() {
+    // A heard word outside the English lexicon is a mishear of the listed name.
+    assert_eq!(sound("rewrite it in Kotling", &["Kotlin"]), "rewrite it in Kotlin");
+    assert_eq!(fin("ask Opos to review it", &["Opus"]), "ask Opus to review it");
+    // Ordinary words, plurals and other names stay as they are.
+    assert_eq!(fin("ask Opal to review it", &["Opus"]), "ask Opal to review it");
+    assert_eq!(fin("they use Kotlins", &["Kotlin"]), "they use Kotlins");
+    assert_eq!(fin("the opposite of opus", &["Opus"]), "the opposite of Opus");
+    assert_eq!(fin("so we left", &["Sol"]), "so we left");
+}
+
+#[test]
+fn a_short_name_heard_as_a_common_word_is_restored_only_in_a_name_slot() {
+    let terms = ["Opus", "Neon", "Sol"];
+    assert_eq!(fin("ask Opus to review it, then Neon, then so.", &terms), "ask Opus to review it, then Neon, then Sol.");
+    assert_eq!(fin("Opus, Neon and so to review", &terms), "Opus, Neon and Sol to review");
+    assert_eq!(fin("ask so to review it with Neon", &terms), "ask Sol to review it with Neon");
+    // Ordinary uses of the word stay.
+    for text in [
+        "ask Opus to review it, then so we left",
+        "Neon is so bright",
+        "Opus and so on",
+        "so we left early",
+        "I did so.",
+        "ask so many people",
+        "I asked Neon, and so, we left.",
+        "I talked to Neon and, so to speak, I saw the light.",
+        "This is Opus, and so should you.",
+        "I heard from so-and-so about Neon.",
+        "I asked Neon, then so_1.",
+    ] {
+        assert_eq!(fin(text, &terms), text);
+    }
+    // Without a listed name next to it, nothing changes.
+    assert_eq!(fin("ask so to review it", &["Sol"]), "ask so to review it");
+    assert_eq!(fin("I asked Neon, and no.", &["Neon", "Nox"]), "I asked Neon, and no.");
+    assert_eq!(
+        fin("Please tell me to call Neon.", &["Meg", "Neon"]),
+        "Please tell me to call Neon."
+    );
+    assert_eq!(
+        fin("Neon approved. Please ask so to review.", &terms),
+        "Neon approved. Please ask so to review."
+    );
+    for listed in [["Opus", "Sol", "Sop"], ["Opus", "Sop", "Sol"]] {
+        assert_eq!(fin("Opus, then so.", &listed), "Opus, then so.");
+    }
+    assert_eq!(
+        transcript_cleanup::finish_with_joins(
+            "Opus, then so.".to_string(), OutputLanguage::English,
+            Some(&["Opus".into(), "Sol".into()]), None, &[5],
+        ),
+        "Opus, then so."
+    );
+    assert_eq!(
+        transcript_cleanup::finish_with_joins(
+            "Opus and so to review.".to_string(), OutputLanguage::English,
+            Some(&["Opus".into(), "Sol".into()]), None, &[12],
+        ),
+        "Opus and so to review."
+    );
+}
+
+#[test]
+fn known_mishears_of_a_listed_name_are_restored_only_when_it_is_listed() {
+    assert_eq!(fin("Ask Whemice Android to open it", &["White Noise"]), "Ask White Noise Android to open it");
+    assert_eq!(fin("The White Mice app talks to mdk", &["White Noise"]), "The White Noise app talks to mdk");
+    assert_eq!(fin("Zapster and Enberost need it", &["Amber", "Zapstore"]), "Zapstore and Amber need it");
+    assert_eq!(fin("The white mice escaped", &["White Noise"]), "The white mice escaped");
+    assert_eq!(fin("A white nice shirt", &["White Noise"]), "A white nice shirt");
+    assert_eq!(
+        transcript_cleanup::finish_with_joins(
+            "The white mice app.".to_string(), OutputLanguage::Unknown,
+            Some(&terms(&["White Noise"])), None, &[9],
+        ),
+        "The white mice app."
+    );
+    let rule = personal_corrections::parse("white mice => White Noise").unwrap();
+    assert_eq!(
+        transcript_cleanup::finish(
+            "Open white mice.".to_string(), OutputLanguage::Unknown,
+            Some(&terms(&["White Noise"])), Some(&rule),
+        ),
+        "Open White Noise."
+    );
+    assert_eq!(fin("Whemice", &["Marmot"]), "Whemice");
+    assert_eq!(
+        fin("awakened through yoga postures, breathing exercises", &["Postgres"]),
+        "awakened through yoga postures, breathing exercises"
+    );
+}
+#[test]
+fn automatic_commands_require_evidence_for_a_name_substitution() {
+    for (heard, listed) in [("Call Deepak.", "Dipak"), ("Call Chinedu.", "Chinedo")] {
+        assert_eq!(finish(heard, OutputLanguage::Unknown, &[listed]), heard);
+    }
+    let rule = personal_corrections::parse("Zapster => Zapstore").unwrap();
+    assert_eq!(transcript_cleanup::finish(
+        "Open Zapster.".to_string(), OutputLanguage::Unknown, None, Some(&rule)
+    ), "Open Zapstore.");
 }

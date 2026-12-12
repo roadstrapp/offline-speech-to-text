@@ -83,7 +83,7 @@ final class CallerAudioProviderDeviceTest {
     /** Words sent with one request ({@code EXTRA_BIASING_STRINGS}) spell that request's
      * result and no later one. The spellings are ones no model produces by itself, and
      * the list also carries entries that must be dropped without failing the request. */
-    static void runBiasingWords(Instrumentation fixture) throws Exception {
+    static void runBiasingWords(Instrumentation fixture, boolean checkOrdinaryCase) throws Exception {
         byte[] pcm = benchmarkPcm(fixture);
         android.content.pm.ServiceInfo service = fixture.getTargetContext().getPackageManager().getServiceInfo(
                 new ComponentName(fixture.getTargetContext(), VoiceRecognitionService.class),
@@ -94,7 +94,16 @@ final class CallerAudioProviderDeviceTest {
         words.add("AmeriCANS");
         words.add("");
         words.add("<|notimestamps|>");
-        words.add("COUNtry");
+        words.add("CounTry");
+        words.add("And");
+        words.add("So");
+        words.add("Your");
+        words.add("tHe");
+        // Ordinary titlecase alphabetic entries exercise the bulk safety policy.
+        for (int index = 0; index < 300; index++) {
+            words.add("Vocab" + (char) ('a' + index / 676)
+                    + (char) ('a' + index / 26 % 26) + (char) ('a' + index % 26));
+        }
         for (int index = 0; index < 5000; index++) words.add("filler" + index);
         SpeechRecognizer[] recognizer = new SpeechRecognizer[1];
         fixture.runOnMainSync(() -> recognizer[0] = SpeechRecognizer.createSpeechRecognizer(
@@ -105,13 +114,22 @@ final class CallerAudioProviderDeviceTest {
             Outcome biased = attempt(fixture, recognizer[0], pcm, false, words);
             if (biased.error != 0 || biased.text == null)
                 throw new AssertionError("biased request error=" + biased.error);
-            if (!biased.text.contains("AmeriCANS") || !biased.text.contains("COUNtry"))
+            if (!biased.text.contains("AmeriCANS") || !biased.text.contains("CounTry"))
                 throw new AssertionError("request words did not spell the result");
             Outcome plain = attempt(fixture, recognizer[0], pcm, false);
             if (plain.error != 0 || plain.text == null)
                 throw new AssertionError("plain request error=" + plain.error);
-            if (plain.text.contains("AmeriCANS") || plain.text.contains("COUNtry"))
+            if (plain.text.contains("AmeriCANS") || plain.text.contains("CounTry"))
                 throw new AssertionError("request words outlived their request");
+            // Granite has no native vocabulary bias. Its caller cleanup must
+            // match the plain model casing for ordinary words, even in bulk.
+            if (checkOrdinaryCase) {
+                if (!plain.text.matches("(?s).*\\byour\\b.*"))
+                    throw new AssertionError("fixture must recognize an ordinary lowercase word");
+                if (biased.text.matches("(?s).*\\bYour\\b.*")
+                        || biased.text.contains("tHe"))
+                    throw new AssertionError("caller vocabulary changed ordinary word casing");
+            }
         } finally {
             fixture.runOnMainSync(() -> recognizer[0].destroy());
             fixture.waitForIdleSync();
@@ -182,6 +200,122 @@ final class CallerAudioProviderDeviceTest {
                 }
             }
         }
+    }
+
+    static void runTranscriptDiagnostics(Instrumentation fixture) throws Exception {
+        File dir = fixture.getTargetContext().getFilesDir(), lease = new File(dir, "diagnostic_troubleshooting");
+        File rules = new File(dir, PersonalCorrections.FILE_NAME), marker = new File(dir, PersonalCorrections.DISABLED_FILE_NAME);
+        File preferredFile = new File(dir, CustomTerms.FILE_NAME);
+        boolean basic = DiagnosticLog.isEnabled(dir);
+        byte[] origLease = lease.isFile() && lease.length() == 16 ? Files.readAllBytes(lease.toPath()) : null;
+        byte[] origPreferred = preferredFile.isFile() ? Files.readAllBytes(preferredFile.toPath()) : null;
+        if (!fixture.getTargetContext().getPackageName().equals("app.offlinespeechtotext.validation")
+                || rules.exists() || marker.exists() || (lease.exists() && origLease == null)
+                || (preferredFile.exists() && origPreferred == null)
+                || TranscriptDiagnostics.captureToken(dir) != null || TranscriptDiagnostics.snapshot(dir).length != 0)
+            throw new AssertionError("td_fixture");
+        byte[] pcm = benchmarkPcm(fixture);
+        String heard = "your country", written = "CedarField", preferredTerm = "QuartzHarbor";
+        Pattern phrase = Pattern.compile("\\b" + heard + "\\b", Pattern.CASE_INSENSITIVE);
+        SpeechRecognizer[] rec = new SpeechRecognizer[1];
+        boolean wrotePreferred = false;
+        try {
+            DiagnosticLog.setEnabled(dir, true); DiagnosticLog.setTroubleshootingEnabled(dir, true);
+            if (!DiagnosticLog.isTroubleshootingEnabled(dir) || TranscriptDiagnostics.captureToken(dir) != null)
+                throw new AssertionError("td_coupled");
+            long start = System.currentTimeMillis();
+            wrotePreferred = true;
+            CustomTerms.write(dir, preferredTerm);
+            fixture.runOnMainSync(() -> rec[0] = SpeechRecognizer.createSpeechRecognizer(
+                    fixture.getTargetContext(), new ComponentName(fixture.getTargetContext(), VoiceRecognitionService.class)));
+            if (!phrase.matcher(recognize(fixture, rec[0], pcm, false, 0)).find()) throw new AssertionError("td_baseline");
+            if (!TranscriptDiagnostics.awaitIdleForTest(5000) || TranscriptDiagnostics.snapshot(dir).length != 0)
+                throw new AssertionError("td_inactive_wrote");
+            PersonalCorrections.writePairs(dir, PersonalCorrections.editGroup(
+                    PersonalCorrections.read(dir).rules, null, heard, written));
+            String correctedWithoutTrace = recognize(fixture, rec[0], pcm, false, 0);
+            TranscriptDiagnostics.enable(dir);
+            if (TranscriptDiagnostics.captureToken(dir) == null) throw new AssertionError("td_enable");
+            String traced = recognize(fixture, rec[0], pcm, false, 0);
+            if (!correctedWithoutTrace.equals(traced)) throw new AssertionError("td_parity");
+            if (!TranscriptDiagnostics.awaitIdleForTest(5000)) throw new AssertionError("td_drain");
+            byte[] recorded = TranscriptDiagnostics.snapshot(dir);
+            verifyTraceLine(recorded, phrase, written, traced);
+            recognize(fixture, rec[0], new byte[] {1, 2, 3}, false, SpeechRecognizer.ERROR_AUDIO);
+            recognize(fixture, rec[0], new byte[320], false, SpeechRecognizer.ERROR_NO_MATCH);
+            if (!TranscriptDiagnostics.awaitIdleForTest(5000) || !Arrays.equals(recorded, TranscriptDiagnostics.snapshot(dir)))
+                throw new AssertionError("td_error_mutated");
+            TranscriptDiagnostics.stop(dir);
+            if (TranscriptDiagnostics.captureToken(dir) != null) throw new AssertionError("td_stop");
+            recognize(fixture, rec[0], pcm, true, 0);
+            if (!TranscriptDiagnostics.awaitIdleForTest(5000) || !Arrays.equals(recorded, TranscriptDiagnostics.snapshot(dir)))
+                throw new AssertionError("td_stop_mutated");
+            verifyOrdinaryDiagnostics(dir, start, heard, written, preferredTerm);
+            TranscriptDiagnostics.clear(dir);
+            if (TranscriptDiagnostics.snapshot(dir).length != 0) throw new AssertionError("td_clear");
+        } finally {
+            try { if (rec[0] != null) { fixture.runOnMainSync(() -> rec[0].destroy()); fixture.waitForIdleSync(); } }
+            finally { try { TranscriptDiagnostics.stop(dir); } finally { try { TranscriptDiagnostics.clear(dir); } finally {
+                try { DiagnosticLog.setEnabled(dir, basic);
+                    if (origLease == null) Files.deleteIfExists(lease.toPath()); else Files.write(lease.toPath(), origLease);
+                } finally {
+                    try {
+                        if (wrotePreferred) {
+                            if (origPreferred == null) Files.deleteIfExists(preferredFile.toPath());
+                            else Files.write(preferredFile.toPath(), origPreferred);
+                        }
+                    } finally { try { Files.deleteIfExists(marker.toPath()); } finally { Files.deleteIfExists(rules.toPath()); } }
+                }
+            } } }
+        }
+    }
+
+    private static void verifyTraceLine(byte[] recorded, Pattern phrase, String written, String traced) {
+        String line = new String(recorded, java.nio.charset.StandardCharsets.UTF_8);
+        if (line.endsWith("\n")) line = line.substring(0, line.length() - 1);
+        if (line.isEmpty() || line.indexOf('\n') >= 0 || line.indexOf('\r') >= 0) throw new AssertionError("td_lines");
+        String[] keys = {"ts", "session", "model", "lang", "corrections", "preferred", "request_terms",
+                "vocabulary", "raw", "after_corrections", "after_preferred", "after_request", "result"};
+        try {
+            org.json.JSONObject o = new org.json.JSONObject(line);
+            if (o.length() != keys.length) throw new AssertionError("td_keys");
+            for (String k : keys) if (!o.has(k)) throw new AssertionError("td_keys");
+            Object ts = o.get("ts"), modelObj = o.get("model");
+            String model = modelObj instanceof String ? (String) modelObj : "";
+            boolean tsOk = (ts instanceof Number && ((Number) ts).longValue() > 0)
+                    || (ts instanceof String && !((String) ts).trim().isEmpty());
+            if (!tsOk || o.isNull("session") || o.optString("session").trim().isEmpty() || model.trim().isEmpty()
+                    || model.contains("/") || model.contains("\\") || ".".equals(model) || "..".equals(model)
+                    || !(o.get("lang") instanceof String)) throw new AssertionError("td_meta");
+            int corrections = o.getInt("corrections"), preferred = o.getInt("preferred"),
+                    requestTerms = o.getInt("request_terms"), vocabulary = o.getInt("vocabulary");
+            if (corrections != 1 || preferred != 1 || requestTerms != 0 || vocabulary != 1)
+                throw new AssertionError("td_counts:corrections=" + corrections + ",preferred=" + preferred
+                        + ",request_terms=" + requestTerms + ",vocabulary=" + vocabulary);
+            String raw = o.getString("raw"), afterCorr = o.getString("after_corrections");
+            Matcher m = phrase.matcher(raw);
+            if (!m.find() || raw.equals(afterCorr) || !m.replaceAll(written).equals(afterCorr)
+                    || !afterCorr.equals(o.getString("after_preferred")) || !afterCorr.equals(o.getString("after_request"))
+                    || !afterCorr.equals(o.getString("result")) || !traced.equals(afterCorr)) throw new AssertionError("td_stages");
+        } catch (org.json.JSONException e) { throw new AssertionError("td_json"); }
+    }
+
+    private static void verifyOrdinaryDiagnostics(File dir, long start, String heard, String written, String preferredTerm) throws Exception {
+        if (!DiagnosticLog.awaitIdleForTest(5000)) throw new AssertionError("td_diag_drain");
+        String log = new String(DiagnosticLog.snapshot(dir), java.nio.charset.StandardCharsets.UTF_8);
+        String h = heard.toLowerCase(java.util.Locale.ROOT), w = written.toLowerCase(java.util.Locale.ROOT),
+                p = preferredTerm.toLowerCase(java.util.Locale.ROOT);
+        boolean timing = false, session = false;
+        for (String row : log.split("\n")) {
+            int sp = row.indexOf(' ');
+            if (sp <= 0) continue;
+            try { if (Long.parseLong(row.substring(0, sp)) < start) continue; } catch (NumberFormatException e) { continue; }
+            String low = row.toLowerCase(java.util.Locale.ROOT);
+            if (low.contains(h) || low.contains(w) || low.contains(p)) throw new AssertionError("td_diag_leak");
+            timing |= row.contains(" timing ") && row.contains("process=service,audio_ms=");
+            session |= row.contains("route=caller_audio") && row.contains("phase=capture,reason=start,elapsed_ms=");
+        }
+        if (!timing || !session) throw new AssertionError("td_diag_meta");
     }
 
     /** A caller that records into its own buffer first: the descriptor stays open and
