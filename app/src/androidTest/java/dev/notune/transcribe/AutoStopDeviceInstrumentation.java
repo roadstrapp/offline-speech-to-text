@@ -1771,14 +1771,21 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             layout.height = Math.round(240 * current.getResources().getDisplayMetrics().density);
             root.setLayoutParams(layout);
         });
-        waitForIdleSync();
+        awaitTd(() -> uiTest(() -> {
+            ViewGroup content = current.findViewById(android.R.id.content);
+            View root = content.getChildAt(0);
+            ListView rows = current.findViewById(R.id.personal_corrections_rows);
+            return root.getHeight() == root.getLayoutParams().height && rows.getHeight() > 0
+                    && rows.canScrollVertically(1);
+        }), "short window cannot scroll to correction rows");
         runSafelyOnMainSync(() -> {
             ListView rows = current.findViewById(R.id.personal_corrections_rows);
-            check(rows.getHeight() > 0 && rows.canScrollVertically(1),
-                    "short window cannot scroll to correction rows");
             rows.setSelectionFromTop(rows.getHeaderViewsCount(), 0);
         });
-        waitForIdleSync();
+        awaitTd(() -> uiTest(() -> {
+            ListView rows = current.findViewById(R.id.personal_corrections_rows);
+            return !rows.isLayoutRequested() && rows.getFirstVisiblePosition() == rows.getHeaderViewsCount();
+        }), "short window did not position the first correction");
         runSafelyOnMainSync(() -> {
             ListView rows = current.findViewById(R.id.personal_corrections_rows);
             visibleDictionaryEntry(rows, 0).findViewById(R.id.personal_correction_edit).performClick();
@@ -1797,7 +1804,10 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             ListView rows = current.findViewById(R.id.personal_corrections_rows);
             rows.setSelectionFromTop(rows.getHeaderViewsCount(), 0);
         });
-        waitForIdleSync();
+        awaitTd(() -> uiTest(() -> {
+            ListView rows = current.findViewById(R.id.personal_corrections_rows);
+            return !rows.isLayoutRequested() && rows.getFirstVisiblePosition() == rows.getHeaderViewsCount();
+        }), "short window did not position the first correction");
         runSafelyOnMainSync(() -> {
             ListView rows = current.findViewById(R.id.personal_corrections_rows);
             visibleDictionaryEntry(rows, 0).findViewById(R.id.personal_correction_edit).performClick();

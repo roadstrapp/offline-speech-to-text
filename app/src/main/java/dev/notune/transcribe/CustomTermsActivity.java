@@ -102,6 +102,14 @@ public final class CustomTermsActivity extends AppCompatActivity {
         entries.addFooterView(footer, null, false);
         entries.setAdapter(rows);
         BottomNavigationView navigation = findViewById(R.id.main_navigation);
+        // In very short windows the pinned actions and tabs can consume the whole list.
+        View container = (View) entries.getParent();
+        container.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            int height = bottom - top - view.getPaddingTop() - view.getPaddingBottom();
+            int minimum = Math.round(250 * view.getResources().getDisplayMetrics().density);
+            int visibility = height < minimum ? View.GONE : View.VISIBLE;
+            if (navigation.getVisibility() != visibility) navigation.setVisibility(visibility);
+        });
         navigation.setOnItemReselectedListener(item -> leaveBulkEditor(() -> {
             if (bulkEditing) showBulkEditor(false);
             entries.setSelection(0);
