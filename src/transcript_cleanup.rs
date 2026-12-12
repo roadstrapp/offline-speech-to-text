@@ -228,7 +228,7 @@ fn finish_body(
     // Match explicit rules against the raw assembled recognition result.
     // Joins exist only where long audio fell back to concatenation.
     let saved_terms = preferred_terms.unwrap_or_default();
-    let (text, protected) = if acoustic.is_empty() || saved_terms.is_empty() {
+    let (text, mut protected) = if acoustic.is_empty() || saved_terms.is_empty() {
         let exact = match corrections {
             Some(rules) if joins.is_empty() => crate::personal_corrections::apply_with_ranges(&raw_text, rules),
             Some(rules) => crate::personal_corrections::apply_with_joins(&raw_text, rules, &mut joins),
@@ -244,6 +244,19 @@ fn finish_body(
     // `looks_english` of the current text, once known.
     let mut english_looking = None;
     let (text, protected) = if let Some(terms) = preferred_terms {
+        // A protected write may complete a saved phrase. The normal phrase
+        // match cannot cross that write, so protect the other words too.
+        // Writes are sorted and disjoint in the corrected text.
+        if !protected.is_empty() {
+            let count = protected.len();
+            for name in crate::preferred_terms::exact_name_ranges(&text, terms) {
+                let writes = &protected[..count];
+                let index = writes.partition_point(|range| range.end <= name.start);
+                if writes.get(index).is_some_and(|range| range.start < name.end) {
+                    protected.push(name);
+                }
+            }
+        }
         let gate = sound_alike_gate(language, &text, &mut english_looking);
         let (preferred, protected) =
             crate::preferred_terms::apply_with_sound_alike(&text, terms, &protected, gate, &joins);
@@ -360,6 +373,34 @@ mod transcript_diagnostic_tests {
         );
         assert_eq!(trace.after_corrections, "Keep ` Green Park ` then go to Green Park.");
         assert_eq!(text, "Keep ` Green Park ` then go to GreenPark.");
+    }
+
+    #[test]
+    fn exact_write_protects_the_rest_of_a_saved_phrase_from_text_guesses() {
+        let raw = "Climb mountain Bright Hail tomorrow.";
+        let rules = crate::personal_corrections::parse("mountain => Mount").unwrap();
+        let terms = ["BrightHill".into(), "Mount Bright Hail".into()];
+        let start = raw.find("Bright Hail").unwrap();
+        let edit = crate::granite_acoustic::Edit {
+            span: start..start + "Bright Hail".len(), heard: "Bright Hail".into(), term: "BrightHill".into(),
+        };
+        for edits in [&[][..], &[edit][..]] {
+            let text = finish_request_with_acoustic(
+                raw.into(), OutputLanguage::Unknown, Some(&terms), Some(&rules), &[], &[], edits,
+            );
+            assert_eq!(text, "Climb Mount Bright Hail tomorrow.");
+        }
+    }
+
+    #[test]
+    fn exact_suffix_protects_only_its_phrase_after_earlier_unicode_replacements() {
+        let raw = "Use resume Bright Hail peak then Bright Hail.";
+        let rules = crate::personal_corrections::parse("resume => Résumé\npeak => Summit").unwrap();
+        let terms = ["Bright Hail Summit".into(), "BrightHill".into()];
+        let text = finish_request_with_acoustic(
+            raw.into(), OutputLanguage::English, Some(&terms), Some(&rules), &[], &["BrightHall".into()], &[],
+        );
+        assert_eq!(text, "Use Résumé Bright Hail Summit then BrightHill.");
     }
 
     #[test]
