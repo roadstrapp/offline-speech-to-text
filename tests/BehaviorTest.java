@@ -36,6 +36,7 @@ public final class BehaviorTest {
         modelGuidanceUsesConservativeSizeAndDeviceTiers();
         downloadPolicyIsStrictAboutResumeAndIntegrity();
         configurationChangesKeepDownloadOwnershipAlive();
+        processInterruptedDownloadsRequireExplicitRetry();
         downloadTrustBoundaryRejectsUntrustedHostsAndDiscardsCancelledStaging();
         importedModelNamesStayInsidePrivateModelStorage();
         verifiedInstallerRechecksStagedBytesAndDestinationPath();
@@ -136,7 +137,7 @@ public final class BehaviorTest {
         assertEquals(true, model.abis.contains("arm64-v8a")
                         && !model.requiresDotProduct && !model.requiresFp16,
                 "the baseline backend keeps every arm64 model installable");
-        assertEquals(14, ModelCatalog.curatedDownloads().size(), "picker only offers qualified choices");
+        assertEquals(15, ModelCatalog.curatedDownloads().size(), "picker only offers qualified choices");
         Set<String> curated = new HashSet<>();
         for (ModelDescriptor choice : ModelCatalog.curatedDownloads()) curated.add(choice.fileName);
         assertEquals(true, curated.contains("parakeet-tdt-0.6b-v3-Q8_0.gguf"), "owner reference has a verified download");
@@ -145,6 +146,16 @@ public final class BehaviorTest {
         assertEquals(true, curated.contains(ultra.fileName) && ultra.supportsLanguage("")
                         && ultra.supportsLanguage("en") && ultra.supportsLanguage("de"),
                 "Ultra remains usable in Auto and covers both tested languages");
+        ModelDescriptor granite2b = ModelCatalog.findByFileName(ModelCatalog.GRANITE_4_1_2B_FILE);
+        assertEquals(true, curated.contains(granite2b.fileName)
+                        && granite2b.supportsLanguage("")
+                        && granite2b.supportsLanguage("en") && granite2b.supportsLanguage("de-DE")
+                        && granite2b.supportsLanguage("ja") && !granite2b.supportsLanguage("nl")
+                        && "Apache-2.0".equals(granite2b.licenseId)
+                        && granite2b.translation == ModelDescriptor.Capability.SUPPORTED
+                        && granite2b.languageDetection == ModelDescriptor.Capability.SUPPORTED
+                        && granite2b.languageChoice == ModelDescriptor.Capability.UNKNOWN,
+                "Granite 4.1 2B is offered with accurate languages, license and capabilities");
         ModelDescriptor granite = ModelCatalog.findByFileName(ModelCatalog.GRANITE_5_FILE);
         assertEquals(true, curated.contains(granite.fileName) && granite.supportsLanguage("")
                         && granite.supportsLanguage("de-DE") && granite.supportsLanguage("ja")
@@ -396,6 +407,26 @@ public final class BehaviorTest {
                 "cancel removes the stale resume validator");
     }
 
+    private static void processInterruptedDownloadsRequireExplicitRetry() {
+        ModelDownloadLifecycle lifecycle = new ModelDownloadLifecycle();
+        lifecycle.restoreInterrupted("model-a", "catalog");
+        assertEquals(ModelDownloadLifecycle.State.FAILED, lifecycle.snapshot().state,
+                "previous process transfer is retryable, not implicitly running");
+        assertEquals("model-a", lifecycle.snapshot().modelId, "restore exact interrupted model");
+        assertEquals("catalog", lifecycle.snapshot().origin, "restore original download card");
+        assertEquals(false, lifecycle.consumeFailureAnnouncement(),
+                "process recovery does not display an unsolicited failure dialog");
+        AtomicBoolean started = new AtomicBoolean();
+        assertEquals(true, lifecycle.start("model-a", "catalog", listener -> {
+            started.set(true);
+            return new ModelDownloadTask.Handle(new AtomicBoolean());
+        }), "explicit retry starts transfer");
+        assertEquals(true, started.get(), "retry uses the existing download starter");
+        lifecycle.restoreInterrupted("other", "recommended");
+        assertEquals("model-a", lifecycle.snapshot().modelId,
+                "restoring stale process state cannot override an active transfer");
+    }
+
     private static void configurationChangesKeepDownloadOwnershipAlive() {
         ModelDownloadLifecycle lifecycle = new ModelDownloadLifecycle();
         AtomicBoolean cancelled = new AtomicBoolean();
@@ -509,6 +540,14 @@ public final class BehaviorTest {
         ModelRecommendation.DeviceProfile highMemoryPhone =
                 new ModelRecommendation.DeviceProfile(
                         true, true, true, 12L << 30, 16L << 30, null);
+        for (String file : new String[]{ModelCatalog.WHISPER_TURBO_FILE, ModelCatalog.GRANITE_4_1_2B_FILE}) {
+            ModelDescriptor heavy = ModelCatalog.findByFileName(file);
+            assertEquals(ModelGuidance.DeviceFit.DEMANDING, ModelGuidance.fit(heavy, highMemoryPhone),
+                    "plenty of RAM does not make an expensive encoder fast");
+            assertEquals(ModelGuidance.DeviceFit.NOT_ENOUGH_STORAGE, ModelGuidance.fit(heavy,
+                    new ModelRecommendation.DeviceProfile(true, true, true, 12L << 30, 0L, null)),
+                    "a storage warning takes precedence over speed advice");
+        }
         ModelDescriptor largeCanary = ModelGuidance.largestComfortableInFamily(
                 ModelCatalog.verifiedDownloads(), "Canary", highMemoryPhone);
         assertEquals("canary-qwen-2.5b-Q4_K_M.gguf", largeCanary.fileName,

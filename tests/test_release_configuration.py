@@ -317,6 +317,13 @@ class ReleaseConfigurationTest(unittest.TestCase):
         self.assertNotIn("cancelNative", caller_branch)
         self.assertIn("if (callback != mic.callback) return;", wrapper)
         self.assertIn("slot.callback == callback && slot.generation == generation", wrapper)
+        # Terminal delivery releases the slot before Binder IPC so immediate follow-ups never race it.
+        results_body = wrapper[wrapper.index("private void deliverResults"):
+                               wrapper.index("private void deliverError")]
+        self.assertLess(results_body.index("detach(slot)"), results_body.index("cb.results(bundle)"))
+        error_body = wrapper[wrapper.index("private void deliverError(Slot slot, Callback cb, int errorCode, RecognitionFailure.Reason"):
+                             wrapper.index("public void onStatusUpdate")]
+        self.assertLess(error_body.index("detach(slot)"), error_body.index("cb.error(errorCode)"))
 
     def test_capture_and_live_subtitle_power_hot_paths_are_bounded(self):
         popup = (ROOT / "app/src/main/java/dev/notune/transcribe/RecognizeActivity.java").read_text()
@@ -457,7 +464,7 @@ class ReleaseConfigurationTest(unittest.TestCase):
         android = "{http://schemas.android.com/apk/res/android}"
         headings = [node for node in root.iter()
                     if node.attrib.get(android + "accessibilityHeading") == "true"]
-        self.assertEqual(9, len(headings))
+        self.assertEqual(10, len(headings))
         self.assertTrue(all(node.attrib.get(android + "id", "").startswith("@+id/")
                             for node in headings))
 
@@ -492,7 +499,7 @@ class ReleaseConfigurationTest(unittest.TestCase):
             "if (snapshot.state == ModelImportLifecycle.State.COMPLETE)"):
             source.index("} else {", source.index(
                 "if (snapshot.state == ModelImportLifecycle.State.COMPLETE)"))]
-        self.assertIn("reloadModelNative", success_branch)
+        self.assertIn("reloadModel(", success_branch)
 
     def test_setup_first_information_architecture_and_recovery_controls(self):
         layout = ET.parse(ROOT / "app/src/main/res/layout/activity_main.xml").getroot()
@@ -685,7 +692,7 @@ class ReleaseConfigurationTest(unittest.TestCase):
         strings = ET.parse(ROOT / "app/src/main/res/values/strings.xml").getroot()
         values = {item.attrib["name"]: "".join(item.itertext()) for item in strings.findall("string")}
         description = values["setting_diagnostic_logging_desc"].lower()
-        for phrase in ("off by default", "never includes audio", "recognized text", "64 kib", "1 mib"):
+        for phrase in ("off by default", "never include audio", "recognized text", "64 kib", "1 mib"):
             self.assertIn(phrase, description)
         self.assertIn("deletes", values["diagnostic_log_clear_desc"].lower())
         self.assertIn("content-free", values["diagnostic_log_export_desc"].lower())
@@ -827,10 +834,22 @@ class ReleaseConfigurationTest(unittest.TestCase):
                       activity)
         self.assertIn("Browse model websites", values["models_links"])
         self.assertNotIn("Where to get models", values["models_links"])
-        destroy = activity[activity.index("protected void onDestroy()"):
-                           activity.index("private void updateActiveSummary")]
-        self.assertIn("ModelDownloadLifecycle.shouldCancelOnDestroy(isChangingConfigurations())",
-                      destroy)
+        navigation = activity[activity.index("private void handleBackNavigation()"):
+                              activity.index("private void setupDownloadCatalog")]
+        self.assertNotIn("DOWNLOAD_LIFECYCLE.cancel()", navigation)
+        self.assertNotIn("protected void onDestroy()", activity)
+        service = (ROOT / "app/src/main/java/dev/notune/transcribe/ModelDownloadService.java").read_text()
+        self.assertIn("ModelDownloadService.request(this, model, origin)", activity)
+        self.assertIn("android.permission.FOREGROUND_SERVICE_DATA_SYNC", manifest)
+        self.assertIn('android:name=".ModelDownloadService"', manifest)
+        self.assertIn('android:foregroundServiceType="dataSync"', manifest)
+        self.assertIn('android:stopWithTask="false"', manifest)
+        self.assertIn("startForegroundService", service)
+        self.assertIn("startForeground(NOTIFICATION_ID", service)
+        self.assertIn("START_NOT_STICKY", service)
+        self.assertIn("OWNER.restoreInterrupted", service)
+        self.assertIn("request.handle.cancel()", service)
+        self.assertIn("owned.handle.interrupt()", service)
         summary = activity[activity.index("private void updateActiveSummary"):
                            activity.index("private void addModelRow")]
         self.assertNotIn("models_integrity_verified", summary)
@@ -840,9 +859,9 @@ class ReleaseConfigurationTest(unittest.TestCase):
         self.assertIn("tryLock()", downloader)
         self.assertIn("setRequestProperty(\"Range\"", downloader)
         self.assertIn("setRequestProperty(\"If-Range\"", downloader)
-        # Three Parakeet entries, Granite Speech 5, the generic pinned() builder, and the
-        # auxiliary language detector.
-        self.assertEqual(6, catalog.count("ModelDescriptor.Provenance.EXACT_PINNED"))
+        # Three Parakeet entries, Granite Speech 5, Granite Speech 4.1 2B, the generic pinned()
+        # builder, and the auxiliary language detector.
+        self.assertEqual(7, catalog.count("ModelDescriptor.Provenance.EXACT_PINNED"))
         self.assertIn("SenseVoice", catalog)
         self.assertIn("Whisper", catalog)
         self.assertIn("parakeet-tdt-1.1b", catalog)
@@ -965,14 +984,24 @@ class ReleaseConfigurationTest(unittest.TestCase):
         activity = (ROOT / "app/src/main/java/dev/notune/transcribe/ModelsActivity.java").read_text()
         build = (ROOT / "app/build.gradle.kts").read_text()
         probe = (ROOT / "app/src/main/cpp/cpu_features_probe.c").read_text()
+        native_archive = (ROOT / "tools/granite-ctc/native-archive.sh").read_text()
         self.assertIn('"android_transcribe_app_dotprod"', loader)
         self.assertIn('"android_transcribe_app_armv8"', loader)
         self.assertIn('"ostt_cpu_probe"', loader)
         self.assertIn("supportsOptimizedBackendNative", loader)
         self.assertNotIn("/proc/self/auxv", loader)
         self.assertIn("NativeLibraries.supportsOptimizedBackend()", activity)
-        self.assertIn('nativeVariant("Armv8", "armv8-a")', build)
-        self.assertIn('nativeVariant("Dotprod", "armv8.2-a+dotprod+fp16")', build)
+        self.assertIn('nativeVariant("Armv8")', build)
+        self.assertIn('nativeVariant("Dotprod")', build)
+        self.assertIn('dependsOn(prepareGraniteCtcArmv8)', build)
+        self.assertIn('dependsOn(prepareGraniteCtcDotprod)', build)
+        self.assertIn('Armv8) arm_arch=armv8-a', native_archive)
+        self.assertIn('Dotprod) arm_arch=armv8.2-a+dotprod+fp16', native_archive)
+        self.assertRegex(native_archive, r'Dotprod\)[^\n]+encoder\.patch')
+        self.assertNotRegex(native_archive, r'Armv8\)[^\n]+encoder\.patch')
+        self.assertIn('tools.resolve("encoder.patch")', build)
+        self.assertIn('prefix.resolve("granite-ctc-archives.sha256").readBytes()', build)
+        self.assertIn('cargo.environment("CARGO_TARGET_DIR", target.resolve(key))', build)
         self.assertIn("compileCpuProbe", build)
         self.assertIn("libostt_cpu_probe.so", build)
         self.assertIn("getauxval(AT_HWCAP)", probe)
@@ -1019,14 +1048,14 @@ class ReleaseConfigurationTest(unittest.TestCase):
                          "card_download_catalog", "card_transfer"):
             self.assertIn("@+id/" + required, by_id)
         self.assertIn("showPage", source)
-        self.assertIn("models_cancel_and_leave", source)
+        self.assertNotIn("models_cancel_and_leave", source)
         self.assertEqual("gone", by_id["@+id/txt_model_status"].attrib[android + "visibility"])
         self.assertEqual("gone", by_id["@+id/btn_model_retry"].attrib[android + "visibility"])
         self.assertIn("private void showModelStatus", source)
         self.assertIn('retryButton.setVisibility(failed ? View.VISIBLE : View.GONE)', source)
         self.assertIn("models_provenance_imported", source)
         self.assertIn("VerifiedModelProvenance.isVerified(", source)
-        self.assertIn("reloadModelNative(this)", source)
+        self.assertIn("reloadModel(this)", source)
 
     def test_custom_terms_are_bounded_private_with_model_gated_hints(self):
         manifest = (ROOT / "app/src/main/AndroidManifest.xml").read_text()
@@ -1114,7 +1143,7 @@ class ReleaseConfigurationTest(unittest.TestCase):
         # The user's own words are compiled first and unchanged; a request's words follow.
         self.assertIn('crate::custom_terms::compile_request_prompt(preferred_terms.as_deref(), request_terms)', engine)
         self.assertIn('own.and_then(compile_prompt)', (ROOT / 'src/custom_terms.rs').read_text())
-        self.assertIn('preferred_terms::apply_with_ranges(&text, terms, &protected)', cleanup)
+        self.assertIn('preferred_terms::apply_with_sound_alike(&text, terms, &protected, gate, &joins, &active)', cleanup)
         self.assertLess(engine.index('let (preferred_terms, corrections) = self.snapshot_cleanup_terms()'),
                         engine.index('pub(crate) fn transcribe_into'))
         self.assertIn('ProtectedText::new(text, &[])', native_corrections)

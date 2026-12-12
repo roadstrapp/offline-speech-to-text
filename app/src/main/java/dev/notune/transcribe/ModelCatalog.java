@@ -14,7 +14,10 @@ public final class ModelCatalog {
     static final String CANARY_FLASH_FILE = "canary-180m-flash-Q4_K_M.gguf";
     private static final long MIB = 1024L * 1024L;
     private static final String RUNTIME = "transcribe.cpp 0.5.2";
+    static final String WHISPER_TURBO_FILE = "whisper-large-v3-turbo-Q4_K_M.gguf";
     static final String GRANITE_5_FILE = "granite-speech-5.0-470m-turboctc-Q8_0.gguf";
+    /** Filename of the pinned Granite Speech 4.1 2B download. */
+    static final String GRANITE_4_1_2B_FILE = "granite-speech-4.1-2b-Q4_K_M.gguf";
     private static final LinkedHashSet<String> PARAKEET_V3_LANGUAGES =
             new LinkedHashSet<>(Arrays.asList(
                     "bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de",
@@ -34,14 +37,14 @@ public final class ModelCatalog {
     private static final LinkedHashSet<String> WHISPER_V3_FILES =
             new LinkedHashSet<>(Arrays.asList(
                     "whisper-large-v3-Q4_K_M.gguf",
-                    "whisper-large-v3-turbo-Q4_K_M.gguf"));
+                    WHISPER_TURBO_FILE));
     private static final LinkedHashSet<String> WHISPER_MULTILINGUAL_FILES =
             new LinkedHashSet<>(Arrays.asList(
                     "whisper-tiny-Q4_K_M.gguf", "whisper-base-Q4_K_M.gguf",
                     "whisper-small-Q4_K_M.gguf", "whisper-medium-Q4_K_M.gguf",
                     "whisper-large-Q4_K_M.gguf", "whisper-large-v2-Q4_K_M.gguf",
                     "whisper-large-v3-Q4_K_M.gguf",
-                    "whisper-large-v3-turbo-Q4_K_M.gguf"));
+                    WHISPER_TURBO_FILE));
     private static final LinkedHashSet<String> WHISPER_TRANSLATING_FILES =
             new LinkedHashSet<>(Arrays.asList(
                     "whisper-tiny-Q4_K_M.gguf", "whisper-base-Q4_K_M.gguf",
@@ -126,6 +129,26 @@ public final class ModelCatalog {
             false, ModelDescriptor.Capability.UNKNOWN);
 
     /**
+     * IBM Granite Speech 4.1 2B (Q4_K_M), a multilingual speech LLM. The pinned
+     * GGUF uses the dictionary during text cleanup. It handles six languages in Auto mode.
+     */
+    private static final ModelDescriptor GRANITE_4_1_2B = new ModelDescriptor(
+            "granite-speech-4-1-2b-q4-k-m-gguf", "Granite speech 4.1 2b · Q4", "Granite",
+            RUNTIME, GRANITE_4_1_2B_FILE, 1602904800L,
+            "3171de08a99315481f0eac1979cbc0684911631d59907b2fe1e189dbcdce135f",
+            "https://huggingface.co/handy-computer/granite-speech-4.1-2b-gguf/resolve/"
+                    + "8636dae5eebb011a3d9b56215944ed0925a0d035/" + GRANITE_4_1_2B_FILE + "?download=true",
+            "https://huggingface.co/handy-computer/granite-speech-4.1-2b-gguf",
+            "Apache-2.0", "https://www.apache.org/licenses/LICENSE-2.0",
+            Collections.singleton("arm64-v8a"), false, false,
+            new LinkedHashSet<>(Arrays.asList("en", "fr", "de", "es", "pt", "ja")),
+            ModelDescriptor.Capability.SUPPORTED, ModelDescriptor.Capability.SUPPORTED,
+            ModelDescriptor.Capability.UNSUPPORTED, ModelDescriptor.Capability.UNSUPPORTED,
+            Math.max(1024L * MIB, 1602904800L * 2L + 512L * MIB), 1602904800L + 64L * MIB,
+            ModelDescriptor.Provenance.EXACT_PINNED,
+            false, ModelDescriptor.Capability.UNKNOWN);
+
+    /**
      * Picks which of the user's languages is being spoken (VoxLingua107 ECAPA-TDNN, 107
      * languages). Auxiliary: downloaded on request, kept out of the speech-model list.
      */
@@ -170,7 +193,7 @@ public final class ModelCatalog {
         add(models, "GigaAM", "gigaam-v3-rnnt-gguf", "93cba3cdf21d66ca7a746718c849419c2946d6bb", "gigaam-v3-rnnt-Q4_K_M.gguf", 183246752L, "33b09558330ccfdc5c156e6d6b57c89759a0ac3b653bcdfcd5f1e13f20fc1e76");
         models.add(GRANITE_5);
         add(models, "Granite", "granite-4.0-1b-speech-gguf", "9f243e662e448e8bcc64c3b1195413e106002334", "granite-4.0-1b-speech-Q4_K_M.gguf", 1602904800L, "eacd9bc06063a3fdb6bf904a2a82c2646d504922c6e4e5eb1988d61e780884d1");
-        add(models, "Granite", "granite-speech-4.1-2b-gguf", "8636dae5eebb011a3d9b56215944ed0925a0d035", "granite-speech-4.1-2b-Q4_K_M.gguf", 1602904800L, "3171de08a99315481f0eac1979cbc0684911631d59907b2fe1e189dbcdce135f");
+        models.add(GRANITE_4_1_2B);
         add(models, "Granite", "granite-speech-4.1-2b-nar-gguf", "97fd42ae95532f13f119f78e048f46b5f5f1eee3", "granite-speech-4.1-2b-nar-Q4_K_M.gguf", 1560008832L, "68537a51d4d6d5a6be6e50f735a08af16646afba70fe8ab80dfe60ba7623325f");
         add(models, "Granite", "granite-speech-4.1-2b-plus-gguf", "fc98d5c650f77eaa6210f0d70aac73c3c567f38c", "granite-speech-4.1-2b-plus-Q4_K_M.gguf", 1489663424L, "5d52b6bb9bc2b504120448b4da61aeb383da3c1bcfe88b22c6ed667f2520206f");
         add(models, "MedASR", "medasr-gguf", "f17cb2ed8e1fe7943a3108b2fa43b289893b4427", "medasr-Q4_K_M.gguf", 83082432L, "b23b52db7e1e17a5a21c24f3b78add04e1055bbe026b7c7196324c34ab6f3e2f");
@@ -207,7 +230,7 @@ public final class ModelCatalog {
         add(models, "Whisper", "whisper-large-gguf", "3fd31d8c72ee5fd06ecc6b4a74f85a951c106173", "whisper-large-Q4_K_M.gguf", 996526048L, "7d7693afc06096de46f2a41309ac479909e131824e78dae4e205f35463aaec09");
         add(models, "Whisper", "whisper-large-v2-gguf", "86dd8fbcd7324624f86d826e7fc241f4922ee987", "whisper-large-v2-Q4_K_M.gguf", 996526080L, "76aa37b205abc1fb7a9e7aaf0655b8747995b81e6bb72c18f4b1acf59e222f79");
         add(models, "Whisper", "whisper-large-v3-gguf", "274ad1d1cf680b7ee53cc70f78461394cd3a344b", "whisper-large-v3-Q4_K_M.gguf", 997303008L, "6fe933811cec4cd3159debc46520ecd3aac6c7e322ece2ac61fcfdab184e1fe0");
-        add(models, "Whisper", "whisper-large-v3-turbo-gguf", "ceea6c8a94a21ab85be244d311e874a39344dbf5", "whisper-large-v3-turbo-Q4_K_M.gguf", 536069728L, "ecfe9b6beb4ab18fef49187cc968cc74b5168b94629c8830e2ca6b794c6e25ed");
+        add(models, "Whisper", "whisper-large-v3-turbo-gguf", "ceea6c8a94a21ab85be244d311e874a39344dbf5", WHISPER_TURBO_FILE, 536069728L, "ecfe9b6beb4ab18fef49187cc968cc74b5168b94629c8830e2ca6b794c6e25ed");
         DOWNLOADS = Collections.unmodifiableList(models);
     }
 
@@ -236,11 +259,11 @@ public final class ModelCatalog {
         java.util.Set<String> choices = new LinkedHashSet<>(Arrays.asList(
                 DefaultModelContract.FILE_NAME, "parakeet-tdt-0.6b-v3-Q8_0.gguf",
                 "parakeet-primeline-Q4_K_M.gguf", "parakeet-ultra-Q4_K_M.gguf",
-                CANARY_FLASH_FILE, "canary-1b-v2-Q4_K_M.gguf", GRANITE_5_FILE,
+                CANARY_FLASH_FILE, "canary-1b-v2-Q4_K_M.gguf", GRANITE_5_FILE, GRANITE_4_1_2B_FILE,
                 "whisper-tiny.en-Q4_K_M.gguf",
                 "whisper-tiny-Q4_K_M.gguf", "whisper-base-Q4_K_M.gguf",
                 "whisper-small-Q4_K_M.gguf", "whisper-medium-Q4_K_M.gguf",
-                "whisper-large-v3-turbo-Q4_K_M.gguf", "whisper-large-v3-Q4_K_M.gguf"));
+                WHISPER_TURBO_FILE, "whisper-large-v3-Q4_K_M.gguf"));
         List<ModelDescriptor> result = new ArrayList<>();
         for (ModelDescriptor model : DOWNLOADS) {
             if (choices.contains(model.fileName)) result.add(model);

@@ -57,6 +57,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
     private boolean fileAdmission;
     private boolean imeContinuity;
     private boolean soundAlikeProbe;
+    private boolean cleanupPreview;
     private boolean preferredTermsTiming;
     private int fileApiMinutes;
     private int callerAudioMinutes;
@@ -66,6 +67,9 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
     private boolean lengthSweep;
     private boolean callerAudioLateStart;
     private boolean biasingWords;
+    private boolean checkOrdinaryCase;
+    private boolean transcriptDiagnostics;
+    private boolean transcriptDiagnosticsUi;
     private static final class InjectedFixtureFailure extends Exception {}
 
     @Override
@@ -90,6 +94,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         fileApi = arguments != null && "true".equals(arguments.getString("file_api"));
         fileAdmission = arguments != null && "true".equals(arguments.getString("file_admission"));
         imeContinuity = arguments != null && "true".equals(arguments.getString("ime_continuity"));
+        cleanupPreview = arguments != null && "true".equals(arguments.getString("cleanup_preview"));
         soundAlikeProbe = arguments != null && "true".equals(arguments.getString("sound_alike_probe"));
         preferredTermsTiming = arguments != null && "true".equals(arguments.getString("preferred_terms_timing"));
         fileApiMinutes = 25;
@@ -111,11 +116,15 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         lengthSweep = arguments != null && "true".equals(arguments.getString("length_sweep"));
         callerAudioLateStart = arguments != null && "true".equals(arguments.getString("caller_audio_late_start"));
         biasingWords = arguments != null && "true".equals(arguments.getString("biasing_words"));
+        checkOrdinaryCase = arguments != null && "true".equals(arguments.getString("check_ordinary_case"));
+        transcriptDiagnostics = arguments != null && "true".equals(arguments.getString("transcript_diagnostics"));
+        transcriptDiagnosticsUi = arguments != null && "true".equals(arguments.getString("transcript_diagnostics_ui"));
         start();
     }
 
     @Override
     public void onStart() {
+        if (cleanupPreview) { CleanupPreviewDeviceTest.run(this); return; }
         if (soundAlikeProbe) { SoundAlikeDeviceTest.runProbe(this); return; }
         if (preferredTermsTiming) { SoundAlikeDeviceTest.runTiming(this); return; }
         if (imeContinuity) {
@@ -147,7 +156,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         }
         if (biasingWords) {
             Bundle result = new Bundle(); int code = Activity.RESULT_OK;
-            try { CallerAudioProviderDeviceTest.runBiasingWords(this); result.putBoolean("biasing_words", true); }
+            try { CallerAudioProviderDeviceTest.runBiasingWords(this, checkOrdinaryCase); result.putBoolean("biasing_words", true); }
             catch (Throwable error) { code = Activity.RESULT_CANCELED; result.putString("failure", error.toString()); }
             finish(code, result); return;
         }
@@ -159,6 +168,37 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             } catch (Throwable error) {
                 code = Activity.RESULT_CANCELED;
                 result.putString("failure", error.toString());
+            }
+            finish(code, result); return;
+        }
+        if (transcriptDiagnostics || transcriptDiagnosticsUi) {
+            Bundle result = new Bundle(); int code = Activity.RESULT_OK;
+            try {
+                if (transcriptDiagnostics) CallerAudioProviderDeviceTest.runTranscriptDiagnostics(this);
+                else testTranscriptDiagnosticsUi();
+                result.putBoolean(transcriptDiagnostics ? "transcript_diagnostics" : "transcript_diagnostics_ui", true);
+            } catch (Throwable error) {
+                code = Activity.RESULT_CANCELED;
+                String msg = error instanceof AssertionError ? error.getMessage() : null;
+                result.putString("failure", msg != null && msg.startsWith("td_") ? msg : error.getClass().getSimpleName());
+                if (transcriptDiagnosticsUi) {
+                    // The fixture uses only synthetic content. Never return exception messages or
+                    // runtime arguments; retain test source locations even for wrapped failures.
+                    StringBuilder location = new StringBuilder();
+                    Throwable failure = error;
+                    for (int depth = 0; depth < 4 && failure != null; depth++, failure = failure.getCause()) {
+                        if (depth != 0) location.append(" <- ");
+                        location.append(failure.getClass().getSimpleName());
+                        int frames = 0;
+                        for (StackTraceElement frame : failure.getStackTrace()) {
+                            if (frame.getClassName().startsWith("dev.notune.transcribe.") && frames++ < 4) {
+                                location.append(' ').append(frame.getClassName()).append('.')
+                                        .append(frame.getMethodName()).append(':').append(frame.getLineNumber());
+                            }
+                        }
+                    }
+                    result.putString("failure_location", location.toString());
+                }
             }
             finish(code, result); return;
         }
@@ -590,6 +630,185 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             else Files.deleteIfExists(lease.toPath());
             runSafelyOnMainSync(controls::refresh);
         }
+    }
+
+    private void testTranscriptDiagnosticsUi() throws Exception {
+        File dir = getTargetContext().getFilesDir();
+        if (!getTargetContext().getPackageName().equals("app.offlinespeechtotext.validation")
+                || TranscriptDiagnostics.captureToken(dir) != null
+                || TranscriptDiagnostics.snapshot(dir).length != 0) throw new AssertionError("td_ui_fixture");
+        java.lang.reflect.Field queueField = MainActivity.class.getDeclaredField("transcriptDiagnosticsIo");
+        queueField.setAccessible(true);
+        java.util.concurrent.ExecutorService queue = (java.util.concurrent.ExecutorService) queueField.get(null);
+        java.util.concurrent.atomic.AtomicReference<Intent> exportIntent = new java.util.concurrent.atomic.AtomicReference<>();
+        ActivityMonitor monitor = new ActivityMonitor() {
+            @Override public ActivityResult onStartActivity(Intent intent) {
+                if (!Intent.ACTION_CREATE_DOCUMENT.equals(intent.getAction())) return null;
+                exportIntent.set(intent);
+                return new ActivityResult(Activity.RESULT_CANCELED, null);
+            }
+        };
+        addMonitor(monitor);
+        Activity prior = null;
+        Throwable primary = null;
+        try {
+            launchMain();
+            java.lang.reflect.Field dlgF = MainActivity.class.getDeclaredField("transcriptDiagnosticsDialog"),
+                    banF = MainActivity.class.getDeclaredField("transcriptDiagnosticsBanner"),
+                    enF = MainActivity.class.getDeclaredField("transcriptDiagnosticsEnableButton"),
+                    stF = MainActivity.class.getDeclaredField("transcriptDiagnosticsStopButton");
+            for (java.lang.reflect.Field f : new java.lang.reflect.Field[] {dlgF, banF, enF, stF}) f.setAccessible(true);
+            View banner = (View) banF.get(current), enableBtn = (View) enF.get(current), stopBtn = (View) stF.get(current);
+            java.lang.reflect.Method clearFn = MainActivity.class.getDeclaredMethod("clearTranscriptDiagnostics"),
+                    saveFn = MainActivity.class.getDeclaredMethod("chooseTranscriptDiagnosticExportDestination");
+            clearFn.setAccessible(true); saveFn.setAccessible(true);
+            awaitTd(() -> uiTest(() -> banner.getVisibility() == View.GONE && enableBtn.isEnabled() && !stopBtn.isEnabled())
+                    && TranscriptDiagnostics.captureToken(dir) == null, "td_ui_init");
+            runSafelyOnMainSync(enableBtn::performClick);
+            androidx.appcompat.app.AlertDialog d1 = awaitTdDialog(dlgF, null, "td_ui_enable_dlg");
+            if (TranscriptDiagnostics.captureToken(dir) != null) throw new AssertionError("td_ui_bypass");
+            clickTd(d1, android.content.DialogInterface.BUTTON_NEGATIVE);
+            if (uiTest(() -> d1.isShowing() || banner.getVisibility() == View.VISIBLE)
+                    || TranscriptDiagnostics.captureToken(dir) != null) throw new AssertionError("td_ui_cancel");
+            runSafelyOnMainSync(enableBtn::performClick);
+            androidx.appcompat.app.AlertDialog d2 = awaitTdDialog(dlgF, d1, "td_ui_enable_dlg2");
+            clickTd(d2, android.content.DialogInterface.BUTTON_POSITIVE);
+            awaitTd(() -> uiTest(() -> banner.getVisibility() == View.VISIBLE && stopBtn.isEnabled() && !enableBtn.isEnabled())
+                    && TranscriptDiagnostics.captureToken(dir) != null, "td_ui_enable");
+            TranscriptDiagnostics.enqueue(dir, TranscriptDiagnostics.captureToken(dir), 1L, "fixture.bin", "en",
+                    0, 0, 0, 0, "Public test", "Public test", "Public test", "Public test", "Public test");
+            if (!TranscriptDiagnostics.awaitIdleForTest(5000) || TranscriptDiagnostics.snapshot(dir).length == 0)
+                throw new AssertionError("td_ui_seed");
+            runSafelyOnMainSync(stopBtn::performClick);
+            awaitTd(() -> uiTest(() -> banner.getVisibility() == View.GONE && !stopBtn.isEnabled() && enableBtn.isEnabled())
+                    && TranscriptDiagnostics.captureToken(dir) == null, "td_ui_stop");
+            if (TranscriptDiagnostics.snapshot(dir).length == 0) throw new AssertionError("td_ui_stop_cleared");
+            runSafelyOnMainSync(() -> invokeTd(saveFn));
+            androidx.appcompat.app.AlertDialog d3 = awaitTdDialog(dlgF, d2, "td_ui_export_dlg");
+            if (exportIntent.get() != null) throw new AssertionError("td_ui_export_bypass");
+            clickTd(d3, android.content.DialogInterface.BUTTON_NEGATIVE);
+            if (uiTest(d3::isShowing) || exportIntent.get() != null) throw new AssertionError("td_ui_export_cancel");
+            runSafelyOnMainSync(() -> invokeTd(saveFn));
+            androidx.appcompat.app.AlertDialog d4 = awaitTdDialog(dlgF, d3, "td_ui_export_dlg2");
+            clickTd(d4, android.content.DialogInterface.BUTTON_POSITIVE);
+            awaitTd(() -> exportIntent.get() != null, "td_ui_export_intent");
+            Intent sent = exportIntent.get();
+            if (!"text/plain".equals(sent.getType()) || !String.valueOf(sent.getStringExtra(Intent.EXTRA_TITLE))
+                    .startsWith("ostt-sensitive-transcript-diagnostics-")) throw new AssertionError("td_ui_export_meta");
+            runSafelyOnMainSync(() -> invokeTd(clearFn));
+            awaitTd(() -> TranscriptDiagnostics.snapshot(dir).length == 0, "td_ui_clear");
+            // Hold the process-wide control queue so a confirmed enable is pending at recreation.
+            java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+            queue.execute(() -> {
+                try { release.await(15, java.util.concurrent.TimeUnit.SECONDS); }
+                catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            });
+            try {
+                runSafelyOnMainSync(enableBtn::performClick);
+                androidx.appcompat.app.AlertDialog pending = awaitTdDialog(dlgF, d4, "td_ui_recreate_enable");
+                clickTd(pending, android.content.DialogInterface.BUTTON_POSITIVE);
+                prior = current;
+                closeCurrent();
+                launchMain();
+                View replacementEnable = (View) enF.get(current), replacementBanner = (View) banF.get(current);
+                if (uiTest(replacementEnable::isEnabled)) throw new AssertionError("td_ui_recreate_premature");
+                runSafelyOnMainSync(() -> invokeTd(clearFn));
+                release.countDown();
+                queue.submit(() -> {}).get(5, java.util.concurrent.TimeUnit.SECONDS);
+                awaitTd(() -> uiTest(() -> replacementBanner.getVisibility() == View.GONE
+                        && replacementEnable.isEnabled()) && TranscriptDiagnostics.captureToken(dir) == null,
+                        "td_ui_recreate_clear");
+            } finally { release.countDown(); }
+        } catch (Throwable t) {
+            primary = t;
+            throw t;
+        } finally {
+            Throwable cleanup = null;
+            boolean interrupted = false;
+            try {
+                removeMonitor(monitor);
+            } catch (Throwable t) {
+                cleanup = t;
+            }
+            try {
+                Activity closing = current;
+                closeCurrent();
+                awaitTdDestroyed(closing, "td_ui_close");
+                if (prior != closing) awaitTdDestroyed(prior, "td_ui_close_prior");
+            } catch (Throwable t) {
+                cleanup = recordCleanupError(cleanup, t);
+            }
+            try {
+                queue.submit(() -> {}).get(5, java.util.concurrent.TimeUnit.SECONDS);
+                waitForIdleSync();
+            } catch (Throwable t) {
+                if (t instanceof InterruptedException) interrupted = true;
+                cleanup = recordCleanupError(cleanup, t);
+            }
+            try {
+                TranscriptDiagnostics.stop(dir);
+            } catch (Throwable t) {
+                cleanup = recordCleanupError(cleanup, t);
+            } finally {
+                try {
+                    TranscriptDiagnostics.clear(dir);
+                } catch (Throwable t) {
+                    cleanup = recordCleanupError(cleanup, t);
+                }
+            }
+            if (interrupted) Thread.currentThread().interrupt();
+            if (cleanup != null) {
+                if (primary != null) {
+                    primary.addSuppressed(cleanup);
+                } else if (cleanup instanceof Error) {
+                    throw (Error) cleanup;
+                } else if (cleanup instanceof Exception) {
+                    throw (Exception) cleanup;
+                } else {
+                    throw new AssertionError("td_ui_cleanup", cleanup);
+                }
+            }
+        }
+    }
+
+    private void invokeTd(java.lang.reflect.Method m) { try { m.invoke(current); } catch (Exception e) { throw new AssertionError("td_ui_invoke"); } }
+    private boolean uiTest(java.util.function.BooleanSupplier p) { boolean[] r = new boolean[1]; runSafelyOnMainSync(() -> r[0] = p.getAsBoolean()); return r[0]; }
+    private void clickTd(androidx.appcompat.app.AlertDialog d, int w) {
+        int id = w == android.content.DialogInterface.BUTTON_POSITIVE ? android.R.id.button1
+                : w == android.content.DialogInterface.BUTTON_NEGATIVE ? android.R.id.button2
+                : w == android.content.DialogInterface.BUTTON_NEUTRAL ? android.R.id.button3 : 0;
+        if (id == 0) throw new AssertionError("td_ui_btn_id");
+        runSafelyOnMainSync(() -> {
+            View b = d.findViewById(id);
+            if (b == null || b.getVisibility() != View.VISIBLE || !b.isEnabled() || !b.performClick())
+                throw new AssertionError("td_ui_click");
+        });
+        waitForIdleSync();
+    }
+    private void awaitTd(java.util.concurrent.Callable<Boolean> ok, String code) throws Exception {
+        awaitTd(ok, 5000L, code);
+    }
+    private void awaitTd(java.util.concurrent.Callable<Boolean> ok, long timeoutMs, String code) throws Exception {
+        for (long end = SystemClock.uptimeMillis() + timeoutMs; SystemClock.uptimeMillis() < end; SystemClock.sleep(25)) {
+            if (Boolean.TRUE.equals(ok.call())) return; waitForIdleSync();
+        }
+        throw new AssertionError(code);
+    }
+    private void awaitTdDestroyed(Activity activity, String code) throws Exception {
+        if (activity != null) awaitTd(() -> uiTest(activity::isDestroyed), 12000L, code);
+    }
+    private static Throwable recordCleanupError(Throwable first, Throwable next) {
+        if (first == null) return next;
+        first.addSuppressed(next);
+        return first;
+    }
+    private androidx.appcompat.app.AlertDialog awaitTdDialog(java.lang.reflect.Field f, Object prev, String code) throws Exception {
+        androidx.appcompat.app.AlertDialog[] box = new androidx.appcompat.app.AlertDialog[1];
+        awaitTd(() -> uiTest(() -> {
+            try { Object v = f.get(current); if (v != prev && v instanceof androidx.appcompat.app.AlertDialog && ((androidx.appcompat.app.AlertDialog) v).isShowing()) box[0] = (androidx.appcompat.app.AlertDialog) v; } catch (IllegalAccessException ignored) {}
+            return box[0] != null;
+        }), code);
+        return box[0];
     }
 
     /** Thirty silent seconds before the first write; returns the reported first_input_ms. */

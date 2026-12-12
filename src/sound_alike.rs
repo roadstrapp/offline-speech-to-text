@@ -21,7 +21,7 @@ const MAX_BUDGET: usize = 3;
 pub(crate) struct Gate {
     pub(crate) single: bool,
     pub(crate) multi: bool,
-    /// Join only words that are themselves ordinary English words.
+    /// Join only ordinary English words, with at most one spelling edit.
     pub(crate) multi_common_only: bool,
 }
 
@@ -35,6 +35,14 @@ impl Gate {
 pub(crate) struct Candidate<'a> {
     pub(crate) range: Range<usize>,
     pub(crate) written: &'a str,
+    /// Spelling distance for multiword sound matches only.
+    pub(crate) joined_edits: usize,
+}
+
+impl<'a> Candidate<'a> {
+    pub(crate) fn new(range: Range<usize>, written: &'a str) -> Self {
+        Self { range, written, joined_edits: 0 }
+    }
 }
 
 /// One whitespace- or punctuation-delimited word whose letters all fold to
@@ -417,7 +425,7 @@ pub(crate) fn is_function_word(word: &str) -> bool {
 }
 
 /// Binary search of the sorted, folded common-word list (after its header).
-pub(crate) fn is_common_word(word: &str) -> bool {
+fn is_listed_word(word: &str) -> bool {
     let body = &COMMON_WORDS.as_bytes()[COMMON_WORDS_START..];
     let (mut low, mut high) = (0, body.len());
     while low < high {
@@ -431,6 +439,19 @@ pub(crate) fn is_common_word(word: &str) -> bool {
         }
     }
     false
+}
+
+/// A listed word or a regular inflection of one (plural, past tense, -ing).
+pub(crate) fn is_common_word(word: &str) -> bool {
+    if is_listed_word(word) {
+        return true;
+    }
+    let inflected = |suffix: &str| {
+        word.strip_suffix(suffix).is_some_and(|stem| {
+            stem.len() >= 3 && (is_listed_word(stem) || is_listed_word(&format!("{stem}e")))
+        })
+    };
+    inflected("s") || inflected("es") || inflected("ed") || inflected("ing")
 }
 
 struct Term<'a> {
@@ -497,8 +518,11 @@ impl<'a> Terms<'a> {
             // Short names and names with few consonant sounds collide with
             // too many ordinary words; acronyms are spelled, not spoken.
             let sounds = key_sounds(&key);
+            // A short listed word (Opus) still matches a heard word outside the
+            // English lexicon whose key is identical; see `match_single`.
             let distinct = words > 1 || sounds >= 3;
-            if folded.len() < 5 || all_caps(term) || !distinct {
+            let short_exact = words == 1 && folded.len() >= 4 && sounds >= 2;
+            if all_caps(term) || (folded.len() < 5 || !distinct) && !short_exact {
                 continue;
             }
             let index = terms.len();
@@ -599,9 +623,7 @@ fn scan<'a>(
                 break;
             }
             let range = list[first].stem.start..token.stem.end;
-            let next_join = joins.partition_point(|&join| join <= range.start);
-            if joins.get(next_join).is_some_and(|&join| join < range.end) || !allows(range.start, range.end)
-            {
+            if spans_join(joins, range.start, range.end) || !allows(range.start, range.end) {
                 break;
             }
             if index == first && gate.single {
@@ -613,7 +635,7 @@ fn scan<'a>(
                 out.extend(
                     single_matches[found.clone()]
                         .iter()
-                        .map(|&term| Candidate { range: range.clone(), written: terms.terms[term].written }),
+                        .map(|&term| Candidate::new(range.clone(), terms.terms[term].written)),
                 );
             }
             if !gate.multi {
@@ -651,6 +673,12 @@ fn scan<'a>(
             }
         }
     }
+}
+
+/// Does an independent recognition boundary fall inside the candidate?
+pub(crate) fn spans_join(joins: &[usize], start: usize, end: usize) -> bool {
+    let next = joins.partition_point(|&join| join <= start);
+    joins.get(next).is_some_and(|&join| join < end)
 }
 
 /// Adjacent tokens `first..=last` whose folded letters are joined.
@@ -703,6 +731,7 @@ fn match_single(folded: &str, terms: &Terms, scratch: &mut Scratch, found: &mut 
         let term = &terms.terms[index];
         if folded != term.folded
             && keys_match(heard_key, &term.key)
+            && (heard_key == term.key.as_slice() || key_sounds(&term.key) >= 3)
             && !*common.get_or_insert_with(|| is_common_word(folded))
         {
             found.push(index);
@@ -742,10 +771,11 @@ fn match_multi<'a>(
             key_window(letters, key, joined);
             keyed = true;
         }
-        if keys_match(key, &term.key)
-            && osa_with(joined.as_bytes(), term.folded.as_bytes(), rows) <= budget(term.folded.len())
-        {
-            out.push(Candidate { range: range.clone(), written: term.written });
+        if keys_match(key, &term.key) {
+            let joined_edits = osa_with(joined.as_bytes(), term.folded.as_bytes(), rows);
+            if joined_edits <= budget(term.folded.len()) {
+                out.push(Candidate { range: range.clone(), written: term.written, joined_edits });
+            }
         }
     };
     if bucketed {

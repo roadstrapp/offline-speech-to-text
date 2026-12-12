@@ -1,0 +1,309 @@
+package dev.notune.transcribe;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.ContextWrapper;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.ServiceInfo;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.os.SystemClock;
+import android.text.format.Formatter;
+
+import androidx.core.app.NotificationCompat;
+import androidx.core.content.ContextCompat;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
+
+/** A single explicit, user-visible transfer independent of the model picker. */
+public final class ModelDownloadService extends Service {
+    private static final String CHANNEL = "model_download";
+    private static final int NOTIFICATION_ID = 207;
+    private static final String START = "download.start";
+    private static final String CANCEL = "download.cancel";
+    private static final String EXTRA_TOKEN = "request_token";
+    private static final String PREFS = "model_download_request";
+    private static final String KEY_MODEL = "model";
+    private static final String KEY_ORIGIN = "origin";
+    private static final long MAX_DURATION_MS = 6 * 60 * 60 * 1000L;
+
+    // Main-thread ownership serializes activity taps, service commands and worker callbacks.
+    static final ModelDownloadLifecycle OWNER = new ModelDownloadLifecycle();
+    private static Request active;
+    private static Activation activation;
+    private static Consumer<String> activationObserver;
+
+    /** Keeps model load status separate from the completed transfer. */
+    static final class Activation extends ContextWrapper {
+        final String name;
+        String status = "Loading model...";
+        Activation(Context context, String name) {
+            super(context.getApplicationContext());
+            this.name = name;
+        }
+
+        // Rust calls this on the exact activation target; obsolete callbacks
+        // cannot overwrite a subsequent model selection's status.
+        public void onStatusUpdate(String status) {
+            new Handler(Looper.getMainLooper()).post(() -> {
+                if (activation != this) return;
+                this.status = status;
+                if (activationObserver != null) activationObserver.accept(status);
+            });
+        }
+    }
+
+    static void observeActivation(Consumer<String> observer) {
+        activationObserver = observer;
+        if (activation != null) observer.accept(activation.status);
+    }
+
+    static void detachActivation(Consumer<String> observer) {
+        if (activationObserver == observer) activationObserver = null;
+    }
+
+    static boolean hasActivation(String name) {
+        return activation != null && activation.name.equals(name);
+    }
+
+    static void clearActivation() { activation = null; }
+
+    private static final class Request {
+        final String token = UUID.randomUUID().toString();
+        final ModelDescriptor model;
+        final ModelDownloadTask.Listener listener;
+        final ModelDownloadTask.Handle handle = new ModelDownloadTask.Handle(new AtomicBoolean());
+        boolean started;
+
+        Request(ModelDescriptor model, ModelDownloadTask.Listener listener) {
+            this.model = model;
+            this.listener = listener;
+        }
+    }
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private Request owned;
+    private PowerManager.WakeLock wakeLock;
+    private long lastNotification;
+    private final Runnable durationLimit = this::interruptOwned;
+
+    static boolean request(Context context, ModelDescriptor model, String origin) {
+        if (!model.isVerifiedDownload() || model.auxiliary) return false;
+        Context app = context.getApplicationContext();
+        return OWNER.start(model.id, origin, listener -> {
+            SharedPreferences preferences = app.getSharedPreferences(PREFS, MODE_PRIVATE);
+            // A tiny durable marker restores an interrupted transfer's Retry action
+            // after process death. Only another explicit tap may resume the network.
+            if (!preferences.edit().putString(KEY_MODEL, model.id)
+                    .putString(KEY_ORIGIN, origin).commit()) {
+                throw new IllegalStateException("Cannot record download request");
+            }
+            Request request = new Request(model, listener);
+            active = request;
+            try {
+                Intent command = new Intent(app, ModelDownloadService.class)
+                        .setAction(START).putExtra(EXTRA_TOKEN, request.token);
+                ContextCompat.startForegroundService(app, command);
+                return request.handle;
+            } catch (RuntimeException error) {
+                active = null;
+                preferences.edit().clear().apply();
+                throw error;
+            }
+        });
+    }
+
+    /** The previous process may have been stopped by Android or the user. */
+    static void recoverInterrupted(Context context) {
+        if (active != null || OWNER.snapshot().state != ModelDownloadLifecycle.State.IDLE) return;
+        SharedPreferences preferences = context.getSharedPreferences(PREFS, MODE_PRIVATE);
+        ModelDescriptor model = ModelCatalog.findById(preferences.getString(KEY_MODEL, ""));
+        if (model == null || model.auxiliary || !model.isVerifiedDownload()) return;
+        File files = context.getFilesDir();
+        File installed = new File(new File(files, "models"), model.fileName);
+        try {
+            File marker = new File(files, "active_model");
+            if (VerifiedModelProvenance.isVerified(files, installed, model)
+                    && model.fileName.equals(new String(Files.readAllBytes(marker.toPath()),
+                            StandardCharsets.UTF_8).trim())) {
+                // Installation won the race with process death.
+                preferences.edit().clear().apply();
+                return;
+            }
+        } catch (IOException ignored) { }
+        String origin = preferences.getString(KEY_ORIGIN, "catalog");
+        // No automatic restart following an OS/user stop. Resume bytes are
+        // retained by ModelDownloadTask and revalidated on an explicit retry.
+        OWNER.restoreInterrupted(model.id, origin);
+    }
+
+    @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        Request request = active;
+        if (CANCEL.equals(intent == null ? null : intent.getAction())) {
+            if (request != null && request.token.equals(intent.getStringExtra(EXTRA_TOKEN))) {
+                request.handle.cancel();
+            }
+            if (request == null) stopSelfResult(startId);
+            return START_NOT_STICKY;
+        }
+        if (intent == null || !START.equals(intent.getAction()) || request == null
+                || !request.token.equals(intent.getStringExtra(EXTRA_TOKEN))) {
+            if (request == null) stopSelfResult(startId);
+            return START_NOT_STICKY;
+        }
+        if (request.started) return START_NOT_STICKY;
+        owned = request;
+        try {
+            NotificationManager manager = getSystemService(NotificationManager.class);
+            manager.createNotificationChannel(new NotificationChannel(CHANNEL,
+                    getString(R.string.models_download_notification_channel),
+                    NotificationManager.IMPORTANCE_LOW));
+            Notification notification = notification(request, 0L, 0L);
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(NOTIFICATION_ID, notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+            } else {
+                startForeground(NOTIFICATION_ID, notification);
+            }
+            PowerManager power = getSystemService(PowerManager.class);
+            wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,
+                    getPackageName() + ":model-download");
+            wakeLock.setReferenceCounted(false);
+            wakeLock.acquire(MAX_DURATION_MS);
+            main.postDelayed(durationLimit, MAX_DURATION_MS);
+            request.started = true;
+            ModelDownloadTask.start(getFilesDir(), request.model, new ModelDownloadTask.Listener() {
+                @Override public void onStarted(ModelDownloadTask.Handle handle) {
+                    // The cancellable handle was reserved before the service start.
+                }
+
+                @Override public void onProgress(long downloaded, long total) {
+                    request.listener.onProgress(downloaded, total);
+                    // Keep the UI snapshot current, but don't flood the system
+                    // notification service on high-throughput connections.
+                    long now = SystemClock.elapsedRealtime();
+                    if (downloaded == total || now - lastNotification >= 750L) {
+                        lastNotification = now;
+                        main.post(() -> {
+                            if (owned == request) getSystemService(NotificationManager.class)
+                                    .notify(NOTIFICATION_ID, notification(request, downloaded, total));
+                        });
+                    }
+                }
+
+                @Override public void onComplete(String installedName) {
+                    main.post(() -> finish(request, installedName, null));
+                }
+
+                @Override public void onFailure(String reason) {
+                    main.post(() -> finish(request, null, reason));
+                }
+            }, request.handle);
+        } catch (RuntimeException error) {
+            finish(request, null, getString(R.string.models_download_background_start_failed));
+        }
+        return START_NOT_STICKY;
+    }
+
+    private Notification notification(Request request, long downloaded, long total) {
+        Intent show = new Intent(this, ModelsActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent open = PendingIntent.getActivity(this, request.token.hashCode(), show,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        Intent cancel = new Intent(this, ModelDownloadService.class)
+                .setAction(CANCEL).putExtra(EXTRA_TOKEN, request.token);
+        PendingIntent stop = PendingIntent.getService(this, request.token.hashCode(), cancel,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        int percent = total > 0L ? (int) Math.min(100L, downloaded * 100L / total) : 0;
+        String progress = total <= 0L ? getString(R.string.models_downloading)
+                : percent == 100 ? getString(R.string.models_checking_installing)
+                : getString(R.string.models_downloading_progress, percent,
+                        Formatter.formatShortFileSize(this, downloaded),
+                        Formatter.formatShortFileSize(this, total));
+        return new NotificationCompat.Builder(this, CHANNEL)
+                .setSmallIcon(android.R.drawable.stat_sys_download)
+                .setContentTitle(ModelPresentation.shortName(request.model))
+                .setContentText(progress)
+                .setContentIntent(open)
+                .addAction(0, getString(R.string.models_cancel_download), stop)
+                .setProgress(100, percent, total <= 0L || percent == 100)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+                .build();
+    }
+
+    private void finish(Request request, String installed, String failure) {
+        if (active != request) return;
+        // Release the worker owner before its terminal UI callback permits retry.
+        active = null;
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().clear().apply();
+        owned = null;
+        finishForeground();
+        if (installed != null) {
+            // Loading belongs to the completed transfer even if the picker
+            // is stopped or destroyed. A reattached picker sees its status.
+            Activation load = new Activation(this, installed);
+            activation = load;
+            try {
+                NativeLibraries.load();
+                modelInstalledInBackgroundNative(load);
+            } catch (RuntimeException | LinkageError error) {
+                load.onStatusUpdate("Error: Unable to load installed model");
+            }
+            request.listener.onComplete(installed);
+            if (activationObserver != null) activationObserver.accept(load.status);
+        } else {
+            request.listener.onFailure(failure);
+        }
+    }
+
+    private void finishForeground() {
+        main.removeCallbacks(durationLimit);
+        if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+        wakeLock = null;
+        stopForeground(STOP_FOREGROUND_REMOVE);
+        stopSelf();
+    }
+
+    private void interruptOwned() {
+        if (owned != null) {
+            owned.handle.interrupt();
+            owned = null;
+        }
+        // The worker may still be unwinding a bounded HTTP read. It retains the
+        // lifecycle reservation until callback; never launch another worker now.
+        finishForeground();
+    }
+
+    @Override public void onTimeout(int startId, int fgsType) {
+        interruptOwned();
+    }
+
+    @Override public void onDestroy() {
+        if (owned != null) owned.handle.interrupt();
+        owned = null;
+        main.removeCallbacks(durationLimit);
+        if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+        wakeLock = null;
+        super.onDestroy();
+    }
+
+    @Override public IBinder onBind(Intent intent) { return null; }
+
+    private native void modelInstalledInBackgroundNative(Activation target);
+}

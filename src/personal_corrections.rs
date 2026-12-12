@@ -27,6 +27,115 @@ pub(crate) struct Rule {
     written: String,
 }
 
+/// A suggestion must never turn a user's intended spelling back into
+/// the exact error they corrected. Index only when a suggestion arrives.
+#[derive(Default)]
+pub(crate) struct ActiveRules<'a> {
+    rules: &'a [Rule],
+    index: std::cell::OnceCell<Directions<'a>>,
+}
+
+#[derive(Default)]
+struct Directions<'a> {
+    by_source: HashMap<&'a str, &'a str>,
+    context: HashMap<&'a str, Vec<Context<'a>>>,
+}
+
+struct Context<'a> {
+    prefix: &'a str,
+    suffix: &'a str,
+    expected: String,
+}
+
+impl<'a> Directions<'a> {
+    fn new(rules: &'a [Rule]) -> Self {
+        let mut index = Self::default();
+        for rule in rules {
+            let heard = rule.heard_folded.as_str();
+            index.by_source.insert(heard, &rule.written);
+            if !heard.contains(' ') {
+                continue;
+            }
+            // In "open Kotlin now => open Kotolin now", the proposed
+            // spelling can be just "Kotlin". Record both surrounding words.
+            let written = rule.written.to_lowercase();
+            let left: usize = heard.split_inclusive(' ').zip(written.split_inclusive(' '))
+                .take_while(|(a, b)| a == b && a.ends_with(' '))
+                .map(|(a, _)| a.len()).sum();
+            let right: usize = heard[left..].rsplit(' ').zip(written[left..].rsplit(' '))
+                .take_while(|(a, b)| a == b)
+                .map(|(a, _)| a.len() + 1).sum();
+            if left + right == 0 || left + right >= heard.len() || left + right >= written.len() {
+                continue;
+            }
+            let end = heard.len() - right;
+            index.context.entry(&heard[left..end]).or_default().push(Context {
+                prefix: &heard[..left],
+                suffix: &heard[end..],
+                expected: written[left..written.len() - right].to_owned(),
+            });
+        }
+        index
+    }
+}
+
+fn context_bytes(mut chars: impl Iterator<Item = char>, mut remaining: usize) -> Option<usize> {
+    let mut bytes = 0;
+    while remaining > 0 {
+        let ch = chars.next()?;
+        remaining = remaining.checked_sub(ch.to_lowercase().count())?;
+        bytes += ch.len_utf8();
+    }
+    Some(bytes)
+}
+
+impl<'a> ActiveRules<'a> {
+    pub(crate) fn new(rules: Option<&'a [Rule]>) -> Self {
+        Self { rules: rules.unwrap_or_default(), ..Default::default() }
+    }
+
+    pub(crate) fn reverses(
+        &self, text: &str, span: &std::ops::Range<usize>, after: &str,
+        literals: &std::cell::OnceCell<ProtectedText>,
+    ) -> bool {
+        if self.rules.is_empty() || &text[span.clone()] == after {
+            return false;
+        }
+        let index = self.index.get_or_init(|| Directions::new(self.rules));
+        let proposed = after.to_lowercase();
+        if index.by_source.get(proposed.as_str())
+            .is_some_and(|wanted| wanted.to_lowercase() == text[span.clone()].to_lowercase())
+        {
+            return true;
+        }
+        let Some(contexts) = index.context.get(proposed.as_str()) else { return false };
+        // Fold a bounded neighborhood once per proposal, even when many
+        // rules share the same spelling in different sentences.
+        let before = text[span.clone()].to_lowercase();
+        let start = text[..span.start].char_indices().rev().nth(MAX_SIDE_CHARS - 1)
+            .map_or(0, |(offset, _)| offset);
+        let end = text[span.end..].char_indices().nth(MAX_SIDE_CHARS)
+            .map_or(text.len(), |(offset, _)| span.end + offset);
+        let left = text[start..span.start].to_lowercase();
+        let right = text[span.end..end].to_lowercase();
+        contexts.iter().any(|context| {
+            if before != context.expected || !left.ends_with(context.prefix) || !right.starts_with(context.suffix) {
+                return false;
+            }
+            // Match folded lengths without splitting a lowercase expansion.
+            let prefix = context_bytes(text[..span.start].chars().rev(), context.prefix.chars().count());
+            let suffix = context_bytes(text[span.end..].chars(), context.suffix.chars().count());
+            let (Some(prefix), Some(suffix)) = (prefix, suffix) else { return false };
+            let start = span.start - prefix;
+            let end = span.end + suffix;
+            // A saved adjacent word may be part of the context. Quoted
+            // text and literals must still be ineligible for exact rules.
+            left_boundary(text, start) && right_boundary(text, end)
+                && literals.get_or_init(|| ProtectedText::new(text, &[])).allows(start, end)
+        })
+    }
+}
+
 pub(crate) fn load(files_dir: &Path) -> Option<Vec<Rule>> {
     if files_dir.join(DISABLED_FILE_NAME).is_file() {
         return None;
@@ -169,6 +278,11 @@ pub(crate) fn apply_with_joins(
     joins: &mut Vec<usize>,
 ) -> (String, Vec<std::ops::Range<usize>>) {
     let (result, protected, edits) = apply_recording(text, rules);
+    remap_joins(joins, &edits);
+    (result, protected)
+}
+
+fn remap_joins(joins: &mut Vec<usize>, edits: &[Edit]) {
     joins.retain_mut(|join| {
         let index = edits.partition_point(|edit| edit.input_end <= *join);
         if edits
@@ -182,7 +296,102 @@ pub(crate) fn apply_with_joins(
         }
         true
     });
-    (result, protected)
+}
+
+/// Apply exact rules on the unchanged recognition text, then insert only
+/// disjoint acoustic proposals. A proposal can neither erase nor create an
+/// exact-rule match. Both sets of written ranges are protected downstream.
+pub(crate) fn apply_with_acoustic(
+    text: String,
+    active: &ActiveRules<'_>,
+    joins: &mut Vec<usize>,
+    acoustic: &[crate::granite_acoustic::Edit],
+    terms: &[String],
+    after_corrections: impl FnOnce(&str),
+) -> (String, Vec<std::ops::Range<usize>>) {
+    let saved = crate::preferred_terms::exact_name_ranges(&text, terms);
+    let guard = ProtectedText::new(&text, &saved);
+    let mut eligible = Vec::new();
+    for edit in acoustic {
+        if edit.span.is_empty()
+            || !guard.allows(edit.span.start, edit.span.end)
+            || !terms.contains(&edit.term)
+        {
+            continue;
+        }
+        let Some(heard) = text.get(edit.span.clone()) else { continue };
+        if heard != edit.heard && heard.to_lowercase() != edit.heard.to_lowercase() {
+            continue;
+        }
+        let mut replacement = Cow::Borrowed(edit.term.as_str());
+        if edit.span.start == 0
+            && heard.chars().next().is_some_and(char::is_uppercase)
+            && edit.term.chars().any(char::is_lowercase)
+            && !edit.term.chars().any(char::is_uppercase)
+        {
+            let first = edit.term.chars().next().expect("nonempty term");
+            let (initial, remainder) = edit.term.split_at(first.len_utf8());
+            replacement = Cow::Owned(initial.to_uppercase() + remainder);
+        }
+        eligible.push((edit, replacement));
+    }
+    let (mut output, mut protected, exact) = match active.rules {
+        [] => (text, Vec::new(), Vec::new()),
+        rules => apply_recording(&text, rules),
+    };
+    remap_joins(joins, &exact);
+    after_corrections(&output);
+
+    // An exact write can quote a disjoint proposal or complete a saved
+    // phrase around it. Inspect these boundaries in the corrected text.
+    let corrected_guard = (!exact.is_empty() && !eligible.is_empty()).then(|| {
+        ProtectedText::new(&output, &crate::preferred_terms::exact_name_ranges(&output, terms))
+    });
+    let literals = std::cell::OnceCell::new();
+    let mut translated = Vec::new();
+    for (edit, replacement) in eligible {
+        let index = exact.partition_point(|exact| exact.input_end <= edit.span.start);
+        if exact.get(index).is_some_and(|exact| exact.input_start < edit.span.end) {
+            continue;
+        }
+        let span = if index == 0 {
+            edit.span.clone()
+        } else {
+            let before = &exact[index - 1];
+            edit.span.start - before.input_end + before.output_end
+                ..edit.span.end - before.input_end + before.output_end
+        };
+        if corrected_guard.as_ref().is_some_and(|guard| !guard.allows(span.start, span.end)) {
+            continue;
+        }
+        if !active.reverses(&output, &span, &replacement, &literals) {
+            translated.push((span, replacement));
+        }
+    }
+    translated.sort_unstable_by_key(|(span, _)| std::cmp::Reverse(span.start));
+    let mut cutoff = output.len();
+    for (span, replacement) in translated {
+        if span.end > cutoff {
+            continue;
+        }
+        cutoff = span.start;
+        let edit = Edit {
+            input_start: span.start,
+            input_end: span.end,
+            output_end: span.start + replacement.len(),
+        };
+        output.replace_range(span, &replacement);
+        remap_joins(joins, std::slice::from_ref(&edit));
+        for range in &mut protected {
+            if range.start >= edit.input_end {
+                range.start = range.start - edit.input_end + edit.output_end;
+                range.end = range.end - edit.input_end + edit.output_end;
+            }
+        }
+        protected.push(edit.input_start..edit.output_end);
+    }
+    protected.sort_unstable_by_key(|range| range.start);
+    (output, protected)
 }
 
 struct Edit {

@@ -1,29 +1,29 @@
 {
-  "release": "0.29.0",
+  "release": "0.33.0",
   "images": [
     {
       "screen": "installed-models",
       "image": "images/granite-installed-models.png",
       "caption": "Switch between installed speech models.",
-      "sha256": "862da0cf9b6b970fcc1e9eb6400e0b8badaca8f17ab57df8aee471966ebe7cdb"
+      "sha256": "86a4003cc3b749ef2586256981007b842a777f6cf6de3dbb56730aaef3828e02"
     },
     {
       "screen": "dictionary-words",
       "image": "images/preferred-words.png",
       "caption": "Save preferred spellings as you edit.",
-      "sha256": "8881444b2e0def889f352cc55453b98be941f4f05e1835cdffedaf395c52aadd"
+      "sha256": "ec707fa1e045b523d65ed1f9363fad90c37dab912e000fffb9d9f2d0156cf7e1"
     },
     {
       "screen": "personal-corrections",
       "image": "images/corrections-list.png",
       "caption": "Group recurring mishearings under one correct spelling.",
-      "sha256": "a98b9715cdb65f9ae7eb4fda8658105abf9a12ff1a8995fa584582cebf0e3c17"
+      "sha256": "2786412b87e0ec8cf5842538a6b6ab392457ecc0d1a22deb749e36059b0aa0d6"
     },
     {
       "screen": "personal-correction-editor",
       "image": "images/correction-editor.png",
       "caption": "Put each mishearing on its own line.",
-      "sha256": "f14e191c8b99b1c6b96b0d8df030018d94a12fc610937eed5d16188d98387237"
+      "sha256": "9252c8186210281031fca1330ad49d2b713115b328c26cd023994d5e13cef797"
     }
   ]
 }

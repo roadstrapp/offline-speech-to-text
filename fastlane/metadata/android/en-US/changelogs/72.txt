@@ -1,0 +1,3 @@
+Speech model downloads continue in the background. Leave the model screen or switch apps while the model downloads. Check progress or cancel in Speech models, or from the notification when notifications are enabled.
+
+Try AI cleanup under Settings → Advanced. The on-device English preview suggests removing hesitation words and adjusting punctuation. Compare the suggestion with your original before copying it. Other dictation results are unchanged.

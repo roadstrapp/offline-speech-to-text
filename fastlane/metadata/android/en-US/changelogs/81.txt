@@ -1,0 +1,1 @@
+Dictation streamed from other apps now resumes pause-aligned cutting after an initial buffered catch-up burst, while fast file writes under backpressure stay on model-sized windows. The recognition service also clears its active session slot before delivering results or errors so rapid follow-up requests avoid spurious busy rejections.

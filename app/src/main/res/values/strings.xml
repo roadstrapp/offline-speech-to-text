@@ -151,7 +151,7 @@
     <string name="model_desc_whisper_small">99 languages, compact; translates to English</string>
     <string name="model_desc_nemotron">40 languages incl. Chinese, Japanese, Korean, Arabic, Hindi; with punctuation</string>
     <string name="model_desc_parakeet_v3_q8">Higher-precision Q8 version of the default Parakeet model</string>
-    <string name="model_desc_whisper_turbo">99 languages, most accurate in this list; can\'t translate</string>
+    <string name="model_desc_whisper_turbo">%1$s · Try Base for faster dictation</string>
     <string name="model_desc_manual_unverified">Manual option · check compatibility and license before importing</string>
     <string name="model_desc_browse">Browse all transcribe.cpp models</string>
     <string name="model_desc_source">Open model source page</string>
@@ -194,18 +194,19 @@
     <string name="models_catalog_section">Other models</string>
     <string name="models_catalog_desc">Exact GGUF downloads supported by this app version. Filter by family; larger models need more memory and storage.</string>
     <string name="models_catalog_all">All families</string>
-    <string name="models_granite_guidance">%1$s · 7 languages, a little faster than Parakeet v3</string>
+    <string name="models_granite_2b_guidance">%1$s · 6 languages · applies your dictionary after transcription</string>
+    <string name="models_granite_guidance">%1$s · 7 languages · checks saved phrases against speech</string>
     <string name="models_canary_flash_guidance">%1$s · Choose a spoken language for transcription</string>
     <string name="models_catalog_meta">%1$s · %2$s · SHA-256 verified</string>
     <string name="models_catalog_guidance">%1$s · about %2$s RAM · %3$s</string>
     <string name="models_family_title">%1$s family</string>
     <string name="models_family_recommended">Largest comfortable fit in this family for this phone</string>
     <string name="models_family_parakeet">Fast CPU transcription. The recommended v3 model covers 25 European languages; primeLine is tuned for German at the same size and speed. Most other variants are English-only. No speech translation.</string>
-    <string name="models_family_whisper">Broad multilingual coverage, language detection, optional English translation, and personal-dictionary hints. Larger models trade speed and memory for accuracy.</string>
+    <string name="models_family_whisper">Whisper detects many languages and uses your preferred words as hints. For faster dictation, try Tiny or Base. Large v3 Turbo processes even a short note in a 30-second window. For translation to English, choose a multilingual model other than Turbo.</string>
     <string name="models_family_canary">Multilingual transcription and speech translation. Canary 1B v2 covers 25 European languages and follows the language you choose (English when none is set). Use the benchmark to compare speed on your device.</string>
     <string name="models_family_moonshine">Compact English models, including streaming variants. OSTT keeps each dictation continuous and inserts one final result after you stop.</string>
     <string name="models_family_gigaam">Russian-focused transcription with compact CTC and RNN-T variants.</string>
-    <string name="models_family_granite">Granite Speech 5 transcribes English, French, German, Spanish, Portuguese, Italian and Japanese without being told the language, a little faster than Parakeet v3 on phones. It leaves out filler words, cannot translate and does not use your preferred words while decoding. The older Granite 4 models are much larger.</string>
+    <string name="models_family_granite">Granite Speech 5 detects English, French, German, Spanish, Portuguese, Italian and Japanese. It also checks saved phrases against the audio in Auto and English. Granite 4.1 2B uses more memory and can take longer than the recording itself. Neither model translates speech.</string>
     <string name="models_family_medasr">Compact English medical-speech specialist. Prefer a general family for ordinary dictation.</string>
     <string name="models_family_nemotron">Streaming-oriented models; the multilingual variant supports language prompting. OSTT keeps each dictation continuous and inserts one final result after you stop.</string>
     <string name="models_family_specialist">Specialist model family. Language and feature support varies by model; review its source details before choosing it over the main recommendation.</string>
@@ -266,6 +267,8 @@
     <string name="custom_terms_hints_title">Preferred words</string>
     <string name="custom_terms_hint">One preferred word or phrase per line</string>
     <string name="custom_terms_support_whisper">Whisper uses the first words or phrases as recognition hints, then restores exact and close spellings after transcription. English words that sound like a listed word are also fixed.</string>
+    <string name="custom_terms_support_granite_5">In Auto or English, Granite Speech 5 checks phrases and mixed-case names such as GreenPark against the audio. If a name keeps coming out wrong, add the recognized spelling under Corrections.</string>
+    <string name="custom_terms_support_granite_2b">Granite 4.1 2B applies your dictionary after transcription. For a name it often mishears, save the spelling you see and the one you want under Corrections.</string>
     <string name="custom_terms_support_unavailable">Parakeet applies dictionary spellings after recognition. It fixes exact and close spellings and, in English, words or phrases of up to three words that sound like a listed word. This can join ordinary words into a listed name, so “tail scale” becomes Tailscale. Names with letters and digits support exact matching; symbol names and other recognition errors need an exact correction. Sound-alike fixes and English filler cleanup work best with English selected in model language settings.</string>
     <string name="custom_terms_support_unknown">All models restore exact and close spellings afterward and fix English words that sound like a listed word; Whisper also uses the first terms as recognition hints. A word you list exactly is never changed into another listed word.</string>
     <string name="custom_terms_count">%1$d/%2$d preferred terms</string>
@@ -280,7 +283,7 @@
     <string name="custom_terms_error_special">Whisper special-token syntax is not allowed.</string>
     <string name="custom_terms_error_control">Control characters are not allowed.</string>
     <string name="custom_terms_error_budget">The dictionary is too large to save.</string>
-    <string name="custom_terms_privacy">Stored only in this app. Terms are never added to diagnostic logs, and changing them does not reload the model.</string>
+    <string name="custom_terms_privacy">Stored only in this app. Your term list is never added to ordinary diagnostic logs or dumped into a separately consented transcript trace (only term counts are recorded there, though recognized or corrected speech can contain matching words), and changing terms does not reload the model.</string>
     <string name="personal_corrections_title">Advanced: exact corrections</string>
     <string name="personal_corrections_show">Show exact corrections</string>
     <string name="personal_corrections_hide">Hide exact corrections</string>
@@ -305,7 +308,7 @@
     <string name="personal_corrections_error_unsafe">Quotes and control characters are not allowed in correction rules.</string>
     <string name="personal_corrections_error_duplicate">Each heard phrase can appear only once.</string>
     <string name="personal_corrections_error_number">A correction must keep the same numeric characters in the same order.</string>
-    <string name="personal_corrections_privacy">Stored only in this app and snapshotted once per transcription. Rules and corrected text are never added to diagnostic logs.</string>
+    <string name="personal_corrections_privacy">Stored only in this app and snapshotted once per transcription. Rules and corrected text are never added to ordinary diagnostic logs. If you separately enable sensitive transcript diagnostics, your rule list is never dumped (only rule counts are recorded), but before-and-after corrected speech output can contain words produced by your rules.</string>
 
     <string name="section_benchmark">Benchmark</string>
     <string name="desc_benchmark">Measures how fast the active model transcribes on this device, using a built-in English test recording (11 s).</string>
@@ -341,10 +344,10 @@
     <string name="voice_help_body">How to use it\n• Open any app and tap the microphone on a supported keyboard/app. A small panel slides up, you speak, tap to stop, and the text is inserted. (Enable “Auto-stop after silence” in the settings to have it stop by itself.)\n\nWhich keyboards open the voice panel\n• Microsoft SwiftKey (not open source) and website voice search open the panel directly.\n• AnySoftKeyboard is the open-source way to get the panel: its mic key opens it as long as no voice keyboard is enabled on your system.\n\nOther open-source keyboards\n• HeliBoard, FlorisBoard, OpenBoard, Fossify Keyboard and Unexpected Keyboard don\'t open the panel: their mic key switches to the “Offline Speech to Text” keyboard instead. Enable it once under Setup → Voice keyboard, speak there, and use its keyboard-switch key to go back. FUTO Keyboard ships its own voice input.\n• Gboard only uses Google\'s own voice typing and can\'t use this app at all.\n\nIf SwiftKey\'s own voice typing opens instead\n• Settings → Rich input → turn off “Multi-modal voice typing”.\n• Then tap the mic again and pick “Offline Speech to Text”.\n\nIf Android asks which app to use\n• Choose “Offline Speech to Text” and tap “Always”.\n\nIf another app always opens instead\n• Open Settings → Apps → that app → “Open by default” → Clear defaults, then try again.</string>
 
     <string name="section_privacy_about">Privacy &amp; About</string>
-    <string name="privacy_about_body">Audio and transcription stay on this device. No transcription history is kept and no analytics is used. Network access begins only after you choose a model download or open a source link.</string>
+    <string name="privacy_about_body">Speech recognition runs on this device. Exported files can leave the device through the destination you choose. No transcription history is kept unless you separately enable 1-hour sensitive transcript diagnostics, and no analytics is used. Network access begins only after you choose a model download or open a source link.</string>
     <string name="setting_diagnostic_logging">Diagnostic logging</string>
-    <string name="setting_diagnostic_logging_desc">Off by default. When enabled, stores only app, model, capture/pause duration, inference duration, CPU-thread count, resource, error-code, lifecycle, keyboard, and notification metadata in private app storage, capped at 64 KiB for basic logging or 1 MiB while detailed troubleshooting is active. It never includes audio, recognized text, editor text, prompts, or dictionary content.</string>
-    <string name="diagnostic_log_export_desc">Save or share a read-only snapshot when troubleshooting. The export contains only the content-free metadata described above.</string>
+    <string name="setting_diagnostic_logging_desc">Off by default. When enabled, stores only app, model, capture/pause duration, inference duration, CPU-thread count, resource, error-code, lifecycle, keyboard, and notification metadata in private app storage, capped at 64 KiB for basic logging or 1 MiB while detailed troubleshooting is active. Ordinary diagnostic logging and detailed troubleshooting never include audio, recognized text, editor text, prompts, or dictionary content, and never enable the separate sensitive transcript diagnostics mode.</string>
+    <string name="diagnostic_log_export_desc">Save or share a read-only snapshot of ordinary diagnostic metadata when troubleshooting. This export is content-free and never includes the separate sensitive transcript trace.</string>
     <string name="diagnostic_log_save">Save file</string>
     <string name="diagnostic_log_share">Share</string>
     <string name="diagnostic_log_share_chooser">Share OSTT diagnostics</string>
@@ -363,6 +366,28 @@
     <string name="troubleshooting_enable_forever">Enable forever</string>
     <string name="troubleshooting_enable_day">Enable for 24 hours</string>
     <string name="troubleshooting_active">Detailed troubleshooting active</string>
+    <string name="transcript_diagnostics_section_title">Sensitive transcript diagnostics</string>
+    <string name="transcript_diagnostics_desc">Off by default and separate from ordinary diagnostic logs. Records spoken text for 1 hour only after separate confirmation. Never enabled by diagnostic logging or detailed troubleshooting.</string>
+    <string name="transcript_diagnostics_status_inactive">Status: inactive</string>
+    <string name="transcript_diagnostics_status_active">Status: ACTIVE — recording spoken text (max 1 hour)</string>
+    <string name="transcript_diagnostics_active_banner">Sensitive transcript diagnostics ACTIVE — recording spoken text from external caller-audio requests. Tap to manage or stop.</string>
+    <string name="transcript_diagnostics_enable_button">Enable sensitive transcript diagnostics (1 hour)</string>
+    <string name="transcript_diagnostics_stop_button">Stop transcript diagnostics</string>
+    <string name="transcript_diagnostics_save_button">Save sensitive transcript diagnostics</string>
+    <string name="transcript_diagnostics_clear_button">Clear transcript diagnostics</string>
+    <string name="transcript_diagnostics_enable_title">Warning: record sensitive spoken text?</string>
+    <string name="transcript_diagnostics_enable_message">• Active for 1 hour only (stops automatically after 1 hour, on reboot, or sooner if you tap Stop or Clear).\n• Records raw recognition text and text after each correction stage from external apps using OSTT caller-provided audio, plus model file basename and dictionary/correction term counts.\n• Recorded text can include sensitive or private speech.\n• Does not record audio, editor content, prompts, or full dictionary/correction lists (though corrected output can contain words produced by your rules).\n• Never uploads or transmits data automatically.\n• Stored separately in private app storage until you tap Clear or start a new transcript diagnostic session (which clears any prior transcript trace). If you later export a copy, that saved file can persist outside OSTT even after you clear the log here.\n\nUse only with non-sensitive test utterances.</string>
+    <string name="transcript_diagnostics_enable_confirm">Record spoken text (1 hour)</string>
+    <string name="transcript_diagnostics_enabled">Sensitive transcript diagnostics enabled for 1 hour</string>
+    <string name="transcript_diagnostics_stopped">Transcript diagnostics stopped. Retained trace stays until cleared.</string>
+    <string name="transcript_diagnostics_cleared">Transcript diagnostics stopped and deleted</string>
+    <string name="transcript_diagnostics_error">Could not update transcript diagnostics</string>
+    <string name="transcript_diagnostics_export_title">Warning: export sensitive transcript trace?</string>
+    <string name="transcript_diagnostics_export_message">This file contains raw and post-correction spoken text captured during sensitive transcript diagnostics, along with model basename and term counts.\n\nSaving creates a copy outside OSTT\'s private storage that can persist even after you clear the log in OSTT. The selected destination may upload or synchronize the file. Save only to a trusted location and share only with someone you trust.</string>
+    <string name="transcript_diagnostics_export_confirm">Save sensitive file</string>
+    <string name="transcript_diagnostics_saved">Sensitive transcript diagnostics saved</string>
+    <string name="transcript_diagnostics_empty">No transcript diagnostics to export</string>
+    <string name="transcript_diagnostics_export_error">Could not export transcript diagnostics</string>
     <string name="background_predecode_title">Prepare long dictation while recording</string>
     <string name="background_predecode_description">Experimental, off by default. For long voice-keyboard recordings with compatible non-Whisper models, decodes existing overlapping windows early. Never splits at a brief pause or inserts partial text. May increase heat while recording; shorter final waiting time is not guaranteed. Applies from the next recording.</string>
     <string name="source_link">Source</string>
@@ -410,4 +435,25 @@
     <string name="ime_dictation_title">Dictation in progress</string>
     <string name="ime_dictation_text">Keeps recording with the screen off. Stop to insert the text.</string>
     <string name="ime_dictation_stop">Stop</string>
+    <!-- Experimental on-device cleanup preview. -->
+    <string name="cleanup_preview_app_name">Offline Speech to Text Preview</string>
+    <string name="cleanup_preview_title">AI cleanup preview</string>
+    <string name="cleanup_preview_explanation">Try English text or dictation. Suggestions remove likely hesitation words and adjust punctuation; they do not correct general typos. Review suggestions before copying. The original and other dictation results stay unchanged.</string>
+    <string name="cleanup_preview_record">Dictate</string>
+    <string name="cleanup_preview_stop">Stop dictation</string>
+    <string name="cleanup_preview_listening">Listening locally…</string>
+    <string name="cleanup_preview_transcribing">Transcribing locally…</string>
+    <string name="cleanup_preview_record_error">Dictation unavailable. You can still enter text.</string>
+    <string name="cleanup_preview_input">Original text</string>
+    <string name="cleanup_preview_clean">Try cleanup</string>
+    <string name="cleanup_preview_output">Suggested text</string>
+    <string name="cleanup_preview_copy">Copy suggestion</string>
+    <string name="cleanup_preview_running">Cleaning locally…</string>
+    <string name="cleanup_preview_busy">Cleanup is still running. Try again shortly.</string>
+    <string name="cleanup_preview_error">Cleanup unavailable. Your original text is unchanged.</string>
+    <string name="cleanup_preview_too_long">Use at most %1$d characters for this experiment.</string>
+    <string name="cleanup_preview_elapsed">Completed in %1$d ms (including startup, if needed)</string>
+    <string name="cleanup_preview_asr">Unpunctuated input (Parakeet; turn off for Granite or Whisper)</string>
+    <string name="cleanup_preview_add_correction">Add correction to Dictionary</string>
+    <string name="cleanup_preview_copied">Suggestion copied</string>
 </resources>

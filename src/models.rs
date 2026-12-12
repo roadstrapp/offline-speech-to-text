@@ -1,7 +1,77 @@
 use crate::engine;
 use jni::objects::JObject;
 use jni::JNIEnv;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+// A later selection supersedes a deferred refresh. All load paths consult
+// the current active marker instead of retaining a stale descriptor.
+static RELOAD_GENERATION: AtomicU64 = AtomicU64::new(0);
+static PENDING_DOWNLOAD: AtomicU64 = AtomicU64::new(0);
+static DOWNLOAD_INVALIDATION: Mutex<()> = Mutex::new(());
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PendingDownloadRefresh {
+    Applied,
+    DeferredForSubtitles,
+    WaitingForModel,
+}
+
+impl PendingDownloadRefresh {
+    fn permits_new_capture(self) -> bool {
+        // Playback subtitles and microphone recording have always been
+        // independent. Keep both usable on the old engine until both end.
+        self != Self::WaitingForModel
+    }
+}
+
+/// Called either under an idle capture reservation or on a capture's claim /
+/// release boundary, never during a recording. Existing jobs retain their Arc.
+fn refresh_pending_download() -> PendingDownloadRefresh {
+    use PendingDownloadRefresh::*;
+    if PENDING_DOWNLOAD.load(Ordering::SeqCst) == 0 { return Applied; }
+    let Ok(_guard) = DOWNLOAD_INVALIDATION.try_lock() else { return WaitingForModel };
+    let pending = PENDING_DOWNLOAD.load(Ordering::SeqCst);
+    if pending == 0 { return Applied; }
+    if RELOAD_GENERATION.load(Ordering::SeqCst) != pending {
+        let _ = PENDING_DOWNLOAD.compare_exchange(pending, 0, Ordering::SeqCst, Ordering::SeqCst);
+        return Applied;
+    }
+    match crate::subtitle::with_inactive_subtitles(engine::try_reset) {
+        Some(true) => {
+            let _ = PENDING_DOWNLOAD.compare_exchange(pending, 0, Ordering::SeqCst, Ordering::SeqCst);
+            Applied
+        }
+        Some(false) => WaitingForModel,
+        None => DeferredForSubtitles,
+    }
+}
+
+/// Only the deferred worker/release boundary may treat a completed reset as
+/// applied; an ongoing subtitle session never clears the pending generation.
+pub(crate) fn try_apply_pending_download() -> bool {
+    refresh_pending_download() == PendingDownloadRefresh::Applied
+}
+
+/// For a new microphone session, allow legacy concurrency with subtitles,
+/// but do not pin an old in-flight engine load when subtitles are inactive.
+pub(crate) fn allow_capture_with_pending_download() -> bool {
+    refresh_pending_download().permits_new_capture()
+}
+
+#[cfg(test)]
+mod download_refresh_tests {
+    use super::PendingDownloadRefresh::*;
+
+    #[test]
+    fn pending_download_does_not_block_microphone_while_subtitles_are_active() {
+        assert!(DeferredForSubtitles.permits_new_capture());
+        assert_ne!(DeferredForSubtitles, Applied);
+        assert!(Applied.permits_new_capture());
+        assert!(!WaitingForModel.permits_new_capture());
+    }
+}
 
 /// Called after the user changes the model selection (or language hint):
 /// drops the current engine and reloads with the new selection, reporting
@@ -23,10 +93,58 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_ModelsActivity_reloadMo
         Ok(r) => r,
         Err(_) => return,
     };
+    let generation = RELOAD_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     std::thread::spawn(move || {
+        if RELOAD_GENERATION.load(Ordering::SeqCst) != generation { return; }
         engine::reset();
         let _ = engine::ensure_loaded_from_thread(&vm, &activity_ref);
     });
+}
+
+/// A model installed while another app is recording must not drop the live
+/// shared engine. Existing caller/file jobs retain their engine Arc, and the
+/// microphone owner and subtitle state guard non-pinned work.
+fn reload_downloaded_model(env: JNIEnv, target: JObject) {
+    let Ok(vm) = env.get_java_vm() else { return };
+    let Ok(target_ref) = env.new_global_ref(target) else { return };
+    let generation = RELOAD_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    PENDING_DOWNLOAD.store(generation, Ordering::SeqCst);
+    std::thread::spawn(move || {
+        loop {
+            if RELOAD_GENERATION.load(Ordering::SeqCst) != generation { return; }
+            if PENDING_DOWNLOAD.load(Ordering::SeqCst) == 0 ||
+                crate::voice_session::with_idle_capture(try_apply_pending_download) {
+                break;
+            }
+            if let Ok(mut env) = vm.attach_current_thread() {
+                if let Ok(status) = env.new_string("Waiting for recording or model load...") {
+                    let _ = env.call_method(target_ref.as_obj(), "onStatusUpdate",
+                        "(Ljava/lang/String;)V", &[(&status).into()]);
+                }
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        // A killed process will load the installed marker naturally on restart.
+        if RELOAD_GENERATION.load(Ordering::SeqCst) != generation { return; }
+        let _ = engine::ensure_loaded_from_thread(&Arc::new(vm), &target_ref);
+    });
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn Java_dev_notune_transcribe_ModelsActivity_reloadDownloadedModelNative(
+    env: JNIEnv,
+    activity: JObject,
+) {
+    reload_downloaded_model(env, activity);
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn Java_dev_notune_transcribe_ModelDownloadService_modelInstalledInBackgroundNative(
+    env: JNIEnv,
+    _service: JObject,
+    target: JObject,
+) {
+    reload_downloaded_model(env, target);
 }
 
 /// Read-only identity check; does not load, reset, or log model paths.

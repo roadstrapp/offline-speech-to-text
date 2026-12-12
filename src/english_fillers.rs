@@ -28,32 +28,62 @@ pub(crate) fn known_english_output(
             .unwrap_or(english_only_model)
 }
 
-/// English-leaning evidence for output whose language is unknown, not a language proof.
-/// Deliberately omits common look-alikes (`was`, `is`, `also`, `will`, `had`, `to`, ...).
+/// English words that are not everyday words of the other languages a multilingual
+/// model may transcribe (German `was`/`also`/`will`, Portuguese `do`, Spanish `has`
+/// and French `on` are left out on purpose). Contractions with an apostrophe count too.
 const ENGLISH_MARKERS: &[&str] = &[
-    "the", "and", "up", "that", "this", "with", "has", "not", "but",
-    "you", "your", "what", "which", "there", "their", "they", "would", "could", "should", "about",
-    "from", "some", "then", "when", "been", "because", "look", "know", "think",
-    "were", "going", "really", "right",
+    "the", "and", "up", "that", "this", "with", "have", "not", "but", "you", "your", "what",
+    "which", "there", "their", "they", "would", "could", "should", "about", "from", "some",
+    "then", "when", "been", "because", "look", "know", "think", "were", "going", "really",
+    "right", "i", "we", "it", "is", "are", "of", "to", "my", "our", "does", "just", "how",
+    "can", "if", "he", "she", "them", "his", "him", "its", "into", "than", "more", "out",
+    "let", "get", "got", "make", "need", "want", "these", "those", "who", "where", "why",
+    "here", "now", "okay", "be", "would",
 ];
 
-/// Whether the transcript itself is clearly English: at least two English-leaning marker words
-/// making up a quarter of its words. This is a fallback for unknown language, never an override of known non-English output.
+/// Everyday words of the other languages Granite Speech 5 and Parakeet v3 transcribe.
+/// One of them for every two English markers is already too much doubt.
+const OTHER_LANGUAGE_MARKERS: &[&str] = &[
+    "der", "die", "das", "und", "ist", "nicht", "ich", "ein", "eine", "mit", "auf", "für", "von",
+    "zu", "dem", "den", "sich", "auch", "wir", "sie", "aber", "oder", "wie", "wenn", "bei", "nach",
+    "noch", "durch", "über", "le", "la", "les", "des", "est", "une", "pas", "que", "qui", "je",
+    "nous", "vous", "dans", "pour", "sur", "avec", "el", "los", "las", "una", "por", "con", "para",
+    "pero", "como", "más", "não", "uma", "com", "mas", "são", "il", "della", "che", "sono", "per",
+    "gli", "anche", "di", "se", "em", "na", "os",
+];
+
+fn english_contraction(word: &str) -> bool {
+    word.is_ascii()
+        && ["n't", "'s", "'m", "'ve", "'ll", "'re", "'d"].iter().any(|end| word.ends_with(end))
+}
+
+/// Whether the transcript itself is clearly English: at least two English markers
+/// making up a fifth of its words, with other-language markers outnumbering at most
+/// half of them. This is a fallback for unknown language, never an override of known
+/// non-English output. Dictation is short, so the bar is evidence, not length.
 pub(crate) fn looks_english(text: &str) -> bool {
-    let (mut words, mut markers) = (0usize, 0usize);
-    for word in text
-        .split(|character: char| !(character.is_alphabetic() || character == '\''))
-        .filter(|word| !word.is_empty())
-    {
+    let (mut words, mut english, mut other) = (0usize, 0usize, 0usize);
+    let mut sentence_start = true;
+    for raw in text.split_whitespace() {
+        let word = raw.trim_matches(|c: char| !(c.is_alphabetic() || c == '\''));
+        let starts_sentence = std::mem::replace(
+            &mut sentence_start,
+            raw.ends_with(['.', '?', '!']),
+        );
+        if word.is_empty() {
+            continue;
+        }
         words += 1;
-        if ENGLISH_MARKERS
-            .iter()
-            .any(|marker| word.eq_ignore_ascii_case(marker))
-        {
-            markers += 1;
+        let lower = word.to_lowercase();
+        // A capitalised word inside a sentence may be a name ("The Who"), not prose.
+        let name_like = !starts_sentence && word != "I" && word.chars().next().is_some_and(char::is_uppercase);
+        if !name_like && (english_contraction(&lower) || ENGLISH_MARKERS.contains(&lower.as_str())) {
+            english += 1;
+        } else if OTHER_LANGUAGE_MARKERS.contains(&lower.as_str()) {
+            other += 1;
         }
     }
-    markers >= 2 && markers * 4 >= words
+    english >= 2 && english * 5 >= words && other * 2 <= english
 }
 
 #[cfg(test)]
@@ -428,7 +458,12 @@ mod tests {
             "And he also has some kind of training for flow state for the masses. Uh look it up and tell me what it is."
         ));
         assert!(looks_english("Uh look it up"));
-        assert!(!looks_english("I uh think so"));
+        assert!(looks_english("I uh think so"));
+        assert!(looks_english("Work on these issues um, to the full workflow you will present"));
+        assert!(!looks_english("Wir treffen uns um acht Uhr und gehen um den See"));
+        assert!(!looks_english("O resultado do projeto foi muito bom para um cliente do banco"));
+        assert!(!looks_english("Tú has hecho lo que te pedí y no me lo has dicho"));
+        assert!(!looks_english("Ich will das nicht, also gehen wir um den See"));
         assert!(!looks_english("Um den Tisch herum, und das ist es"));
         assert!(!looks_english("Je pense que c'est um très bien, merci"));
         assert!(!looks_english("Hallo, heute ist es schön. Uh, das ist gut."));

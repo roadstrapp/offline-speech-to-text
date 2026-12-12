@@ -8,6 +8,7 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <!-- keyboard dictation keeps the CPU awake while the screen is off -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
@@ -31,7 +32,7 @@
     <application
         android:name=".App"
         android:allowBackup="false"
-        android:label="@string/app_name"
+        android:label="${appLabel}"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:theme="@style/AppTheme"
@@ -40,7 +41,7 @@
         <!-- Main Activity -->
         <activity
             android:name=".MainActivity"
-            android:label="@string/app_name"
+            android:label="${appLabel}"
             android:configChanges="orientation|keyboardHidden|screenSize"
             android:launchMode="singleTask"
             android:exported="true">
@@ -49,6 +50,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".CleanupPreviewActivity"
+            android:configChanges="orientation|keyboardHidden|screenSize"
+            android:label="@string/cleanup_preview_title"
+            android:exported="false"
+            android:enabled="${cleanupPreviewEnabled}" />
 
         <!-- Speech model management -->
         <activity
@@ -163,6 +171,12 @@
             android:stopWithTask="false"
             android:exported="false" />
 
+        <service
+            android:name=".ModelDownloadService"
+            android:foregroundServiceType="dataSync"
+            android:stopWithTask="false"
+            android:exported="false" />
+
         <!-- Live Subtitles Service -->
         <service
             android:name=".LiveSubtitleService"
@@ -223,6 +237,13 @@
                 android:name="android.view.im"
                 android:resource="@xml/method" />
         </service>
+
+        <!-- Read-only: lets the app that just got a recognition error ask why (reason only,
+             never text or audio, own failures only; docs/android-integration.md). -->
+        <provider
+            android:name=".FailureReasonProvider"
+            android:authorities="${applicationId}.failure"
+            android:exported="true" />
 
         <provider
             android:name="androidx.core.content.FileProvider"
