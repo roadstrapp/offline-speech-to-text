@@ -47,4 +47,5 @@
     <string name="ostt_retry_model">Проверить модель</string>
     <string name="ostt_change_language">Изменить язык</string>
     <string name="ostt_copy_failed">Не удалось скопировать. Выделите часть текста и попробуйте ещё раз.</string>
+    <string name="ostt_dictation_busy">Сначала завершите текущую диктовку.</string>
 </resources>

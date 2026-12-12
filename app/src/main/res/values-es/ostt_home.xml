@@ -45,4 +45,5 @@
     <string name="ostt_retry_model">Comprobar modelo</string>
     <string name="ostt_change_language">Cambiar idioma</string>
     <string name="ostt_copy_failed">No se pudo copiar. Selecciona parte del texto y vuelve a intentarlo.</string>
+    <string name="ostt_dictation_busy">Termina primero el dictado en curso.</string>
 </resources>

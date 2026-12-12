@@ -103,4 +103,5 @@
         <item name="android:focusable">true</item>
     </style>
     <string name="ostt_copy_failed">Could not copy. Select part of the text and try again.</string>
+    <string name="ostt_dictation_busy">Finish the current dictation first.</string>
 </resources>

@@ -745,7 +745,9 @@ public class ModelsActivity extends AppCompatActivity {
         });
     }
 
-    private void changeComparison(boolean left) {
+    private androidx.appcompat.app.AlertDialog changeComparison(boolean left) {
+        Bundle route = current();
+        int columnId = left ? R.id.models_left : R.id.models_right;
         String key = left ? ARGUMENT : RIGHT_ID;
         String exclude = current().getString(left ? RIGHT_ID : ARGUMENT);
         List<ModelDescriptor> choices = new ArrayList<>();
@@ -757,15 +759,19 @@ public class ModelsActivity extends AppCompatActivity {
                 labels.add(pair(ModelPresentation.shortName(candidate), size(candidate)));
             }
         }
-        ModelDescriptor selected = catalogModel(current().getString(key));
-        new MaterialAlertDialogBuilder(this)
+        ModelDescriptor selected = catalogModel(route.getString(key));
+        return new MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.ostt_compare)
                 .setSingleChoiceItems(labels.toArray(new String[0]), choices.indexOf(selected),
                         (dialog, index) -> {
                             dialog.dismiss();
-                            current().putString(key, choices.get(index).id);
+                            // A transfer can replace the comparison while the chooser is open.
+                            if (isFinishing() || isDestroyed() || current() != route || page != PAGE_COMPARE
+                                    || findViewById(columnId) == null) return;
+                            route.putString(key, choices.get(index).id);
                             renderPage();
-                            findViewById(left ? R.id.models_left : R.id.models_right).requestFocus();
+                            View column = findViewById(columnId);
+                            if (column != null) column.requestFocus();
                         })
                 .setNegativeButton(android.R.string.cancel, null).show();
     }
@@ -1591,11 +1597,10 @@ public class ModelsActivity extends AppCompatActivity {
     }
 
     private void reloadModel(ModelsActivity activity) {
-        ModelDownloadService.clearActivation();
-        reloadModelNative(activity);
+        reloadModelNative(ModelDownloadService.beginActivation(activity, ""));
     }
 
-    private native void reloadModelNative(ModelsActivity activity);
+    private native void reloadModelNative(ModelDownloadService.Activation activation);
 
     private native void reloadDownloadedModelNative();
 }

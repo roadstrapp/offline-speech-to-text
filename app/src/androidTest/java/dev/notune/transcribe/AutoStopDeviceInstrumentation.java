@@ -1078,7 +1078,18 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             Files.write(staged.toPath(), new byte[]{1, 2, 3});
             Files.write(validator.toPath(), new byte[]{4});
             runSafelyOnMainSync(() -> {
+                ((androidx.activity.ComponentActivity) current).getOnBackPressedDispatcher().onBackPressed();
+                check(current.findViewById(R.id.models_compare).performClick(), "compare unavailable during download");
+                androidx.appcompat.app.AlertDialog chooser;
+                try {
+                    java.lang.reflect.Method change = ModelsActivity.class.getDeclaredMethod("changeComparison", boolean.class);
+                    change.setAccessible(true);
+                    chooser = (androidx.appcompat.app.AlertDialog) change.invoke(current, true);
+                } catch (Exception error) { throw new AssertionError(error); }
                 fakeDownload.getAndSet(null).onFailure("Synthetic interruption");
+                check(current.findViewById(R.id.models_left) == null, "comparison not replaced by transfer failure");
+                chooser.getListView().performItemClick(null, 0, 0);
+                check(!chooser.isShowing(), "stale comparison stayed open");
                 ModelDownloadLifecycle.Snapshot failure = downloadOwner[0].snapshot();
                 check(failure.state == ModelDownloadLifecycle.State.FAILED, "missing interruption");
                 check(current.findViewById(R.id.models_primary).isShown(), "missing resume action");
@@ -1107,6 +1118,50 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         finish(code, result);
     }
 
+    /** Exercise real JNI ownership without activating a microphone or returning any audio. */
+    private void testPanelOwnership(MainActivity home) throws Exception {
+        java.lang.reflect.Method init = RecognizeActivity.class.getDeclaredMethod("initNative", RecognizeActivity.class);
+        java.lang.reflect.Method cleanup = RecognizeActivity.class.getDeclaredMethod("cleanupNative");
+        init.setAccessible(true);
+        cleanup.setAccessible(true);
+        runSafelyOnMainSync(() -> {
+            class Panel extends RecognizeActivity {
+                @Override public File getFilesDir() { return home.getFilesDir(); }
+                @Override public android.content.res.AssetManager getAssets() { return home.getAssets(); }
+                @Override public void onStatusUpdate(String message) { }
+            }
+            Panel first = new Panel();
+            Panel other = new Panel();
+            try {
+                check((Boolean) init.invoke(first, first), "first panel did not acquire its session");
+                check(!(Boolean) init.invoke(other, other), "second panel took the first session");
+                cleanup.invoke(other);
+                check(!(Boolean) init.invoke(other, other), "foreign cleanup removed an active session");
+                cleanup.invoke(first);
+                check((Boolean) init.invoke(other, other), "finished panel kept the session");
+                cleanup.invoke(other);
+            } catch (Exception failure) { throw new AssertionError(failure); }
+        });
+    }
+
+    private void testHomeActivation(MainActivity home) {
+        runSafelyOnMainSync(() -> {
+            ModelDownloadService.Activation old = ModelDownloadService.beginActivation(home, "previous");
+            ModelDownloadService.Activation replacement = ModelDownloadService.beginActivation(home, "new");
+            check(!home.findViewById(R.id.home_mic).isEnabled(), "microphone enabled while loading");
+            replacement.onStatusUpdate("Error: synthetic missing language");
+            old.onStatusUpdate("Ready");
+        });
+        waitForIdleSync();
+        runSafelyOnMainSync(() -> {
+            check(home.getString(R.string.ostt_retry_model).contentEquals(
+                    ((android.widget.TextView)home.findViewById(R.id.home_mic_label)).getText()),
+                    "old model overwrote current failure");
+            check(!home.findViewById(R.id.btn_subs_start).isEnabled(), "failed switch enabled subtitles");
+            ModelDownloadService.clearActivation();
+        });
+    }
+
     private void testRedesignUi() {
         Bundle result = new Bundle();
         int code = Activity.RESULT_OK;
@@ -1128,6 +1183,9 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             launchMain();
             MainActivity home = (MainActivity) current;
             dictionaryLauncher = home;
+            testPanelOwnership(home);
+            testHomeActivation(home);
+            result.putBoolean("panel_and_home_ownership", true);
             runSafelyOnMainSync(() -> {
                 check(current.findViewById(R.id.btn_models).isShown(), "installed model action hidden");
                 check(current.findViewById(R.id.home_mic).isShown(), "one-tap dictation hidden");

@@ -1,6 +1,6 @@
 use std::sync::Mutex;
 
-use jni::objects::{JClass, JObject};
+use jni::objects::JObject;
 use jni::JNIEnv;
 use once_cell::sync::Lazy;
 
@@ -11,13 +11,17 @@ static RECOG_STATE: Lazy<Mutex<Option<VoiceSessionState>>> = Lazy::new(|| Mutex:
 #[no_mangle]
 pub unsafe extern "system" fn Java_dev_notune_transcribe_RecognizeActivity_initNative(
     env: JNIEnv,
-    _class: JClass,
+    _caller: JObject,
     activity: JObject,
-) {
-    let state = voice_session::init_session(env, activity, voice_session::OWNER_ACTIVITY);
-    if let Some(mut old) = RECOG_STATE.lock().unwrap().replace(state) {
-        voice_session::cleanup_session(&mut old);
+) -> jni::sys::jboolean {
+    // Home and the public recognizer may be visible in different windows.
+    // Reject a second panel without taking the first panel's microphone or result.
+    let mut guard = RECOG_STATE.lock().unwrap();
+    if guard.is_some() {
+        return jni::sys::JNI_FALSE;
     }
+    *guard = Some(voice_session::init_session(env, activity, voice_session::OWNER_ACTIVITY));
+    jni::sys::JNI_TRUE
 }
 
 #[no_mangle]
@@ -39,12 +43,14 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_RecognizeActivity_clean
 #[no_mangle]
 pub unsafe extern "system" fn Java_dev_notune_transcribe_RecognizeActivity_startRecording(
     env: JNIEnv,
-    _class: JClass,
+    caller: JObject,
     auto_stop: jni::sys::jboolean,
     trailing_pause_ms: jni::sys::jint,
 ) {
     let mut guard = RECOG_STATE.lock().unwrap();
-    if let Some(state) = guard.as_mut() {
+    if let Some(state) = guard.as_mut().filter(|s| {
+        env.is_same_object(&s.target_ref, &caller).unwrap_or(false)
+    }) {
         voice_session::start_recording(env, state, auto_stop != 0, trailing_pause_ms);
     }
 }
@@ -52,10 +58,12 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_RecognizeActivity_start
 #[no_mangle]
 pub unsafe extern "system" fn Java_dev_notune_transcribe_RecognizeActivity_stopRecording(
     env: JNIEnv,
-    _class: JClass,
+    caller: JObject,
 ) {
     let mut guard = RECOG_STATE.lock().unwrap();
-    if let Some(state) = guard.as_mut() {
+    if let Some(state) = guard.as_mut().filter(|s| {
+        env.is_same_object(&s.target_ref, &caller).unwrap_or(false)
+    }) {
         voice_session::stop_recording(env, state);
     }
 }
@@ -63,10 +71,12 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_RecognizeActivity_stopR
 #[no_mangle]
 pub unsafe extern "system" fn Java_dev_notune_transcribe_RecognizeActivity_cancelRecording(
     env: JNIEnv,
-    _class: JClass,
+    caller: JObject,
 ) {
     let mut guard = RECOG_STATE.lock().unwrap();
-    if let Some(state) = guard.as_mut() {
+    if let Some(state) = guard.as_mut().filter(|s| {
+        env.is_same_object(&s.target_ref, &caller).unwrap_or(false)
+    }) {
         crate::voice_session::cancel_recording(env, state);
     }
 }

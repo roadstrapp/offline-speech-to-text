@@ -465,7 +465,7 @@ class ReleaseConfigurationTest(unittest.TestCase):
         self.assertIn("if (!homeAvailable)", helper)
         self.assertIn("return;", helper)
         self.assertLess(helper.index("if (!homeAvailable)"),
-                        helper.index("initNative(this);"))
+                        helper.index('initNative(ModelDownloadService.beginActivation(this, ""));'))
         self.assertGreaterEqual(main.count("maybeStartNativeModelLoad();"), 2)
         self.assertIn("statusText.setText(R.string.status_model_required)", main)
         self.assertIn("benchButton.setEnabled(false)", main)

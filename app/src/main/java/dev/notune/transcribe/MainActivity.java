@@ -113,7 +113,7 @@ public class MainActivity extends AppCompatActivity {
             });
         }
     };
-    private boolean nativeInitRequested;
+    private final java.util.function.Consumer<String> homeActivation = this::onStatusUpdate;
     private TroubleshootingControls troubleshootingControls;
     private TextView transcriptDiagnosticsBanner;
     private TextView transcriptDiagnosticsStatus;
@@ -529,7 +529,6 @@ public class MainActivity extends AppCompatActivity {
         updateImeStatus();
         updateImeRecoveryStatus();
         updateHomeModelSummary();
-        if (nativeLoadStatus.startsWith("Error")) nativeInitRequested = false;
         maybeStartNativeModelLoad();
         updateVoiceInputStatus();
         if (ModelDownloadService.OWNER.isRunning()) ModelDownloadService.OWNER.attach(homeDownload);
@@ -540,6 +539,7 @@ public class MainActivity extends AppCompatActivity {
     protected void onPause() {
         transcriptRefreshAllowed = false;
         ModelDownloadService.OWNER.detach(homeDownload);
+        ModelDownloadService.detachActivation(homeActivation);
         stopTranscriptDiagnosticsRefresh();
         dismissTranscriptDiagnosticsDialog();
         if (troubleshootingControls != null) troubleshootingControls.pause();
@@ -548,19 +548,18 @@ public class MainActivity extends AppCompatActivity {
 
     private void maybeStartNativeModelLoad() {
         if (!homeAvailable) {
-            nativeInitRequested = false;
+            ModelDownloadService.clearActivation();
             nativeLoadStatus = "Waiting";
             statusText.setText(R.string.status_model_required);
             startSubsButton.setEnabled(false);
             benchButton.setEnabled(false);
             return;
         }
-        boolean ready = nativeLoadStatus.startsWith("Ready");
-        benchButton.setEnabled(ready);
-        startSubsButton.setEnabled(ready);
-        if (!nativeInitRequested) {
-            nativeInitRequested = true;
-            initNative(this);
+        // A switch in Models or in the background owns its own load. Observe that exact
+        // request even when this activity last saw a different model report Ready.
+        ModelDownloadService.observeActivation(homeActivation);
+        if (!ModelDownloadService.hasCurrentActivation()) {
+            initNative(ModelDownloadService.beginActivation(this, ""));
         }
     }
 
@@ -1410,10 +1409,9 @@ public class MainActivity extends AppCompatActivity {
             statusText.setText(nativeLoadStatus);
             updateVoiceInputStatus();
             // "Ready" may carry a suffix, e.g. "Ready (this model can't translate)".
-            if (nativeLoadStatus.startsWith("Ready")) {
-                startSubsButton.setEnabled(true);
-                benchButton.setEnabled(true);
-            }
+            boolean ready = homeAvailable && nativeLoadStatus.startsWith("Ready");
+            startSubsButton.setEnabled(ready);
+            benchButton.setEnabled(ready);
         });
     }
 
@@ -1435,7 +1433,7 @@ public class MainActivity extends AppCompatActivity {
         super.onDestroy();
     }
 
-    private native void initNative(MainActivity activity);
+    private native void initNative(ModelDownloadService.Activation activation);
 
     private native void benchmarkNative(MainActivity activity, float[] samples, int length);
 

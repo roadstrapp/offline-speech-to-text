@@ -80,6 +80,13 @@ public final class ModelDownloadService extends Service {
         return activation != null && activation.name.equals(name);
     }
 
+    static Activation beginActivation(Context context, String name) {
+        activation = new Activation(context, name);
+        if (activationObserver != null) activationObserver.accept(activation.status);
+        return activation;
+    }
+
+    static boolean hasCurrentActivation() { return activation != null; }
     static void clearActivation() { activation = null; }
 
     private static final class Request {
@@ -277,8 +284,7 @@ public final class ModelDownloadService extends Service {
         if (installed != null) {
             // Loading belongs to the completed transfer even if the picker
             // is stopped or destroyed. A reattached picker sees its status.
-            Activation load = new Activation(this, installed);
-            activation = load;
+            Activation load = beginActivation(this, installed);
             try {
                 NativeLibraries.load();
                 modelInstalledInBackgroundNative(load);
@@ -286,7 +292,6 @@ public final class ModelDownloadService extends Service {
                 load.onStatusUpdate("Error: Unable to load installed model");
             }
             request.listener.onComplete(installed);
-            if (activationObserver != null) activationObserver.accept(load.status);
         } else {
             request.listener.onFailure(failure);
         }
