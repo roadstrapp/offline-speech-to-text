@@ -568,13 +568,11 @@ pub(crate) struct Spotter {
 pub(crate) struct ModelFile {
     #[cfg(feature = "granite-ctc-emissions")]
     file: std::fs::File,
-    #[cfg(feature = "granite-ctc-emissions")]
-    identity: Identity,
+    pub(crate) identity: Identity,
 }
 
-#[cfg(feature = "granite-ctc-emissions")]
-#[derive(PartialEq, Eq)]
-struct Identity {
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Identity {
     device: u64,
     inode: u64,
     len: u64,
@@ -582,8 +580,11 @@ struct Identity {
     changed: (i64, i64),
 }
 
-#[cfg(feature = "granite-ctc-emissions")]
 impl Identity {
+    pub(crate) fn matches(&self, path: &std::path::Path) -> bool {
+        std::fs::metadata(path).is_ok_and(|info| Self::new(info) == *self)
+    }
+
     fn new(info: std::fs::Metadata) -> Self {
         use std::os::unix::fs::MetadataExt;
         Self {
@@ -598,23 +599,16 @@ impl Identity {
 
 impl ModelFile {
     pub(crate) fn snapshot(path: &std::path::Path) -> Option<Self> {
-        #[cfg(feature = "granite-ctc-emissions")]
-        {
-            let file = std::fs::File::open(path).ok()?;
-            let metadata = file.metadata().ok()?;
-            if !metadata.is_file() {
-                return None;
-            }
-            Some(Self {
-                file,
-                identity: Identity::new(metadata),
-            })
+        let file = std::fs::File::open(path).ok()?;
+        let metadata = file.metadata().ok()?;
+        if !metadata.is_file() {
+            return None;
         }
-        #[cfg(not(feature = "granite-ctc-emissions"))]
-        {
-            let _ = path;
-            None
-        }
+        Some(Self {
+            #[cfg(feature = "granite-ctc-emissions")]
+            file,
+            identity: Identity::new(metadata),
+        })
     }
 
     #[cfg(feature = "granite-ctc-emissions")]
@@ -647,9 +641,7 @@ impl Spotter {
     pub(crate) fn bound_to_model(source: Option<ModelFile>, path: &std::path::Path) -> Self {
         #[cfg(feature = "granite-ctc-emissions")]
         {
-            let source = source.filter(|source| {
-                std::fs::metadata(path).is_ok_and(|info| Identity::new(info) == source.identity)
-            });
+            let source = source.filter(|source| source.identity.matches(path));
             Self {
                 source: std::cell::RefCell::new(source),
                 ..Default::default()

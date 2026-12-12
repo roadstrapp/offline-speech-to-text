@@ -245,9 +245,60 @@ impl LanguageDetector {
 
 const CANARY_FLASH_LANGUAGE_REQUIRED: &str = "Choose a supported language for Canary 180M Flash in Speech models.";
 
+/// A download or import can replace a GGUF under the same name. Require a
+/// stable file identity across the original load and the new open.
+struct ModelSource {
+    path: PathBuf,
+    identity: Option<crate::granite_acoustic::Identity>,
+}
+
+impl ModelSource {
+    fn after_load(path: &Path, file: Option<&crate::granite_acoustic::ModelFile>) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            identity: file.filter(|f| f.identity.matches(path)).map(|f| f.identity.clone()),
+        }
+    }
+
+    fn matches(&self, path: &Path, file: Option<&crate::granite_acoustic::ModelFile>) -> bool {
+        self.path == path && file.is_some_and(|f| {
+            self.identity.as_ref() == Some(&f.identity) && f.identity.matches(path)
+        })
+    }
+}
+
+/// Only immutable weights can survive a settings change. A new session, language
+/// detector, decoder settings and acoustic spotter are built on every reload.
+struct SpeechModel {
+    source: ModelSource,
+    weights: transcribe_cpp::Model,
+}
+
+impl SpeechModel {
+    fn open(
+        path: &Path,
+        file: Option<&crate::granite_acoustic::ModelFile>,
+        previous: Option<Self>,
+    ) -> Result<Self, String> {
+        // Drop mismatched weights before allocating a different model.
+        if let Some(model) = previous.filter(|old| old.source.matches(path, file)) {
+            return Ok(model);
+        }
+        let weights = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            transcribe_cpp::Model::load_with(path, &model_load_options())
+        }))
+        .map_err(|_| "model loader rejected this file".to_string())?
+        .map_err(|e| e.to_string())?;
+        Ok(Self {
+            source: ModelSource::after_load(path, file),
+            weights,
+        })
+    }
+}
+
 /// A loaded transcribe.cpp session plus the options applied to every run.
 pub struct Engine {
-    model_path: PathBuf,
+    speech_model: SpeechModel,
     generation: u64,
     threads: i32,
     diagnostic_family: i32,
@@ -293,16 +344,14 @@ impl Engine {
         translate: bool,
         threads: i32,
         files_dir: PathBuf,
+        previous: Option<SpeechModel>,
     ) -> Result<Engine, String> {
         if !model_path.is_file() {
             return Err(format!("model file not found: {}", model_path.display()));
         }
         let acoustic_model = crate::granite_acoustic::ModelFile::snapshot(model_path);
-        let model = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            transcribe_cpp::Model::load_with(model_path, &model_load_options())
-        }))
-        .map_err(|_| "model loader rejected this file".to_string())?
-        .map_err(|e| e.to_string())?;
+        let speech_model = SpeechModel::open(model_path, acoustic_model.as_ref(), previous)?;
+        let model = &speech_model.weights;
         // Translation is gated on the model's capabilities: models without it
         // (e.g. Parakeet) silently keep transcribing, so the setting can stay
         // on while switching models.
@@ -435,7 +484,6 @@ impl Engine {
         } else { None };
         ACTIVE_THREADS.store(threads, Ordering::Relaxed);
         Ok(Engine {
-            model_path: model_path.to_path_buf(),
             generation: NEXT_ENGINE_GENERATION.fetch_add(1, Ordering::Relaxed),
             threads,
             diagnostic_family: match model.arch().as_str() {
@@ -447,6 +495,7 @@ impl Engine {
                 "granite_speech5_ctc" | "granite_speech" | "granite_speech_nar" => 6,
                 _ => 0,
             },
+            speech_model,
             session,
             language,
             requires_language,
@@ -605,7 +654,7 @@ impl Engine {
 
     /// Filename basename of this engine's actually loaded model, without any directory path.
     pub(crate) fn loaded_model_basename(&self) -> String {
-        model_filename_basename(&self.model_path)
+        model_filename_basename(&self.speech_model.source.path)
     }
 
     pub(crate) fn diagnostic_family(&self) -> i32 {
@@ -917,18 +966,15 @@ static GLOBAL_ENGINE: Lazy<Mutex<Option<Arc<Mutex<Engine>>>>> = Lazy::new(|| Mut
 
 /// Loading coordination state + condvar for waiters.
 static LOAD_STATE: Lazy<(Mutex<LoadState>, Condvar)> =
-    Lazy::new(|| (Mutex::new(LoadState::Idle), Condvar::new()));
+    Lazy::new(|| (Mutex::new(LoadState::Idle(None)), Condvar::new()));
 
-#[derive(Debug, Clone, PartialEq)]
 enum LoadState {
-    /// No load in progress
-    Idle,
+    /// A manual reset hands off at most one model to the next load.
+    Idle(Option<SpeechModel>),
     /// A thread is currently loading the model
     Loading,
     /// Loading completed successfully
     Done,
-    /// Loading failed
-    Failed(String),
 }
 
 pub fn get_engine() -> Option<Arc<Mutex<Engine>>> {
@@ -972,7 +1018,7 @@ pub fn transcribe_shared(engine: &Arc<Mutex<Engine>>, samples: Vec<f32>) -> Resu
 pub fn loaded_model_path() -> Option<PathBuf> {
     let engine = get_engine()?;
     let guard = engine.try_lock().ok()?;
-    Some(guard.model_path.clone())
+    Some(guard.speech_model.source.path.clone())
 }
 
 /// Content-free, read-only qualification identity; never blocks inference or logs settings.
@@ -1004,25 +1050,31 @@ pub fn is_engine_loaded() -> bool {
 pub fn reset() {
     let (lock, cvar) = &*LOAD_STATE;
     let mut state = lock.lock().unwrap();
-    while *state == LoadState::Loading {
+    while matches!(*state, LoadState::Loading) {
         state = cvar.wait(state).unwrap();
     }
-    *GLOBAL_ENGINE.lock().unwrap() = None;
+    let old = GLOBAL_ENGINE.lock().unwrap().take();
+    // Never take a model from a pinned job or a poisoned session. An active
+    // transcription can keep using its own engine to completion.
+    let previous = old
+        .and_then(|engine| Arc::try_unwrap(engine).ok())
+        .and_then(|engine| engine.into_inner().ok())
+        .map(|engine| engine.speech_model);
     ACTIVE_THREADS.store(0, Ordering::Relaxed);
-    *state = LoadState::Idle;
+    *state = LoadState::Idle(previous);
 }
 
 /// Non-blocking invalidation for background model installation. The caller
 /// holds the capture-idle reservation; don't hold it while a native load finishes.
 pub(crate) fn try_reset() -> bool {
     let Ok(mut state) = LOAD_STATE.0.try_lock() else { return false };
-    if *state == LoadState::Loading {
+    if matches!(*state, LoadState::Loading) {
         return false;
     }
     let Ok(mut engine) = GLOBAL_ENGINE.try_lock() else { return false };
     *engine = None;
     ACTIVE_THREADS.store(0, Ordering::Relaxed);
-    *state = LoadState::Idle;
+    *state = LoadState::Idle(None);
     true
 }
 
@@ -1087,11 +1139,11 @@ pub fn ensure_loaded_from_thread(
         return Ok(());
     }
 
-    match &*state {
+    match &mut *state {
         LoadState::Loading => {
             // Another thread is loading — wait for it
             notify("Waiting for model...");
-            while *state == LoadState::Loading {
+            while matches!(*state, LoadState::Loading) {
                 state = cvar.wait(state).unwrap();
             }
             drop(state);
@@ -1109,13 +1161,13 @@ pub fn ensure_loaded_from_thread(
             notify("Ready");
             Ok(())
         }
-        LoadState::Idle | LoadState::Failed(_) => {
-            // We take ownership of loading (retry on previous failure)
+        LoadState::Idle(previous) => {
+            let previous = previous.take();
             *state = LoadState::Loading;
             drop(state);
 
             let result = if let Ok(mut env) = jvm.attach_current_thread() {
-                do_load(&mut env, target_ref.as_obj())
+                do_load(&mut env, target_ref.as_obj(), previous)
             } else {
                 Err("Failed to attach JNI thread".to_string())
             };
@@ -1123,7 +1175,7 @@ pub fn ensure_loaded_from_thread(
             let mut state = lock.lock().unwrap();
             match &result {
                 Ok(()) => *state = LoadState::Done,
-                Err(msg) => *state = LoadState::Failed(msg.clone()),
+                Err(_) => *state = LoadState::Idle(None),
             }
             cvar.notify_all();
             result
@@ -1216,7 +1268,11 @@ fn open_detector(files_dir: &Path, languages: &[String], threads: i32) -> Result
 
 /// Performs the model load: the selected imported GGUF if any (falling back
 /// to the bundled model on failure), otherwise the bundled model.
-fn do_load(env: &mut JNIEnv, context: &JObject) -> Result<(), String> {
+fn do_load(
+    env: &mut JNIEnv,
+    context: &JObject,
+    mut previous: Option<SpeechModel>,
+) -> Result<(), String> {
     let files_dir = assets::files_dir(env, context).map_err(|e| {
         let msg = format!("Failed to resolve filesDir: {}", e);
         notify_status(env, context, &format!("Error: {}", msg));
@@ -1245,6 +1301,7 @@ fn do_load(env: &mut JNIEnv, context: &JObject) -> Result<(), String> {
             translate,
             threads,
             files_dir.clone(),
+            previous.take(),
         ) {
             Ok(engine) => {
                 let status = engine.ready_status;
@@ -1284,7 +1341,7 @@ fn do_load(env: &mut JNIEnv, context: &JObject) -> Result<(), String> {
 
     notify_status(env, context, "Loading model...");
 
-    match Engine::load(&path, language, &allowed_languages, translate, threads, files_dir) {
+    match Engine::load(&path, language, &allowed_languages, translate, threads, files_dir, previous) {
         Ok(engine) => {
             let status = engine.ready_status;
             install_engine(engine);
@@ -1338,6 +1395,47 @@ fn effective_run_language(
 mod tests {
     use super::{balanced_thread_count, effective_run_language, resolve_translation, TranscriptionJob};
     use transcribe_cpp::Task;
+
+    #[test]
+    fn only_a_stable_selected_model_can_reuse_weights() {
+        use super::ModelSource;
+        use crate::granite_acoustic::ModelFile;
+        use std::{fs, time::SystemTime};
+
+        let dir = std::env::temp_dir().join(format!(
+            "speech-reload-{}-{}",
+            std::process::id(),
+            SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("selected.gguf");
+        let alias = dir.join("other.gguf");
+        fs::write(&path, b"old").unwrap();
+        fs::hard_link(&path, &alias).unwrap();
+        let file = ModelFile::snapshot(&path);
+        let source = ModelSource::after_load(&path, file.as_ref());
+        assert!(source.matches(&path, ModelFile::snapshot(&path).as_ref()));
+        assert!(!source.matches(&alias, ModelFile::snapshot(&alias).as_ref()));
+        assert!(!source.matches(&path, None));
+        assert!(!ModelSource::after_load(&path, None).matches(&path, file.as_ref()));
+
+        // Atomic replacement, even with the same length and an open old handle.
+        let staged = dir.join("staged.gguf");
+        fs::write(&staged, b"new").unwrap();
+        fs::rename(staged, &path).unwrap();
+        let replaced = ModelFile::snapshot(&path);
+        assert!(!source.matches(&path, replaced.as_ref()));
+        assert!(!source.matches(&path, file.as_ref()));
+        let raced = ModelSource::after_load(&path, file.as_ref());
+        assert!(!raced.matches(&path, replaced.as_ref()));
+
+        // In-place edits change the metadata even if the inode is unchanged.
+        let source = ModelSource::after_load(&path, replaced.as_ref());
+        fs::write(&path, b"edit").unwrap();
+        assert!(!source.matches(&path, ModelFile::snapshot(&path).as_ref()));
+        fs::remove_dir_all(dir).unwrap();
+        assert!(!source.matches(&path, replaced.as_ref()));
+    }
 
     #[test]
     fn translation_contract_matches_whisper_canary_parakeet_and_granite() {

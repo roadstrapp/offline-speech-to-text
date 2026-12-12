@@ -151,3 +151,203 @@
 
      if (const transcribe_status st = transcribe::load_common::load_weights(
              loader.path(), gguf_data, m->ctx_meta, m->plan, params, "whisper", m->weight_storage);
+--- a/ggml/src/ggml-cpu/repack.cpp
++++ b/ggml/src/ggml-cpu/repack.cpp
+@@ -3019,21 +3019,27 @@
+
+ } // extern "C"
+
+-static block_q8_0x4 make_block_q8_0x4(block_q8_0 * in, unsigned int blck_size_interleave) {
+-    block_q8_0x4 out;
+-
++// Keep the interleave width constant so Android can inline each short copy.
++// Read one block per source row directly into its final packed position.
++template <int width, int rows, class Output, class Input>
++static void interleave_quants(Output & out, const Input * in, size_t stride) {
++    static_assert(width == 4 || width == 8);
++    static_assert(sizeof(in->qs) % width == 0);
++    static_assert(sizeof(out.qs) == rows * sizeof(in->qs));
++    for (size_t offset = 0; offset < sizeof(in->qs); offset += width) {
++        for (int row = 0; row < rows; ++row) {
++            memcpy(out.qs + offset * rows + row * width, in[row * stride].qs + offset, width);
++        }
++    }
++}
++
++template <int width>
++static void make_block_q8_0x4(block_q8_0x4 & out, const block_q8_0 * in, size_t stride) {
+     for (int i = 0; i < 4; i++) {
+-        out.d[i] = in[i].d;
+-    }
+-
+-    const int end = QK8_0 * 4 / blck_size_interleave;
+-    for (int i = 0; i < end; ++i) {
+-        int src_id     = i % 4;
+-        int src_offset = (i / 4) * blck_size_interleave;
+-        int dst_offset = i * blck_size_interleave;
+-        memcpy(&out.qs[dst_offset], &in[src_id].qs[src_offset], blck_size_interleave);
+-    }
+-    return out;
++        out.d[i] = in[i * stride].d;
++    }
++
++    interleave_quants<width, 4>(out, in, stride);
+ }
+
+ static block_q1_0x4 make_block_q1_0x4(block_q1_0 * in, unsigned int blck_size_interleave) {
+@@ -3174,30 +3180,17 @@
+     return out;
+ }
+
+-static block_q4_Kx8 make_block_q4_Kx8(block_q4_K * in, unsigned int blck_size_interleave) {
+-    block_q4_Kx8 out;
+-    //Delta(scale) and dmin values of the eight Q4_K structures are copied onto the output interleaved structure
++template <int width>
++static void make_block_q4_Kx8(block_q4_Kx8 & out, const block_q4_K * in, size_t stride) {
+     for (int i = 0; i < 8; i++) {
+-        out.d[i] = in[i].GGML_COMMON_AGGR_U.GGML_COMMON_AGGR_S.d;
++        out.d[i] = in[i * stride].GGML_COMMON_AGGR_U.GGML_COMMON_AGGR_S.d;
+     }
+
+     for (int i = 0; i < 8; i++) {
+-        out.dmin[i] = in[i].GGML_COMMON_AGGR_U.GGML_COMMON_AGGR_S.dmin;
+-    }
+-
+-    const int end = QK_K * 4 / blck_size_interleave;
+-
+-    // Interleave Q4_K quants by taking 8 bytes at a time
+-    for (int i = 0; i < end; ++i) {
+-        int src_id = i % 8;
+-        int src_offset = (i / 8) * blck_size_interleave;
+-        int dst_offset = i * blck_size_interleave;
+-
+-        // buffer large enough for the max interleave block size (8 bytes)
+-        uint64_t elems;
+-        memcpy(&elems, &in[src_id].qs[src_offset], blck_size_interleave);
+-        memcpy(&out.qs[dst_offset], &elems, blck_size_interleave);
+-    }
++        out.dmin[i] = in[i * stride].GGML_COMMON_AGGR_U.GGML_COMMON_AGGR_S.dmin;
++    }
++
++    interleave_quants<width, 8>(out, in, stride);
+
+     // The below logic is designed so as to unpack and rearrange scales and mins values in Q4_K
+     // Currently the Q4_K structure has 8 scales and 8 mins packed in 12 bytes ( 6 bits for each value)
+@@ -3208,8 +3201,8 @@
+
+     for (int i = 0; i < 4; i++) {
+         for (int j = 0; j < 8; j++) {
+-            s[j] = in[j].scales[i] & 63;
+-            m[j] = in[j].scales[i + 4] & 63;
++            s[j] = in[j * stride].scales[i] & 63;
++            m[j] = in[j * stride].scales[i + 4] & 63;
+         }
+
+         out.scales[i * 12]      = (s[0] & 63) + ((s[4] & 48) << 2);
+@@ -3229,8 +3222,8 @@
+
+     for (int i = 0; i < 4; i++) {
+         for (int j = 0; j < 8; j++) {
+-            s[j] = ((in[j].scales[i] & 192) >> 2) | (in[j].scales[i+8] & 15);
+-            m[j] = ((in[j].scales[i + 4] & 192) >> 2) | ((in[j].scales[i+8] & 240) >> 4);
++            s[j] = ((in[j * stride].scales[i] & 192) >> 2) | (in[j * stride].scales[i+8] & 15);
++            m[j] = ((in[j * stride].scales[i + 4] & 192) >> 2) | ((in[j * stride].scales[i+8] & 240) >> 4);
+         }
+
+         out.scales[i * 12 + 48] = (s[0] & 63) + ((s[4] & 48) << 2);
+@@ -3247,8 +3240,6 @@
+         out.scales[i * 12 + 59] = (s[7] & 15) + ((m[7] & 15) << 4);
+
+     }
+-
+-    return out;
+ }
+
+ static block_q4_Kx16 make_block_q4_Kx16(block_q4_K * in, unsigned int blck_size_interleave) {
+@@ -3569,14 +3560,14 @@
+     GGML_UNUSED(data_size);
+ }
+
+-static int repack_q4_K_to_q4_K_8_bl(struct ggml_tensor * t, int interleave_block, const void * GGML_RESTRICT data, size_t data_size) {
++template <int interleave_block>
++static int repack_q4_K_to_q4_K_8_bl(struct ggml_tensor * t, const void * GGML_RESTRICT data, size_t data_size) {
+     GGML_ASSERT(t->type == GGML_TYPE_Q4_K);
+     GGML_ASSERT(interleave_block == 8 || interleave_block == 4);
+     constexpr int nrows_interleaved = 8;
+
+     block_q4_Kx8 * dst = (block_q4_Kx8*)t->data;
+     const block_q4_K * src = (const block_q4_K*) data;
+-    block_q4_K dst_tmp[8];
+     int nrow = ggml_nrows(t);
+     int nblocks = t->ne[0] / QK_K;
+
+@@ -3588,10 +3579,7 @@
+
+     for (int b = 0; b < nrow; b += nrows_interleaved) {
+         for (int64_t x = 0; x < nblocks; x++) {
+-            for (int i  = 0; i < nrows_interleaved; i++ ) {
+-                dst_tmp[i] = src[x + i * nblocks];
+-            }
+-            *dst++ = make_block_q4_Kx8(dst_tmp, interleave_block);
++            make_block_q4_Kx8<interleave_block>(*dst++, src + x, nblocks);
+         }
+         src += nrows_interleaved * nblocks;
+     }
+@@ -3818,8 +3806,8 @@
+     GGML_UNUSED(data_size);
+ }
+
++template <int interleave_block>
+ static int repack_q8_0_to_q8_0_4_bl(struct ggml_tensor *       t,
+-                                    int                        interleave_block,
+                                     const void * GGML_RESTRICT data,
+                                     size_t                     data_size) {
+     GGML_ASSERT(t->type == GGML_TYPE_Q8_0);
+@@ -3828,7 +3816,6 @@
+
+     block_q8_0x4 *     dst = (block_q8_0x4 *) t->data;
+     const block_q8_0 * src = (const block_q8_0 *) data;
+-    block_q8_0         dst_tmp[4];
+     int                nrow    = ggml_nrows(t);
+     int                nblocks = t->ne[0] / QK8_0;
+
+@@ -3840,10 +3827,7 @@
+
+     for (int b = 0; b < nrow; b += nrows_interleaved) {
+         for (int64_t x = 0; x < nblocks; x++) {
+-            for (int i = 0; i < nrows_interleaved; i++) {
+-                dst_tmp[i] = src[x + i * nblocks];
+-            }
+-            *dst++ = make_block_q8_0x4(dst_tmp, interleave_block);
++            make_block_q8_0x4<interleave_block>(*dst++, src + x, nblocks);
+         }
+         src += nrows_interleaved * nblocks;
+     }
+@@ -4259,11 +4243,11 @@
+ }
+
+ template <> int repack<block_q4_K, 8, 8>(struct ggml_tensor * t, const void * data, size_t data_size) {
+-    return repack_q4_K_to_q4_K_8_bl(t, 8, data, data_size);
++    return repack_q4_K_to_q4_K_8_bl<8>(t, data, data_size);
+ }
+
+ template <> int repack<block_q4_K, 4, 8>(struct ggml_tensor * t, const void * data, size_t data_size) {
+-    return repack_q4_K_to_q4_K_8_bl(t, 4, data, data_size);
++    return repack_q4_K_to_q4_K_8_bl<4>(t, data, data_size);
+ }
+
+ template <> int repack<block_q2_K, 8, 8>(struct ggml_tensor * t, const void * data, size_t data_size) {
+@@ -4308,11 +4292,11 @@
+ }
+
+ template <> int repack<block_q8_0, 4, 4>(struct ggml_tensor * t, const void * data, size_t data_size) {
+-    return repack_q8_0_to_q8_0_4_bl(t, 4, data, data_size);
++    return repack_q8_0_to_q8_0_4_bl<4>(t, data, data_size);
+ }
+
+ template <> int repack<block_q8_0, 8, 4>(struct ggml_tensor * t, const void * data, size_t data_size) {
+-    return repack_q8_0_to_q8_0_4_bl(t, 8, data, data_size);
++    return repack_q8_0_to_q8_0_4_bl<8>(t, data, data_size);
+ }
+
+ #if defined __riscv_zvfh
