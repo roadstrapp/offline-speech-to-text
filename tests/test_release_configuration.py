@@ -1143,7 +1143,7 @@ class ReleaseConfigurationTest(unittest.TestCase):
         # The user's own words are compiled first and unchanged; a request's words follow.
         self.assertIn('crate::custom_terms::compile_request_prompt(preferred_terms.as_deref(), request_terms)', engine)
         self.assertIn('own.and_then(compile_prompt)', (ROOT / 'src/custom_terms.rs').read_text())
-        self.assertIn('preferred_terms::apply_with_sound_alike(&text, terms, &protected, gate, &joins)', cleanup)
+        self.assertIn('preferred_terms::apply_with_sound_alike(&text, terms, &protected, gate, &joins, &active)', cleanup)
         self.assertLess(engine.index('let (preferred_terms, corrections) = self.snapshot_cleanup_terms()'),
                         engine.index('pub(crate) fn transcribe_into'))
         self.assertIn('ProtectedText::new(text, &[])', native_corrections)

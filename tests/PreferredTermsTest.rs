@@ -304,6 +304,7 @@ fn request(input: &str, terms: &[&str]) -> String {
         input,
         &terms.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
         &[],
+        &Default::default(),
     )
     .0
 }
@@ -371,7 +372,7 @@ fn request_words_never_change_what_the_users_list_or_a_correction_matched() {
     assert_eq!(text, "i like Nostr and Nostr");
     // The request spells the same word differently and lists a near miss of it.
     let request_terms = vec!["NoStr".to_string(), "Nostra".to_string()];
-    let (text, _) = preferred_terms::apply_request(&text, &request_terms, &protected);
+    let (text, _) = preferred_terms::apply_request(&text, &request_terms, &protected, &Default::default());
     assert_eq!(text, "i like Nostr and Nostr");
     // Without the user's list the request's spelling applies.
     assert_eq!(request("i like Nostr", &["NoStr"]), "i like NoStr");
@@ -403,8 +404,8 @@ fn large_caller_dictionary_does_not_recase_or_replace_ordinary_prose() {
             (b'a' + ((i / 26) % 26) as u8) as char, (b'a' + (i % 26) as u8) as char));
     }
     let input = "To be clear, we want to check it and discuss planes and trains. Wir stellen Fragen; sie kauten.";
-    assert_eq!(preferred_terms::apply_request(input, &terms, &[]), (input.to_owned(), vec![]));
-    assert_eq!(preferred_terms::apply_request("use githb and GITHUB with zapsore", &terms, &[]).0,
+    assert_eq!(preferred_terms::apply_request(input, &terms, &[], &Default::default()), (input.to_owned(), vec![]));
+    assert_eq!(preferred_terms::apply_request("use githb and GITHUB with zapsore", &terms, &[], &Default::default()).0,
         "use GitHub and GITHUB with zapsore");
     assert_eq!(request("planes and trains", &["Places", "Traits"]), "planes and trains");
     assert_eq!(request("try zapsore", &["Zapstore"]), "try zapstore");

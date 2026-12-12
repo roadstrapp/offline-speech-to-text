@@ -228,6 +228,7 @@ fn finish_body(
     // Match explicit rules against the raw assembled recognition result.
     // Joins exist only where long audio fell back to concatenation.
     let saved_terms = preferred_terms.unwrap_or_default();
+    let active = crate::personal_corrections::ActiveRules::new(corrections);
     let (text, mut protected) = if acoustic.is_empty() || saved_terms.is_empty() {
         let exact = match corrections {
             Some(rules) if joins.is_empty() => crate::personal_corrections::apply_with_ranges(&raw_text, rules),
@@ -237,7 +238,7 @@ fn finish_body(
         snapshot(CleanupStage::AfterCorrections, &exact.0);
         exact
     } else {
-        crate::personal_corrections::apply_with_acoustic(raw_text, corrections, &mut joins, acoustic, saved_terms, |exact| {
+        crate::personal_corrections::apply_with_acoustic(raw_text, &active, &mut joins, acoustic, saved_terms, |exact| {
             snapshot(CleanupStage::AfterCorrections, exact)
         })
     };
@@ -259,7 +260,7 @@ fn finish_body(
         }
         let gate = sound_alike_gate(language, &text, &mut english_looking);
         let (preferred, protected) =
-            crate::preferred_terms::apply_with_sound_alike(&text, terms, &protected, gate, &joins);
+            crate::preferred_terms::apply_with_sound_alike(&text, terms, &protected, gate, &joins, &active);
         if preferred != text {
             english_looking = None;
         }
@@ -273,7 +274,7 @@ fn finish_body(
     let (text, protected) = if request_terms.is_empty() {
         (text, protected)
     } else {
-        let (requested, protected) = crate::preferred_terms::apply_request(&text, request_terms, &protected);
+        let (requested, protected) = crate::preferred_terms::apply_request(&text, request_terms, &protected, &active);
         if requested != text {
             english_looking = None;
         }
@@ -294,6 +295,37 @@ fn finish_body(
 #[cfg(test)]
 mod transcript_diagnostic_tests {
     use super::*;
+
+    #[test]
+    fn exact_direction_wins_over_saved_and_caller_suggestions() {
+        let terms = ["Kotlin".into()];
+        let rules = crate::personal_corrections::parse("Kotlin => Kotolin").unwrap();
+        for (saved, caller) in [(Some(&terms[..]), &[][..]), (None, &terms[..])] {
+            let finish = |rules| finish_request_with_acoustic(
+                "try kotolin".into(), OutputLanguage::English, saved, rules, &[], caller, &[],
+            );
+            assert_eq!(finish(Some(&rules)), "try kotolin");
+            assert_eq!(finish(None).to_lowercase(), "try kotlin");
+            let unrelated = crate::personal_corrections::parse("Kotlin => Language").unwrap();
+            assert_eq!(finish(Some(&unrelated)), finish(None));
+        }
+    }
+
+    #[test]
+    fn acoustic_suggestion_cannot_reverse_a_rule_after_an_offset_change() {
+        let raw = "show resume then Pine Park";
+        let terms = ["PinePark".into()];
+        let start = raw.find("Pine Park").unwrap();
+        let edits = [crate::granite_acoustic::Edit {
+            span: start..raw.len(), heard: "Pine Park".into(), term: "PinePark".into(),
+        }];
+        let rules = crate::personal_corrections::parse("resume => Résumé\nPinePark => Pine Park").unwrap();
+        let finish = |rules| finish_request_with_acoustic(
+            raw.into(), OutputLanguage::Other, Some(&terms), rules, &[], &[], &edits,
+        );
+        assert_eq!(finish(Some(&rules)), "show Résumé then Pine Park");
+        assert_eq!(finish(None), "show resume then PinePark");
+    }
 
     #[test]
     fn acoustic_proposals_preserve_exact_rule_matches_and_trace() {

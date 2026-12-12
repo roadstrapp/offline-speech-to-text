@@ -49,7 +49,7 @@ fn old(text: &str, written: &[&str]) -> String {
 }
 
 fn sound(text: &str, written: &[&str]) -> String {
-    preferred_terms::apply_with_sound_alike(text, &terms(written), &[], ENGLISH, &[]).0
+    preferred_terms::apply_with_sound_alike(text, &terms(written), &[], ENGLISH, &[], &Default::default()).0
 }
 
 fn finish(text: &str, language: OutputLanguage, written: &[&str]) -> String {
@@ -176,7 +176,7 @@ fn many_spelled_and_heard_proposals() {
     let text = "nostrr tail scale ".repeat(count);
     let started = std::time::Instant::now();
     let (out, ranges) =
-        preferred_terms::apply_with_sound_alike(&text, &terms(&["Nostr", "Tailscale"]), &[], ENGLISH, &[]);
+        preferred_terms::apply_with_sound_alike(&text, &terms(&["Nostr", "Tailscale"]), &[], ENGLISH, &[], &Default::default());
     assert!(started.elapsed() < std::time::Duration::from_secs(20), "{:?}", started.elapsed());
     assert_eq!(out, "Nostr Tailscale ".repeat(count));
     assert_eq!(ranges.len(), 2 * count);
@@ -251,7 +251,7 @@ fn unicode_tokens_compared_with_the_baseline() {
         (
             baseline(text, &nostr, &[]).0,
             preferred_terms::apply_with_ranges(text, &nostr, &[]).0,
-            preferred_terms::apply_with_sound_alike(text, &nostr, &[], ENGLISH, &[]).0,
+            preferred_terms::apply_with_sound_alike(text, &nostr, &[], ENGLISH, &[], &Default::default()).0,
         )
     };
     // Letters joined to a combining mark or a hyphen-like mark are no
@@ -299,15 +299,15 @@ fn unicode_tokens_compared_with_the_baseline() {
 fn protected_ranges_move_with_edits() {
     let nostr = terms(&["Nostr"]);
     let (text, ranges) =
-        preferred_terms::apply_with_sound_alike("ab no stir cd", &nostr, &[0..3, 10..13], ENGLISH, &[]);
+        preferred_terms::apply_with_sound_alike("ab no stir cd", &nostr, &[0..3, 10..13], ENGLISH, &[], &Default::default());
     assert_eq!(text, "ab Nostr cd");
     assert_eq!(ranges, vec![0..3, 3..8, 8..11]);
     let (text, ranges) =
-        preferred_terms::apply_with_sound_alike("héllo no stir ünï", &nostr, &[], ENGLISH, &[]);
+        preferred_terms::apply_with_sound_alike("héllo no stir ünï", &nostr, &[], ENGLISH, &[], &Default::default());
     assert_eq!(text, "héllo Nostr ünï");
     assert_eq!(ranges.iter().map(|range| &text[range.clone()]).collect::<Vec<_>>(), ["Nostr"]);
     // A protected word is never a window.
-    let (text, _) = preferred_terms::apply_with_sound_alike("no stir", &nostr, &[3..7], ENGLISH, &[]);
+    let (text, _) = preferred_terms::apply_with_sound_alike("no stir", &nostr, &[3..7], ENGLISH, &[], &Default::default());
     assert_eq!(text, "no stir");
 }
 
@@ -316,11 +316,11 @@ fn growth_is_bounded_over_the_whole_output() {
     let long = format!("Ko{}lin", "t".repeat(4000));
     let written = vec![long.clone()];
     let one = "we use cotlin";
-    let (text, _) = preferred_terms::apply_with_sound_alike(one, &written, &[], ENGLISH, &[]);
+    let (text, _) = preferred_terms::apply_with_sound_alike(one, &written, &[], ENGLISH, &[], &Default::default());
     assert_eq!(text, format!("we use {long}"));
     let two = "cotlin and cotlin ok";
     let (text, ranges) =
-        preferred_terms::apply_with_sound_alike(two, &written, &[18..20], ENGLISH, &[]);
+        preferred_terms::apply_with_sound_alike(two, &written, &[18..20], ENGLISH, &[], &Default::default());
     assert_eq!(text, two);
     assert_eq!(ranges, vec![18..20]);
     // The bound covers the trailing text after the last edit (plan F); the
@@ -329,7 +329,7 @@ fn growth_is_bounded_over_the_whole_output() {
     let tail = format!("{}!!!", "ka ".repeat(2049));
     assert_eq!(baseline(&tail, &kelvin, &[]).0, format!("{}!!!", "\u{212A}a ".repeat(2049)));
     assert_eq!(preferred_terms::apply_with_ranges(&tail, &kelvin, &[]).0, tail);
-    assert_eq!(preferred_terms::apply_with_sound_alike(&tail, &kelvin, &[], ENGLISH, &[]).0, tail);
+    assert_eq!(preferred_terms::apply_with_sound_alike(&tail, &kelvin, &[], ENGLISH, &[], &Default::default()).0, tail);
 }
 
 /// Stitch windows as the decoder does, tracking unaligned joins.
@@ -528,7 +528,7 @@ fn closed_gate_matches_the_baseline() {
                 "{corrected:?} {set:?}"
             );
             assert_eq!(
-                preferred_terms::apply_with_sound_alike(&corrected, &written, &protected, CLOSED, &[]),
+                preferred_terms::apply_with_sound_alike(&corrected, &written, &protected, CLOSED, &[], &Default::default()),
                 expected,
                 "{corrected:?} {set:?}"
             );
@@ -776,7 +776,7 @@ fn bench() {
             });
             let (after_min, after) = time(|| {
                 std::hint::black_box(preferred_terms::apply_with_sound_alike(
-                    text, &written, &[], ENGLISH, &[],
+                    text, &written, &[], ENGLISH, &[], &Default::default(),
                 ));
             });
             println!(

@@ -7,6 +7,7 @@
 //! output, `sound_alike` may also propose short spoken windows that sound like
 //! a listed name; exact matches always win over those proposals.
 
+use crate::personal_corrections::ActiveRules;
 use crate::transcript_guard::{left_boundary, match_folded, right_boundary, ProtectedText};
 use sound_alike::Candidate;
 use std::collections::{HashMap, HashSet};
@@ -88,7 +89,7 @@ pub(crate) fn apply_with_ranges(
     terms: &[String],
     protected: &[Range<usize>],
 ) -> (String, Vec<Range<usize>>) {
-    apply_inner(text, terms, protected, None, OWN_LIST)
+    apply_inner(text, terms, protected, None, OWN_LIST, &ActiveRules::default())
 }
 
 /// Exact saved spellings already present in the input own their entire span.
@@ -125,8 +126,9 @@ pub(crate) fn apply_request(
     text: &str,
     terms: &[String],
     protected: &[Range<usize>],
+    active: &ActiveRules<'_>,
 ) -> (String, Vec<Range<usize>>) {
-    apply_inner(text, terms, protected, None, REQUEST)
+    apply_inner(text, terms, protected, None, REQUEST, active)
 }
 
 /// As `apply_with_ranges`, also proposing English sound-alike windows that
@@ -138,8 +140,9 @@ pub(crate) fn apply_with_sound_alike(
     protected: &[Range<usize>],
     gate: sound_alike::Gate,
     joins: &[usize],
+    active: &ActiveRules<'_>,
 ) -> (String, Vec<Range<usize>>) {
-    apply_inner(text, terms, protected, Some((gate, joins)), OWN_LIST)
+    apply_inner(text, terms, protected, Some((gate, joins)), OWN_LIST, active)
 }
 
 fn apply_inner<'a>(
@@ -148,6 +151,7 @@ fn apply_inner<'a>(
     protected: &[Range<usize>],
     sound: Option<(sound_alike::Gate, &[usize])>,
     policy: Policy,
+    active: &ActiveRules<'_>,
 ) -> (String, Vec<Range<usize>>) {
     if text.is_empty() || terms.is_empty() {
         return (text.to_string(), protected.to_vec());
@@ -409,6 +413,9 @@ fn apply_inner<'a>(
         }
     }
     resolve(&mut hard, fuzzy);
+    // Resolve ambiguity before vetoing a reversal. Dropping one proposal
+    // must not promote a competing guess.
+    hard.retain(|edit| !active.reverses(&text[edit.range.clone()], edit.written));
 
     // Bound the whole output, not each edit, so a later shrinking edit can
     // offset an earlier growing one.

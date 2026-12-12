@@ -27,6 +27,32 @@ pub(crate) struct Rule {
     written: String,
 }
 
+/// A suggestion must never turn a user's intended spelling back into
+/// the exact error they corrected. Consult only the two complete sides of
+/// an actual edit. Never run the rules again on a suggested spelling.
+#[derive(Default)]
+pub(crate) struct ActiveRules<'a> {
+    rules: &'a [Rule],
+    by_source: std::cell::OnceCell<HashMap<&'a str, &'a str>>,
+}
+
+impl<'a> ActiveRules<'a> {
+    pub(crate) fn new(rules: Option<&'a [Rule]>) -> Self {
+        Self { rules: rules.unwrap_or_default(), ..Default::default() }
+    }
+
+    pub(crate) fn reverses(&self, before: &str, after: &str) -> bool {
+        if self.rules.is_empty() || before == after {
+            return false;
+        }
+        let index = self.by_source.get_or_init(|| {
+            self.rules.iter().map(|r| (r.heard_folded.as_str(), r.written.as_str())).collect()
+        });
+        index.get(after.to_lowercase().as_str())
+            .is_some_and(|wanted| wanted.to_lowercase() == before.to_lowercase())
+    }
+}
+
 pub(crate) fn load(files_dir: &Path) -> Option<Vec<Rule>> {
     if files_dir.join(DISABLED_FILE_NAME).is_file() {
         return None;
@@ -194,7 +220,7 @@ fn remap_joins(joins: &mut Vec<usize>, edits: &[Edit]) {
 /// exact-rule match. Both sets of written ranges are protected downstream.
 pub(crate) fn apply_with_acoustic(
     text: String,
-    rules: Option<&[Rule]>,
+    active: &ActiveRules<'_>,
     joins: &mut Vec<usize>,
     acoustic: &[crate::granite_acoustic::Edit],
     terms: &[String],
@@ -226,9 +252,9 @@ pub(crate) fn apply_with_acoustic(
         }
         eligible.push((edit, replacement));
     }
-    let (mut output, mut protected, exact) = match rules {
-        Some(rules) => apply_recording(&text, rules),
-        None => (text, Vec::new(), Vec::new()),
+    let (mut output, mut protected, exact) = match active.rules {
+        [] => (text, Vec::new(), Vec::new()),
+        rules => apply_recording(&text, rules),
     };
     remap_joins(joins, &exact);
     after_corrections(&output);
@@ -254,7 +280,9 @@ pub(crate) fn apply_with_acoustic(
         if corrected_guard.as_ref().is_some_and(|guard| !guard.allows(span.start, span.end)) {
             continue;
         }
-        translated.push((span, replacement));
+        if !active.reverses(&output[span.clone()], &replacement) {
+            translated.push((span, replacement));
+        }
     }
     translated.sort_unstable_by_key(|(span, _)| std::cmp::Reverse(span.start));
     let mut cutoff = output.len();
