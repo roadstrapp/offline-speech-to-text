@@ -240,6 +240,7 @@ fn finish_body(
     mut snapshot: impl FnMut(CleanupStage, &str),
 ) -> String {
     snapshot(CleanupStage::RawBeforeCleanup, &raw_text);
+    let raw_len = raw_text.len();
     let mut joins = joins.to_vec();
     joins.sort_unstable();
     joins.dedup();
@@ -260,7 +261,7 @@ fn finish_body(
         })
     };
     let text = if granite {
-        granite_initials::repair(text, &mut protected, &mut joins, &active)
+        granite_initials::repair(text, raw_len, &mut protected, &mut joins, &active)
     } else {
         text
     };

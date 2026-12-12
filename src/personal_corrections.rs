@@ -10,6 +10,7 @@ use crate::transcript_guard::{left_boundary, match_folded, right_boundary, Prote
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
+use std::ops::Range;
 use std::path::Path;
 
 pub(crate) const FILE_NAME: &str = "personal_corrections";
@@ -110,6 +111,51 @@ impl<'a> ActiveRules<'a> {
         (result, protected)
     }
 
+    pub(crate) fn has_rules(&self) -> bool {
+        !self.rules.is_empty()
+    }
+
+    /// The editor accepts what the user sees, which may contain initials
+    /// absent from the raw transcript. Apply only matches touching those
+    /// initials, once, on immutable text. Raw and acoustic writes are final.
+    pub(crate) fn apply_formatted(
+        &self,
+        text: String,
+        raw_len: usize,
+        formatted: &[Range<usize>],
+        protected: &mut Vec<Range<usize>>,
+        joins: &mut [usize],
+    ) -> String {
+        if self.rules.is_empty() || formatted.is_empty() {
+            return text;
+        }
+        let guard = RuleGuard {
+            literals: ProtectedText::new(&text, protected),
+            formatted: Some((formatted, joins)),
+        };
+        let limit = raw_len.saturating_add(MAX_TOTAL_EXPANSION_BYTES);
+        let (output, writes, edits) = apply_matching(&text, self.rules, &guard, limit);
+        if edits.is_empty() || output.len() > limit {
+            return text;
+        }
+        // No accepted match contains a join or an earlier write.
+        let moved = |offset: usize| {
+            let count = edits.partition_point(|edit| edit.input_end <= offset);
+            if count == 0 { return offset; }
+            let edit = &edits[count - 1];
+            edit.output_end + (offset - edit.input_end)
+        };
+        for join in joins {
+            *join = moved(*join);
+        }
+        for range in protected.iter_mut() {
+            *range = moved(range.start)..moved(range.end);
+        }
+        protected.extend(writes);
+        protected.sort_unstable_by_key(|range| range.start);
+        output
+    }
+
     pub(crate) fn reverses(
         &self, text: &str, span: &std::ops::Range<usize>, after: &str,
         literals: &std::cell::OnceCell<ProtectedText>,
@@ -124,7 +170,18 @@ impl<'a> ActiveRules<'a> {
         {
             return true;
         }
-        let Some(contexts) = index.context.get(proposed.as_str()) else { return false };
+        self.reverses_context(text, span, &proposed, literals)
+    }
+
+    /// Check only a saved phrase's surrounding words. In Granite these
+    /// words may already be protected writes, which still count as context.
+    pub(crate) fn reverses_context(
+        &self, text: &str, span: &Range<usize>, proposed: &str,
+        literals: &std::cell::OnceCell<ProtectedText>,
+    ) -> bool {
+        if self.rules.is_empty() { return false; }
+        let index = self.index.get_or_init(|| Directions::new(self.rules));
+        let Some(contexts) = index.context.get(proposed) else { return false };
         // Fold a bounded neighborhood once per proposal, even when many
         // rules share the same spelling in different sentences.
         let before = text[span.clone()].to_lowercase();
@@ -446,7 +503,7 @@ impl<'a> RuleIndex<'a> {
         rules: &[Rule],
         text: &str,
         start: usize,
-        guard: &ProtectedText,
+        guard: &RuleGuard,
     ) -> Option<(usize, usize)> {
         let mut keys = self.keys.as_slice();
         let mut depth = 0;
@@ -489,39 +546,94 @@ impl<'a> RuleIndex<'a> {
     }
 }
 
-fn match_end(rule: &Rule, text: &str, start: usize, guard: &ProtectedText) -> Option<usize> {
+struct RuleGuard<'a> {
+    literals: ProtectedText,
+    // Output ranges of joined initials and unaligned window boundaries.
+    formatted: Option<(&'a [Range<usize>], &'a [usize])>,
+}
+
+impl RuleGuard<'_> {
+    fn allows(&self, start: usize, end: usize) -> bool {
+        if let Some((spans, joins)) = self.formatted {
+            let index = spans.partition_point(|span| span.end <= start);
+            if spans.get(index).is_none_or(|span| span.start >= end) {
+                return false;
+            }
+            let next = joins.partition_point(|&join| join <= start);
+            if joins.get(next).is_some_and(|&join| join < end) {
+                return false;
+            }
+        }
+        self.literals.allows(start, end)
+    }
+}
+
+fn match_end(rule: &Rule, text: &str, start: usize, guard: &RuleGuard) -> Option<usize> {
     let end = match_folded(text, start, &rule.heard_folded)?;
     (right_boundary(text, end) && guard.allows(start, end)).then_some(end)
 }
 
 fn apply_recording(text: &str, rules: &[Rule], granite: bool) -> (String, Vec<std::ops::Range<usize>>, Vec<Edit>) {
-    let mut edits = Vec::new();
     if text.is_empty() || rules.is_empty() {
-        return (text.to_string(), Vec::new(), edits);
+        return (text.to_string(), Vec::new(), Vec::new());
     }
-    let mut result = String::with_capacity(text.len());
-    let mut protected = Vec::new();
-    let mut offset = 0;
-    let guard = if granite {
+    let literals = if granite {
         ProtectedText::for_initials(text, &[])
     } else {
         ProtectedText::new(text, &[])
     };
+    let guard = RuleGuard { literals, formatted: None };
+    apply_matching(text, rules, &guard, text.len().saturating_add(MAX_TOTAL_EXPANSION_BYTES))
+}
+
+fn apply_matching(
+    text: &str,
+    rules: &[Rule],
+    guard: &RuleGuard,
+    limit: usize,
+) -> (String, Vec<Range<usize>>, Vec<Edit>) {
+    let mut edits = Vec::new();
+    let mut result = String::with_capacity(text.len());
+    let mut protected = Vec::new();
+    let mut offset = 0;
     let index = (rules.len() > INDEX_THRESHOLD).then(|| RuleIndex::new(rules));
     while offset < text.len() {
+        if let Some((spans, _)) = guard.formatted {
+            let next = spans.partition_point(|span| span.end <= offset);
+            let Some(span) = spans.get(next) else {
+                result.push_str(&text[offset..]);
+                break;
+            };
+            // A saved source can reach back at most MAX_SIDE_CHARS
+            // Unicode characters. Copy more distant prose verbatim.
+            let mut first = span.start.saturating_sub(4 * MAX_SIDE_CHARS);
+            while !text.is_char_boundary(first) {
+                first += 1;
+            }
+            if offset < first {
+                result.push_str(&text[offset..first]);
+                offset = first;
+            }
+        }
         let current = text[offset..]
             .chars()
             .next()
             .expect("valid character boundary");
         let replacement = left_boundary(text, offset)
             .then(|| match &index {
-                Some(index) => index.find(rules, text, offset, &guard),
+                Some(index) => index.find(rules, text, offset, guard),
                 None => rules.iter().enumerate().find_map(|(index, rule)| {
-                    match_end(rule, text, offset, &guard).map(|end| (index, end))
+                    match_end(rule, text, offset, guard).map(|end| (index, end))
                 }),
             })
             .flatten();
-        if let Some((index, end)) = replacement {
+        if let Some((index, mut end)) = replacement {
+            // A saved dotted spelling may already supply the sentence stop.
+            if guard.formatted.is_some() && rules[index].written.ends_with('.')
+                && text[end..].starts_with('.') && guard.allows(offset, end + 1)
+            {
+                end += 1;
+            }
             let start = result.len();
             result.push_str(&rules[index].written);
             protected.push(start..result.len());
@@ -531,7 +643,7 @@ fn apply_recording(text: &str, rules: &[Rule], granite: bool) -> (String, Vec<st
                 output_end: result.len(),
             });
             offset = end;
-            if result.len() > text.len().saturating_add(MAX_TOTAL_EXPANSION_BYTES) {
+            if result.len() > limit {
                 return (text.to_string(), Vec::new(), Vec::new());
             }
         } else {

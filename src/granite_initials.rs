@@ -42,6 +42,10 @@ fn candidate(text: &str) -> Option<Candidate> {
         if !is_letter_sequence(core) {
             break;
         }
+        // An undotted article in "a P.I." isn't the first letter of API.
+        if letters == "A" && text.as_bytes().get(1) != Some(&b'.') && end > 1 {
+            break;
+        }
         letters.extend(
             core.bytes()
                 .step_by(2)
@@ -76,11 +80,14 @@ fn candidate(text: &str) -> Option<Candidate> {
 
 pub(super) fn repair(
     text: String,
-    protected: &mut [Range<usize>],
+    raw_len: usize,
+    protected: &mut Vec<Range<usize>>,
     joins: &mut [usize],
     active: &ActiveRules<'_>,
 ) -> String {
     let literals = std::cell::OnceCell::new();
+    let context = std::cell::OnceCell::new();
+    let mut formatted = Vec::new();
     let mut edits = Vec::new();
     let mut output = String::new();
     let mut copied = 0;
@@ -124,13 +131,17 @@ pub(super) fn repair(
             // J.R.R. Tolkien, P. R. Smith.
             continue;
         }
-        // A saved direction may include the final dot or leave it to the
-        // sentence. Neither spelling may be changed back into its source.
-        if active.reverses(&text, &span, &found.letters, &literals)
-            || (raw.ends_with('.')
-                && active.reverses(&text, &(start..end - 1), &found.letters, &literals))
-        {
-            continue;
+        // A protected neighboring write cannot be part of a new exact
+        // replacement, but it can establish a saved spelling's context.
+        if !protected.is_empty() && active.has_rules() {
+            context.get_or_init(|| ProtectedText::for_initials(&text, &[]));
+            let proposed = found.letters.to_ascii_lowercase();
+            if active.reverses_context(&text, &span, &proposed, &context)
+                || (raw.ends_with('.')
+                    && active.reverses_context(&text, &(start..end - 1), &proposed, &context))
+            {
+                continue;
+            }
         }
         // Keep a full stop in prose at the end of a sentence, but drop the
         // final letter marker in a list of initials or before punctuation.
@@ -140,6 +151,10 @@ pub(super) fn repair(
             found.letters.push('.');
         }
         output.push_str(&text[copied..start]);
+        if active.has_rules() {
+            let count = found.letters.trim_end_matches('.').len();
+            formatted.push(output.len()..output.len() + count);
+        }
         output.push_str(&found.letters);
         copied = end;
         edits.push((end, output.len()));
@@ -158,13 +173,13 @@ pub(super) fn repair(
         let (end, written) = edits[count - 1];
         written + (offset - end)
     };
-    for range in protected {
+    for range in protected.iter_mut() {
         *range = moved(range.start)..moved(range.end);
     }
-    for join in joins {
+    for join in joins.iter_mut() {
         *join = moved(*join);
     }
-    output
+    active.apply_formatted(output, raw_len, &formatted, protected, joins)
 }
 
 #[cfg(test)]
@@ -237,6 +252,9 @@ mod tests {
             "I chose option A. I chose option B.",
             "Option C. I cannot decide.",
             "Select option A I think.",
+            "I need a P.I. for this.",
+            "A p.i. can help.",
+            "I need a P. I. for this.",
             "Don't change mbk, mvk or B art.",
             "Use https://m.d.k/ and vpn.com or m.d.k@example.org",
             "m.d.k.txt www.p.r. m.d.k/abc v.p.n-2 älgvpn _mdk 1.2.3",
@@ -255,7 +273,7 @@ mod tests {
             "m => wrong\nm.d.k. => MyKit\nopen p.r. => open Pull Request\ncustom => v.p.n.\nvpn => VpnName"
         ).unwrap();
         let raw = "m.d.k. open p.r. custom vpn v.p. n. now";
-        let expected = "MyKit open Pull Request v.p.n. VpnName VPN now";
+        let expected = "MyKit open Pull Request v.p.n. VpnName VpnName now";
         let normal = finish_granite_request(
             raw.into(),
             OutputLanguage::Unknown,
@@ -329,13 +347,150 @@ mod tests {
     }
 
     #[test]
+    fn exact_rules_apply_to_the_displayed_initials_and_whole_phrases() {
+        for (raw, rules, expected) in [
+            ("m.d.k. p.r.", "MDK PR => m.d.k. p.r.", "m.d.k. p.r."),
+            (
+                "Use m.d.k. p.r.",
+                "MDK PR => m.d.k. p.r.",
+                "Use m.d.k. p.r.",
+            ),
+            ("p.r.", "PR => pull request", "pull request"),
+            (
+                "launch m.d.k.",
+                "launch => use\nuse MDK => use m.d.k.",
+                "use m.d.k.",
+            ),
+            ("v.p. n.", "VPN => corporate network", "corporate network"),
+            (
+                "Open p.r. today.",
+                "open PR today => Review today",
+                "Review today.",
+            ),
+            (
+                "v.p. n. now",
+                "VPN => network\nnetwork => wrong",
+                "network now",
+            ),
+            (
+                "p.r. now",
+                "p.r. => raw\nPR now => wrong\nraw => wrong",
+                "raw now",
+            ),
+            (
+                "one p.r.",
+                "one => two\ntwo PR => wrong\nPR => request",
+                "two request.",
+            ),
+            (
+                "Use p.r.",
+                "PR => pull request\npull request => wrong",
+                "Use pull request.",
+            ),
+            ("m.d.k. p.r.", "PR => wrong\nMDK PR => both", "both"),
+            ("m.d.k. p.r.", "MDK => m.d.k.\nMDK PR => both", "both"),
+        ] {
+            let rules = crate::personal_corrections::parse(rules).unwrap();
+            assert_eq!(
+                finish_granite_request(
+                    raw.into(),
+                    OutputLanguage::Unknown,
+                    None,
+                    Some(&rules),
+                    &[],
+                    &[],
+                    &[]
+                ),
+                expected,
+                "{raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn formatted_rules_cannot_cross_acoustic_writes_or_unaligned_joins() {
+        let terms = ["PinePark".to_string()];
+        let rules = crate::personal_corrections::parse(
+            "PinePark PR => wrong\nPR VPN => wrong\nPR => request\nVPN => network",
+        )
+        .unwrap();
+        let raw = "Pine Park p.r. v.p.n. now";
+        let edits = [crate::granite_acoustic::Edit {
+            span: 0..9,
+            heard: "Pine Park".into(),
+            term: "PinePark".into(),
+        }];
+        let joins = [raw.find("v.p.n.").unwrap()];
+        let result = finish_granite_request(
+            raw.into(),
+            OutputLanguage::Unknown,
+            Some(&terms),
+            Some(&rules),
+            &joins,
+            &[],
+            &edits,
+        );
+        assert_eq!(result, "PinePark request network now");
+    }
+
+    #[test]
+    fn formatted_writes_shift_previous_protection_and_joins_for_both_rule_indexes() {
+        let input = format!("{} p.r. déjà v.p. n. now", "🪴".repeat(90));
+        let raw_join = input.find("v.p.").unwrap();
+        let prior = input.find("déjà").unwrap();
+        let prefix = "PR => pull request\nVPN => accès réseau\ndéjà => wrong\n";
+        let extras: String = (0..40).map(|i| format!("test{i} => new{i}\n")).collect();
+        for list in [prefix.to_owned(), format!("{prefix}{extras}")] {
+            let rules = crate::personal_corrections::parse(&list).unwrap();
+            let active = ActiveRules::new(Some(&rules), true);
+            let mut protected = vec![prior..prior + "déjà".len()];
+            let mut joins = [raw_join];
+            let out = repair(
+                input.clone(),
+                input.len(),
+                &mut protected,
+                &mut joins,
+                &active,
+            );
+            let writes: Vec<_> = protected.into_iter().map(|range| &out[range]).collect();
+            assert_eq!(writes, ["pull request", "déjà", "accès réseau"]);
+            assert_eq!(&out[joins[0]..], "accès réseau now");
+        }
+    }
+
+    #[test]
+    fn raw_and_formatted_rules_share_the_expansion_ceiling() {
+        let replacement = "z".repeat(75);
+        let rules = crate::personal_corrections::parse(&format!(
+            "one => {replacement}\nPR => {replacement}"
+        ))
+        .unwrap();
+        // Each pass separately would fit. The combined growth would exceed 4096 bytes.
+        let raw = "one ".repeat(35) + &"p.r. ".repeat(35);
+        let expected = format!("{replacement} ").repeat(35) + &"PR ".repeat(34) + "PR. ";
+        assert_eq!(
+            finish_granite_request(
+                raw,
+                OutputLanguage::Other,
+                None,
+                Some(&rules),
+                &[],
+                &[],
+                &[]
+            ),
+            expected
+        );
+    }
+
+    #[test]
     fn respects_and_remaps_utf8_writes_and_unaligned_window_boundaries() {
         let input = "🌿 m.d.k. v.p. n. éclair p.r. now";
         let start = input.find("éclair").unwrap();
-        let mut protected = [start..start + "éclair".len()];
+        let mut protected = vec![start..start + "éclair".len()];
         let mut joins = [input.find(" n.").unwrap()];
         let output = repair(
             input.to_string(),
+            input.len(),
             &mut protected,
             &mut joins,
             &ActiveRules::default(),
