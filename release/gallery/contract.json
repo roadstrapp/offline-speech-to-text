@@ -21,24 +21,26 @@
   "screens": [
     {
       "id": "home-ready",
-      "purpose": "Home, ready — Launch with a usable installed model",
-      "navigation": "Launch with a usable installed model",
-      "state": "Microphone access granted and Granite Speech 5 selected after installation.",
-      "expected": "The model row names Granite Speech 5 and the voice-input and keyboard actions are available.",
+      "purpose": "Start a private dictation.",
+      "navigation": "Launch after setup.",
+      "state": "Granite Speech 5 selected and microphone access granted.",
+      "expected": "Home offers the microphone, file transcription and subtitle actions.",
       "capture_role": "Hero candidate",
       "sources": [
-        "app/src/main/java/dev/notune/transcribe/MainActivity.java"
+        "app/src/main/java/dev/notune/transcribe/MainActivity.java",
+        "app/src/main/java/dev/notune/transcribe/HomeSetup.java"
       ]
     },
     {
       "id": "home-setup-needed",
-      "purpose": "Home, setup needed — Launch with the model inventory empty",
-      "navigation": "Launch with the model inventory empty",
-      "state": "Honest setup prompt and model entry",
-      "expected": "Honest setup prompt and model entry",
+      "purpose": "Choose a first speech model.",
+      "navigation": "Launch without an installed model.",
+      "state": "Compatible phone with English selected.",
+      "expected": "Granite Speech 5 is suggested. Download requires a tap.",
       "capture_role": "Support",
       "sources": [
-        "app/src/main/java/dev/notune/transcribe/MainActivity.java"
+        "app/src/main/java/dev/notune/transcribe/MainActivity.java",
+        "app/src/main/java/dev/notune/transcribe/HomeSetup.java"
       ]
     },
     {
@@ -225,24 +227,28 @@
     },
     {
       "id": "installed-models",
-      "purpose": "Installed models — Home → Models",
-      "navigation": "Home → Models",
-      "state": "Granite Speech 5 is active and Parakeet v3 is also installed.",
-      "expected": "Both models appear in Installed and the active model is marked In use.",
+      "purpose": "Check installed models and alternatives.",
+      "navigation": "Open Models.",
+      "state": "Granite Speech 5 and Parakeet v3 Q8 installed.",
+      "expected": "Active model, alternatives and Compare are available.",
       "capture_role": "Hero candidate",
       "sources": [
-        "app/src/main/java/dev/notune/transcribe/ModelsActivity.java"
+        "app/src/main/java/dev/notune/transcribe/ModelsActivity.java",
+        "app/src/main/java/dev/notune/transcribe/ModelsUi.java",
+        "app/src/main/java/dev/notune/transcribe/ModelGuidance.java"
       ]
     },
     {
       "id": "browse-models",
-      "purpose": "Browse models — Models → Browse",
-      "navigation": "Models → Browse",
-      "state": "Current curated choices and language/size information",
-      "expected": "Current curated choices and language/size information",
+      "purpose": "Browse model families.",
+      "navigation": "Models → All families and versions",
+      "state": "A family index with download choices.",
+      "expected": "Granite, Parakeet, Whisper and Canary each explain their use.",
       "capture_role": "Support",
       "sources": [
-        "app/src/main/java/dev/notune/transcribe/ModelsActivity.java"
+        "app/src/main/java/dev/notune/transcribe/ModelsActivity.java",
+        "app/src/main/java/dev/notune/transcribe/ModelsUi.java",
+        "app/src/main/java/dev/notune/transcribe/ModelGuidance.java"
       ]
     },
     {
@@ -284,7 +290,7 @@
       "purpose": "Add preferred spellings for names and phrases.",
       "navigation": "Open Dictionary and select Preferred words.",
       "state": "Two fictional preferred phrases have been saved automatically.",
-      "expected": "The list shows both phrases, with Clear and no separate Save button.",
+      "expected": "Both terms appear as editable rows.",
       "capture_role": "Hero candidate",
       "sources": [
         "app/src/main/java/dev/notune/transcribe/CustomTermsActivity.java"
@@ -365,6 +371,119 @@
       "capture_role": "Document the handoff; payments require separate authorization",
       "sources": [
         "app/src/main/java/dev/notune/transcribe/MainActivity.java"
+      ]
+    },
+    {
+      "id": "home-result",
+      "capture_role": "Support",
+      "purpose": "Copy a dictation from Home.",
+      "navigation": "Tap the Home microphone, dictate and stop.",
+      "state": "A transcription is ready.",
+      "expected": "Copy sends the selected result to the clipboard. Done dismisses it.",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/MainActivity.java",
+        "app/src/main/java/dev/notune/transcribe/HomeSetup.java"
+      ]
+    },
+    {
+      "id": "compare-models",
+      "capture_role": "Support",
+      "purpose": "Compare two speech models.",
+      "navigation": "Models → Compare",
+      "state": "Granite Speech 5 and Whisper Base.",
+      "expected": "Both columns show estimated speeds, languages and dictionary support.",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/ModelsActivity.java",
+        "app/src/main/java/dev/notune/transcribe/ModelsUi.java",
+        "app/src/main/java/dev/notune/transcribe/ModelGuidance.java"
+      ]
+    },
+    {
+      "id": "compare-chooser",
+      "capture_role": "Support",
+      "purpose": "Choose a comparison column.",
+      "navigation": "Tap either column heading.",
+      "state": "One model picker is open.",
+      "expected": "Shows available versions except the model in the opposite column.",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/ModelsActivity.java",
+        "app/src/main/java/dev/notune/transcribe/ModelsUi.java",
+        "app/src/main/java/dev/notune/transcribe/ModelGuidance.java"
+      ]
+    },
+    {
+      "id": "model-versions",
+      "capture_role": "Support",
+      "purpose": "Choose a version within a family.",
+      "navigation": "Select a family under Models.",
+      "state": "Granite versions available.",
+      "expected": "Each version has a size and explanation.",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/ModelsActivity.java",
+        "app/src/main/java/dev/notune/transcribe/ModelsUi.java",
+        "app/src/main/java/dev/notune/transcribe/ModelGuidance.java"
+      ]
+    },
+    {
+      "id": "model-preferences",
+      "capture_role": "Support",
+      "purpose": "Change model preferences.",
+      "navigation": "Settings → Advanced → Model preferences",
+      "state": "A model is installed.",
+      "expected": "Translation, CPU and advanced model options remain reachable.",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/ModelsActivity.java",
+        "app/src/main/java/dev/notune/transcribe/ModelsUi.java",
+        "app/src/main/java/dev/notune/transcribe/ModelGuidance.java"
+      ]
+    },
+    {
+      "id": "model-language",
+      "capture_role": "Support",
+      "purpose": "Select spoken languages.",
+      "navigation": "Settings → Languages",
+      "state": "Automatic detection or a saved list.",
+      "expected": "The list describes the limits of each compatible model.",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/ModelsActivity.java",
+        "app/src/main/java/dev/notune/transcribe/ModelsUi.java",
+        "app/src/main/java/dev/notune/transcribe/ModelGuidance.java"
+      ]
+    },
+    {
+      "id": "transfer-recovery",
+      "capture_role": "Support",
+      "purpose": "Resume or cancel an interrupted download.",
+      "navigation": "Reopen Models after an interrupted transfer.",
+      "state": "Partial model present.",
+      "expected": "Current version remains usable while a new model is pending.",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/ModelsActivity.java",
+        "app/src/main/java/dev/notune/transcribe/ModelsUi.java",
+        "app/src/main/java/dev/notune/transcribe/ModelGuidance.java"
+      ]
+    },
+    {
+      "id": "word-editor",
+      "capture_role": "Support",
+      "purpose": "Edit a saved phrase.",
+      "navigation": "Select a row in Dictionary.",
+      "state": "One preferred phrase selected.",
+      "expected": "Edit or delete the selected phrase.",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/CustomTermsActivity.java"
+      ]
+    },
+    {
+      "id": "voice-input",
+      "capture_role": "Support",
+      "purpose": "Manage voice input.",
+      "navigation": "Settings → Voice input",
+      "state": "Microphone access may be missing.",
+      "expected": "Android voice input setup and permission actions are reachable.",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/MainActivity.java",
+        "app/src/main/java/dev/notune/transcribe/HomeSetup.java"
       ]
     }
   ]
