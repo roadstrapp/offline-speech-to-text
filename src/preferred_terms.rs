@@ -259,7 +259,7 @@ fn apply_inner<'a>(
             if let Some((end, written)) =
                 match_phrase(text, offset, &phrases, &guard, joins, policy.distinctive_case_only)
             {
-                hard.push(Candidate { range: offset..end, written });
+                hard.push(Candidate::new(offset..end, written));
                 offset = end;
                 continue;
             }
@@ -300,7 +300,7 @@ fn apply_inner<'a>(
             if word.folded == folded {
                 fuzzy.truncate(first_fuzzy);
                 if !word.keeps_case && !preserve_caps {
-                    hard.push(Candidate { range: start..offset, written: word.written });
+                    hard.push(Candidate::new(start..offset, word.written));
                 }
                 break;
             }
@@ -316,7 +316,7 @@ fn apply_inner<'a>(
             // explicit and conditional on the user listing that identifier;
             // a general phonetic rewrite would change ordinary words.
             if known_spoken_alias(&folded, &word.folded) {
-                fuzzy.push(Candidate { range: start..offset, written: guess_written });
+                fuzzy.push(Candidate::new(start..offset, guess_written));
                 continue;
             }
             // Three common leading letters and the same ending make a one-
@@ -361,7 +361,7 @@ fn apply_inner<'a>(
                     continue;
                 }
             }
-            fuzzy.push(Candidate { range: start..offset, written: guess_written });
+            fuzzy.push(Candidate::new(start..offset, guess_written));
         }
         // A guessed spelling must be a whole word: letters joined to a
         // combining mark, symbol or another script are left alone.
@@ -413,9 +413,15 @@ fn apply_inner<'a>(
         }
     }
     resolve(&mut hard, fuzzy);
-    // Resolve ambiguity before vetoing a reversal. Dropping one proposal
-    // must not promote a competing guess.
-    hard.retain(|edit| !active.reverses(&text[edit.range.clone()], edit.written));
+    // A shared surname or suffix can hide large changes to a short word.
+    // Without language evidence, allow only one edit when joining common
+    // words by sound. Apply both vetoes after resolving overlaps so that
+    // rejecting one suggestion cannot promote a competing guess.
+    let common_only = sound.is_some_and(|(gate, _)| gate.multi_common_only);
+    hard.retain(|edit| {
+        (!common_only || edit.joined_edits <= 1)
+            && !active.reverses(&text[edit.range.clone()], edit.written)
+    });
 
     // Bound the whole output, not each edit, so a later shrinking edit can
     // offset an earlier growing one.
@@ -570,7 +576,7 @@ fn slot_homophones<'a>(
                         )
                 });
             if in_list || asked {
-                found.push(Candidate { range: from..to, written });
+                found.push(Candidate::new(from..to, written));
             }
         }
     }

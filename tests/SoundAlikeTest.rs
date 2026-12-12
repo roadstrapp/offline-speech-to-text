@@ -420,6 +420,28 @@ fn gate_follows_language_evidence() {
 }
 
 #[test]
+fn unknown_language_keeps_ordinary_words_when_a_join_needs_multiple_edits() {
+    for (text, term) in [
+        ("Use the moral link.", "MiraLink"),
+        ("Ask Neil Cooper about it.", "Niall Cooper"),
+        ("Set the clock back an hour.", "ClockBook"),
+    ] {
+        assert_eq!(finish(text, OutputLanguage::Unknown, &[term]), text);
+    }
+    // A weak alternative cannot turn an ambiguous match into a winner.
+    assert_eq!(finish("clock back", OutputLanguage::Unknown, &["ClockBack", "ClockBook"]), "clock back");
+    assert_eq!(finish("clock back", OutputLanguage::Unknown, &["ClockBack"]), "ClockBack");
+    assert_eq!(finish("clock back", OutputLanguage::English, &["ClockBook"]), "ClockBook");
+    let rules = personal_corrections::parse("clock back => ClockBook").unwrap();
+    assert_eq!(
+        transcript_cleanup::finish_with_joins(
+            "Open clock back.".to_string(), OutputLanguage::Unknown, None, Some(&rules), &[],
+        ),
+        "Open ClockBook."
+    );
+}
+
+#[test]
 fn snapshots_show_each_stage() {
     let raw = "uh the tail scale and go now ok fine";
     let (text, snapshots) = transcript_cleanup::finish_snapshots(

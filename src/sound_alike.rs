@@ -21,7 +21,7 @@ const MAX_BUDGET: usize = 3;
 pub(crate) struct Gate {
     pub(crate) single: bool,
     pub(crate) multi: bool,
-    /// Join only words that are themselves ordinary English words.
+    /// Join only ordinary English words, with at most one spelling edit.
     pub(crate) multi_common_only: bool,
 }
 
@@ -35,6 +35,14 @@ impl Gate {
 pub(crate) struct Candidate<'a> {
     pub(crate) range: Range<usize>,
     pub(crate) written: &'a str,
+    /// Spelling distance for multiword sound matches only.
+    pub(crate) joined_edits: usize,
+}
+
+impl<'a> Candidate<'a> {
+    pub(crate) fn new(range: Range<usize>, written: &'a str) -> Self {
+        Self { range, written, joined_edits: 0 }
+    }
 }
 
 /// One whitespace- or punctuation-delimited word whose letters all fold to
@@ -627,7 +635,7 @@ fn scan<'a>(
                 out.extend(
                     single_matches[found.clone()]
                         .iter()
-                        .map(|&term| Candidate { range: range.clone(), written: terms.terms[term].written }),
+                        .map(|&term| Candidate::new(range.clone(), terms.terms[term].written)),
                 );
             }
             if !gate.multi {
@@ -763,10 +771,11 @@ fn match_multi<'a>(
             key_window(letters, key, joined);
             keyed = true;
         }
-        if keys_match(key, &term.key)
-            && osa_with(joined.as_bytes(), term.folded.as_bytes(), rows) <= budget(term.folded.len())
-        {
-            out.push(Candidate { range: range.clone(), written: term.written });
+        if keys_match(key, &term.key) {
+            let joined_edits = osa_with(joined.as_bytes(), term.folded.as_bytes(), rows);
+            if joined_edits <= budget(term.folded.len()) {
+                out.push(Candidate { range: range.clone(), written: term.written, joined_edits });
+            }
         }
     };
     if bucketed {
