@@ -1159,7 +1159,9 @@ fn granite_recognizes_listed_aliases_in_commands_and_messages() {
         }
         for raw in ["I sent a photo of three white mice in the chat.", "White mice escaped.",
             "I take photos of white mice.", "Open white mice.org", "Open “white mice”.",
-            "The white mice ate cheese.", "Send the photo with white mice."] {
+            "The white mice ate cheese.", "Send the photo with white mice.",
+            "They shared a study on white mice and rats.", "White mice crashed through the cage.",
+            "In white mice, the genetic profile is different."] {
             assert_eq!(granite_case(raw, names, "", lang, &[]), raw);
         }
         for at in [4, 8] {
@@ -1167,7 +1169,11 @@ fn granite_recognizes_listed_aliases_in_commands_and_messages() {
         }
         assert_eq!(granite_case("Open white Mice.", &["White Noise", "Mice"], "", lang, &[]),
             "Open white Mice.");
-        assert_eq!(granite_case("Open white mice.", names, "noise => mice", lang, &[]), "Open white mice.");
+        for raw in ["Open white mice.", "Open white  mice.", "Open white\tmice."] {
+            for rule in ["noise => mice", "White Noise => white mice", "Open White Noise => Open white mice"] {
+                assert_eq!(granite_case(raw, names, rule, lang, &[]), raw);
+            }
+        }
     }
     let raw = "Open white mice.";
     assert_eq!(granite_case(raw, names, "", OutputLanguage::Other, &[]), raw);

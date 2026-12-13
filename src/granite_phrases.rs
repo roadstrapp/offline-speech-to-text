@@ -204,22 +204,28 @@ fn product_reference(text: &str, start: usize, end: usize, joins: &[usize], guar
     let one_of = |word: &str, set: &[&str]| set.iter().any(|w| word.eq_ignore_ascii_case(w));
     let after = text[end..].trim_start_matches([' ', '\t', ',']);
     if before.len() < start && one_of(prep, &["in", "on", "via", "through"]) {
-        let mut left = &before[..at];
-        for _ in 0..4 {
-            left = left.trim_end_matches([' ', '\t']);
-            let Some(word) = left.rsplit([' ', '\t']).next() else { break };
-            if word.is_empty() || !word.bytes().all(|b| b.is_ascii_alphabetic()) { break; }
-            left = &left[..left.len() - word.len()];
-            if one_of(word, &["send", "sent", "share", "shared", "forward", "forwarded",
-                "message", "messages", "chat", "chats", "reply", "invitation", "login"]) {
-                return allowed(left.len(), end);
+        // A message destination is useful evidence. The subject of a
+        // shared article or study can still be an ordinary noun.
+        let left = before[..at].trim_end_matches([' ', '\t']);
+        if let Some((verb, object)) = left.rsplit_once([' ', '\t']) {
+            let action = verb.rsplit([' ', '\t']).next().unwrap_or("");
+            if one_of(object, &["it", "this", "that"])
+                && one_of(action, &["send", "sent", "share", "shared", "forward", "forwarded"])
+            {
+                return allowed(verb.len() - action.len(), end);
             }
+        }
+        let noun = left.rsplit([' ', '\t']).next().unwrap_or("");
+        if one_of(noun, &["message", "messages", "reply", "invitation", "login"])
+            && !prep.eq_ignore_ascii_case("on")
+        {
+            return allowed(left.len() - noun.len(), end);
         }
         let mut right = after;
         for _ in 0..5 {
             let word = right.split(|c: char| !c.is_alphabetic()).next().unwrap_or("");
             if word.is_empty() { break; }
-            if one_of(word, &["composer", "notifications", "settings", "profile", "crash", "crashes",
+            if one_of(word, &["composer", "notifications", "settings",
                 "android", "login", "inbox", "reinstall", "encryption"]) {
                 return allowed(at, text.len() - right.len() + word.len());
             }
@@ -228,7 +234,7 @@ fn product_reference(text: &str, start: usize, end: usize, joins: &[usize], guar
     }
     if after.len() == text.len() - end { return false; }
     for phrase in ["on android", "for android", "on ios", "for ios", "keeps crashing",
-        "is crashing", "crashed", "crashes", "notifications", "composer", "developer", "repository"] {
+        "is crashing", "notifications", "composer", "developer", "repository"] {
         if after.get(..phrase.len()).is_some_and(|s| s.eq_ignore_ascii_case(phrase)) {
             let stop = text.len() - after.len() + phrase.len();
             if crate::transcript_guard::right_boundary(text, stop) && allowed(start, stop) {

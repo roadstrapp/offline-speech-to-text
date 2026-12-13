@@ -253,6 +253,22 @@ impl<'a> ActiveRules<'a> {
         if self.rules.is_empty() || &text[span.clone()] == after {
             return false;
         }
+        // Treat extra spaces inside a proposed phrase just as we do for
+        // exact matches. Keep the surrounding words for contextual rules,
+        // and never reuse byte offsets from the original text after folding.
+        let raw = &text[span.clone()];
+        if self.granite && (raw.contains("  ") || raw.contains('\t')) {
+            let from = text[..span.start].char_indices().rev().nth(MAX_SIDE_CHARS)
+                .map_or(0, |(offset, _)| offset);
+            let to = text[span.end..].char_indices().nth(MAX_SIDE_CHARS + 1)
+                .map_or(text.len(), |(offset, _)| span.end + offset);
+            let mut context = text[from..span.start].to_owned();
+            let start = context.len();
+            context.push_str(&raw.split_ascii_whitespace().collect::<Vec<_>>().join(" "));
+            let end = context.len();
+            context.push_str(&text[span.end..to]);
+            return self.reverses(&context, &(start..end), after, &std::cell::OnceCell::new());
+        }
         let index = self.index.get_or_init(|| Directions::new(self.rules));
         let proposed = after.to_lowercase();
         let before = text[span.clone()].to_lowercase();
