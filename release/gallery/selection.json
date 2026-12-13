@@ -5,31 +5,31 @@
       "screen": "home-ready",
       "image": "images/granite-home.png",
       "caption": "Tap the microphone to start dictating.",
-      "sha256": "b77a3290f781789c0375d96610f259d56215deed670d0590de6a693a553250ff"
+      "sha256": "d55d1995e808535eb4ef4949f1abfd4c1f3d9873c1aee7c05cf8cf8242b5defd"
     },
     {
       "screen": "installed-models",
       "image": "images/granite-installed-models.png",
-      "caption": "Choose a speech model or compare two options.",
-      "sha256": "34518d8a17ad0a63efd864b56459676fd27343dc63c64f778d5c921b0a2e3a5f"
+      "caption": "Choose Parakeet TDT v2 for English dictation.",
+      "sha256": "b152a2364586e269ec95a29228861917ddf1f62f5d6adef4cf471cf74326430f"
     },
     {
       "screen": "compare-models",
       "image": "images/comparison.png",
-      "caption": "Compare estimated speeds, languages and dictionary support.",
-      "sha256": "b57c230dd59a21fa7f9fdd50b15bb8a1b6681a0e95d86415e0596875f54c7446"
+      "caption": "Compare languages and dictionary support before downloading.",
+      "sha256": "5b233f8f977456ab02a9104f7c6a85ac63ea50695630da5ce03cbe5df6511c13"
     },
     {
       "screen": "dictionary-words",
       "image": "images/preferred-words.png",
       "caption": "Save the names and phrases you use often.",
-      "sha256": "a2475fc1a49d414dbdaa6f6a45a7662dd56e6d1aa07875de0638967fe4f82222"
+      "sha256": "605f29c5212e720731988aea81e100bb37dee3fd54fc6a4a3d8a8145aa70e2c2"
     },
     {
       "screen": "personal-corrections",
       "image": "images/corrections-list.png",
       "caption": "Give several mishearings one spelling.",
-      "sha256": "a14b0349e4a12976cf6e92995d2a7edfbf561325290b0d775a09e0596ee895dc"
+      "sha256": "41435e819beb15ae0f422af29b1cf95cb40352479ec97100ff6b6dfaa9f9606e"
     }
   ]
 }

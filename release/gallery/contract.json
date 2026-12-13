@@ -23,7 +23,7 @@
       "id": "home-ready",
       "purpose": "Start a private dictation.",
       "navigation": "Launch after setup.",
-      "state": "Granite Speech 5 selected and microphone access granted.",
+      "state": "Granite Speech 5 is active with automatic language detection. Voice keyboard, file transcription and live subtitles are available.",
       "expected": "Home offers the microphone, file transcription and subtitle actions.",
       "capture_role": "Hero candidate",
       "sources": [
@@ -229,13 +229,16 @@
       "id": "installed-models",
       "purpose": "Check installed models and alternatives.",
       "navigation": "Open Models.",
-      "state": "Granite Speech 5 and Parakeet v3 Q8 installed.",
-      "expected": "Active model, alternatives and Compare are available.",
+      "state": "Granite Speech 5 is active and Parakeet v3 Q8 is installed. Other models include Parakeet TDT v2, labeled English only with a 475 MB download.",
+      "expected": "Choose Parakeet TDT 0.6B v2 for English or compare the available speech models.",
       "capture_role": "Hero candidate",
       "sources": [
         "app/src/main/java/dev/notune/transcribe/ModelsActivity.java",
         "app/src/main/java/dev/notune/transcribe/ModelsUi.java",
-        "app/src/main/java/dev/notune/transcribe/ModelGuidance.java"
+        "app/src/main/java/dev/notune/transcribe/ModelGuidance.java",
+        "app/src/main/java/dev/notune/transcribe/ModelCatalog.java",
+        "app/src/main/java/dev/notune/transcribe/ModelGuidanceText.java",
+        "app/src/main/java/dev/notune/transcribe/ModelPresentation.java"
       ]
     },
     {
@@ -255,11 +258,16 @@
       "id": "model-details",
       "purpose": "Model details — Open a model details entry",
       "navigation": "Open a model details entry",
-      "state": "Actual size, family and download/import information",
-      "expected": "Actual size, family and download/import information",
+      "state": "Parakeet TDT 0.6B v2 selected.",
+      "expected": "The details show English support and the download or installation controls.",
       "capture_role": "Support",
       "sources": [
-        "app/src/main/java/dev/notune/transcribe/ModelsActivity.java"
+        "app/src/main/java/dev/notune/transcribe/ModelsActivity.java",
+        "app/src/main/java/dev/notune/transcribe/ModelsUi.java",
+        "app/src/main/java/dev/notune/transcribe/ModelCatalog.java",
+        "app/src/main/java/dev/notune/transcribe/ModelGuidance.java",
+        "app/src/main/java/dev/notune/transcribe/ModelGuidanceText.java",
+        "app/src/main/java/dev/notune/transcribe/ModelPresentation.java"
       ]
     },
     {
@@ -289,7 +297,7 @@
       "id": "dictionary-words",
       "purpose": "Add preferred spellings for names and phrases.",
       "navigation": "Open Dictionary and select Preferred words.",
-      "state": "Two fictional preferred phrases have been saved automatically.",
+      "state": "The Preferred words tab lists North Ridge and Copper Fern.",
       "expected": "Both terms appear as editable rows.",
       "capture_role": "Hero candidate",
       "sources": [
@@ -300,7 +308,7 @@
       "id": "personal-corrections",
       "purpose": "Group misheard phrases by the spelling they should become.",
       "navigation": "Open Dictionary and select Corrections.",
-      "state": "Exact corrections are enabled and two replacement groups are saved.",
+      "state": "Corrections are on. Three heard forms share Cobalt Field as their replacement. A second correction capitalizes IPF.",
       "expected": "The list shows each replacement and its number of heard forms.",
       "capture_role": "Support",
       "sources": [
@@ -390,12 +398,15 @@
       "capture_role": "Support",
       "purpose": "Compare two speech models.",
       "navigation": "Models → Compare",
-      "state": "Granite Speech 5 and Whisper Base.",
-      "expected": "Both columns show estimated speeds, languages and dictionary support.",
+      "state": "Granite Speech 5 and Parakeet TDT v2 appear side by side. The table shows English only for v2 and distinguishes audio checks from word boosts.",
+      "expected": "The comparison shows languages and dictionary support for both models.",
       "sources": [
         "app/src/main/java/dev/notune/transcribe/ModelsActivity.java",
         "app/src/main/java/dev/notune/transcribe/ModelsUi.java",
-        "app/src/main/java/dev/notune/transcribe/ModelGuidance.java"
+        "app/src/main/java/dev/notune/transcribe/ModelGuidance.java",
+        "app/src/main/java/dev/notune/transcribe/ModelCatalog.java",
+        "app/src/main/java/dev/notune/transcribe/ModelGuidanceText.java",
+        "app/src/main/java/dev/notune/transcribe/ModelPresentation.java"
       ]
     },
     {
@@ -408,7 +419,10 @@
       "sources": [
         "app/src/main/java/dev/notune/transcribe/ModelsActivity.java",
         "app/src/main/java/dev/notune/transcribe/ModelsUi.java",
-        "app/src/main/java/dev/notune/transcribe/ModelGuidance.java"
+        "app/src/main/java/dev/notune/transcribe/ModelGuidance.java",
+        "app/src/main/java/dev/notune/transcribe/ModelCatalog.java",
+        "app/src/main/java/dev/notune/transcribe/ModelGuidanceText.java",
+        "app/src/main/java/dev/notune/transcribe/ModelPresentation.java"
       ]
     },
     {
@@ -416,12 +430,15 @@
       "capture_role": "Support",
       "purpose": "Choose a version within a family.",
       "navigation": "Select a family under Models.",
-      "state": "Granite versions available.",
-      "expected": "Each version has a size and explanation.",
+      "state": "Parakeet versions available.",
+      "expected": "The Parakeet choices include TDT 0.6B v2 for English.",
       "sources": [
         "app/src/main/java/dev/notune/transcribe/ModelsActivity.java",
         "app/src/main/java/dev/notune/transcribe/ModelsUi.java",
-        "app/src/main/java/dev/notune/transcribe/ModelGuidance.java"
+        "app/src/main/java/dev/notune/transcribe/ModelGuidance.java",
+        "app/src/main/java/dev/notune/transcribe/ModelCatalog.java",
+        "app/src/main/java/dev/notune/transcribe/ModelGuidanceText.java",
+        "app/src/main/java/dev/notune/transcribe/ModelPresentation.java"
       ]
     },
     {
