@@ -191,6 +191,86 @@ impl Name<'_> {
     }
 }
 
+// Some listed mishearings are also ordinary nouns. Match a product command
+// or a short, local software context, never a keyword elsewhere in the sentence.
+fn product_reference(text: &str, start: usize, end: usize, joins: &[usize], guard: &ProtectedText) -> bool {
+    if app_slot(text, start, end, joins, guard) || messaging_context(text, start, end, joins, guard) {
+        return true;
+    }
+    let before = text[..start].trim_end_matches([' ', '\t']);
+    let prep = before.rsplit([' ', '\t']).next().unwrap_or("");
+    let at = before.len() - prep.len();
+    let allowed = |from, to| !sound_alike::spans_join(joins, from, to) && guard.allows(from, to);
+    let one_of = |word: &str, set: &[&str]| set.iter().any(|w| word.eq_ignore_ascii_case(w));
+    let after = text[end..].trim_start_matches([' ', '\t', ',']);
+    if before.len() < start && one_of(prep, &["in", "on", "via", "through"]) {
+        let mut left = &before[..at];
+        for _ in 0..4 {
+            left = left.trim_end_matches([' ', '\t']);
+            let Some(word) = left.rsplit([' ', '\t']).next() else { break };
+            if word.is_empty() || !word.bytes().all(|b| b.is_ascii_alphabetic()) { break; }
+            left = &left[..left.len() - word.len()];
+            if one_of(word, &["send", "sent", "share", "shared", "forward", "forwarded",
+                "message", "messages", "chat", "chats", "reply", "invitation", "login"]) {
+                return allowed(left.len(), end);
+            }
+        }
+        let mut right = after;
+        for _ in 0..5 {
+            let word = right.split(|c: char| !c.is_alphabetic()).next().unwrap_or("");
+            if word.is_empty() { break; }
+            if one_of(word, &["composer", "notifications", "settings", "profile", "crash", "crashes",
+                "android", "login", "inbox", "reinstall", "encryption"]) {
+                return allowed(at, text.len() - right.len() + word.len());
+            }
+            right = right[word.len()..].trim_start_matches([' ', '\t']);
+        }
+    }
+    if after.len() == text.len() - end { return false; }
+    for phrase in ["on android", "for android", "on ios", "for ios", "keeps crashing",
+        "is crashing", "crashed", "crashes", "notifications", "composer", "developer", "repository"] {
+        if after.get(..phrase.len()).is_some_and(|s| s.eq_ignore_ascii_case(phrase)) {
+            let stop = text.len() - after.len() + phrase.len();
+            if crate::transcript_guard::right_boundary(text, stop) && allowed(start, stop) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn listed_aliases<'a>(
+    text: &str, tokens: &Tokens, names: &HashMap<&str, Name<'a>>, joins: &[usize],
+    guard: &ProtectedText, out: &mut Vec<Candidate<'a>>,
+) {
+    for &(target, heard) in super::LISTED_NAME_MISHEARS {
+        let Some((a, b)) = pair(heard) else { continue };
+        let Some(name) = names.values().find(|n| n.written.eq_ignore_ascii_case(target)) else { continue };
+        for token in &tokens.list {
+            let start = token.stem.start;
+            if !text[token.stem.clone()].eq_ignore_ascii_case(a) { continue; }
+            let tail = &text[token.stem.end..];
+            let after = tail.trim_start_matches([' ', '\t']);
+            if after.len() == tail.len() || !after.get(..b.len()).is_some_and(|s| s.eq_ignore_ascii_case(b)) {
+                continue;
+            }
+            let end = text.len() - after.len() + b.len();
+            if !prose(text, start, end) || !guard.allows(start, end)
+                || sound_alike::spans_join(joins, start, end)
+                || text[end..].strip_prefix('.').is_some_and(|tail| tail.starts_with(char::is_alphanumeric))
+            { continue; }
+            // A standalone label needs corroboration from the user's saved
+            // examples. Sentences with a literal meaning stay untouched.
+            let label = text[..start].trim().is_empty()
+                && text[end..].trim_matches([' ', '.', '?', '!']).is_empty()
+                && name.in_slot(a, b);
+            if label || product_reference(text, start, end, joins, guard) {
+                out.push(Candidate::new(start..end, name.written));
+            }
+        }
+    }
+}
+
 pub(super) fn propose<'a>(
     text: &str,
     tokens: &Tokens,
@@ -324,6 +404,8 @@ pub(super) fn propose<'a>(
             }
         }
     }
+
+    listed_aliases(text, tokens, &names, joins, guard, out);
 
     // Bound candidate checks for large dictionaries. Anchors narrow the
     // normal scan to names sharing one complete word with the input.

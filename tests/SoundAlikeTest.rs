@@ -1142,3 +1142,43 @@ fn granite_split_word_respects_an_independent_following_correction() {
             lang, &[]), "Open Green Noise now.");
     }
 }
+
+#[test]
+fn granite_recognizes_listed_aliases_in_commands_and_messages() {
+    let names = &["White Noise"];
+    for lang in [OutputLanguage::English, OutputLanguage::Unknown] {
+        for (raw, expected) in [
+            ("Open white mice.", "Open White Noise."),
+            ("Please update White  Mice.", "Please update White Noise."),
+            ("Try White Mice on Android.", "Try White Noise on Android."),
+            ("I sent a message in white mice.", "I sent a message in White Noise."),
+            ("In white mice, the composer is broken.", "In White Noise, the composer is broken."),
+        ] {
+            assert_eq!(granite_case(raw, names, "", lang, &[]), expected);
+            assert_eq!(granite_case(raw, &[], "", lang, &[]), raw);
+        }
+        for raw in ["I sent a photo of three white mice in the chat.", "White mice escaped.",
+            "I take photos of white mice.", "Open white mice.org", "Open “white mice”.",
+            "The white mice ate cheese.", "Send the photo with white mice."] {
+            assert_eq!(granite_case(raw, names, "", lang, &[]), raw);
+        }
+        for at in [4, 8] {
+            assert_eq!(granite_case("Open white mice.", names, "", lang, &[at]), "Open white mice.");
+        }
+        assert_eq!(granite_case("Open white Mice.", &["White Noise", "Mice"], "", lang, &[]),
+            "Open white Mice.");
+        assert_eq!(granite_case("Open white mice.", names, "noise => mice", lang, &[]), "Open white mice.");
+    }
+    let raw = "Open white mice.";
+    assert_eq!(granite_case(raw, names, "", OutputLanguage::Other, &[]), raw);
+}
+
+#[test]
+fn granite_needs_personal_evidence_for_a_standalone_ambiguous_label() {
+    let names = &["White Noise"];
+    let lang = OutputLanguage::Unknown;
+    let rules = "white mace => White Noise\nwhite mike => White Noise";
+    assert_eq!(granite_case("White mice.", names, "", lang, &[]), "White mice.");
+    assert_eq!(granite_case("White mice.", names, rules, lang, &[]), "White Noise.");
+    assert_eq!(granite_case("White mice escaped.", names, rules, lang, &[]), "White mice escaped.");
+}

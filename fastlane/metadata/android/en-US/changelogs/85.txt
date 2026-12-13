@@ -1,0 +1,1 @@
+Granite now handles more ways a saved name can be split or misheard in commands and messages. Fixed cases where a correction repeated part of a name or a spelling suggestion undid a correction.
