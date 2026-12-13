@@ -1403,7 +1403,14 @@ public class ModelsActivity extends AppCompatActivity {
             return false;
         }
         snackbar(getString(R.string.models_needs_english));
-        if (page != PAGE_LANGUAGE) showPage(PAGE_LANGUAGE);
+        // A failed download can cover the language page. Keep it available for retry.
+        expanded = false;
+        if (page == PAGE_LANGUAGE) {
+            renderPage();
+            scroll.scrollTo(0, 0);
+        } else {
+            showPage(PAGE_LANGUAGE);
+        }
         return true;
     }
 
