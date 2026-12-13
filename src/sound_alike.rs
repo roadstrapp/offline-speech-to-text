@@ -57,7 +57,7 @@ pub(crate) struct Token {
 }
 
 pub(crate) struct Tokens {
-    list: Vec<Token>,
+    pub(crate) list: Vec<Token>,
     folded: String,
 }
 
@@ -358,7 +358,6 @@ pub(crate) fn keys_match(a: &[u8], b: &[u8]) -> bool {
 }
 
 /// Optimal string alignment distance (adjacent transpositions count once).
-#[cfg(test)]
 pub(crate) fn osa(a: &[u8], b: &[u8]) -> usize {
     osa_with(a, b, &mut Default::default())
 }

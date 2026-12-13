@@ -16,6 +16,9 @@ use std::ops::Range;
 #[path = "sound_alike.rs"]
 pub(crate) mod sound_alike;
 
+#[path = "granite_phrases.rs"]
+pub(crate) mod granite_phrases;
+
 /// Forms the speech models are known to write for names that users list often.
 /// An entry applies only when the user lists the name itself.
 const LISTED_NAME_MISHEARS: &[(&str, &str)] = &[
@@ -240,7 +243,7 @@ fn apply_inner<'a>(
     }
     // Longer exact phrases win; a user's exact phrase always beats a known
     // spoken alias of the same length.
-    phrases.sort_by_key(|phrase| (std::cmp::Reverse(phrase.char_count), phrase.is_alias));
+    phrases.sort_by_key(|phrase| (phrase.is_alias, std::cmp::Reverse(phrase.char_count)));
 
     // Exact matches are hard: nothing may overlap them. Close spellings and
     // sound-alike windows are fuzzy proposals resolved afterwards.
@@ -256,12 +259,18 @@ fn apply_inner<'a>(
         // Exact names may contain digits (or start with one). Match the whole
         // name before the alphabetic fuzzy-word scan; digits are never guessed.
         if ch.is_alphanumeric() && left_boundary(text, offset) {
-            if let Some((end, written)) =
+            if let Some((end, written, alias)) =
                 match_phrase(text, offset, &phrases, &guard, joins, policy.distinctive_case_only)
             {
-                hard.push(Candidate::new(offset..end, written));
-                offset = end;
-                continue;
+                // An alias is a guess. Keep scanning so exact saved words
+                // inside it can block the substitution, regardless of order.
+                if alias && !policy.distinctive_case_only {
+                    fuzzy.push(Candidate::new(offset..end, written));
+                } else {
+                    hard.push(Candidate::new(offset..end, written));
+                    offset = end;
+                    continue;
+                }
             }
         }
         if !ch.is_alphabetic() {
@@ -377,16 +386,20 @@ fn apply_inner<'a>(
     if let Some((gate, joins)) = sound.filter(|(gate, _)| gate.is_open()) {
         let terms = sound_alike::Terms::new(&eligible);
         if !terms.is_empty() {
+            let tokens = sound_alike::tokens(text);
             let baseline = fuzzy.len();
             sound_alike::candidates(
                 text,
-                &sound_alike::tokens(text),
+                &tokens,
                 &terms,
                 gate,
                 joins,
                 |start, end| guard.allows(start, end),
                 &mut fuzzy,
             );
+            if active.granite() && gate.multi {
+                granite_phrases::propose(text, &tokens, &eligible, active, joins, &guard, &mut fuzzy, baseline);
+            }
             // A one-edit or alias match wins over any sound-alike guess
             // for the same words.
             if baseline > 0 {
@@ -623,7 +636,7 @@ fn match_phrase<'a>(
     guard: &ProtectedText,
     joins: &[usize],
     preserve_caps: bool,
-) -> Option<(usize, &'a str)> {
+) -> Option<(usize, &'a str, bool)> {
     for phrase in phrases {
         let Some(end) = match_folded(text, start, &phrase.folded) else {
             continue;
@@ -642,7 +655,7 @@ fn match_phrase<'a>(
                 && !(phrase.is_alias && phrase.written == "npub"
                     && text[start..end].chars().any(is_upper_or_title))))
         {
-            return Some((end, phrase.written));
+            return Some((end, phrase.written, phrase.is_alias));
         }
     }
     None

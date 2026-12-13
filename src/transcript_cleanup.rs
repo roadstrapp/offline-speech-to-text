@@ -261,7 +261,11 @@ fn finish_body(
         })
     };
     let text = if granite {
-        granite_initials::repair(text, raw_len, &mut protected, &mut joins, &active)
+        let text = granite_initials::repair(text, raw_len, &mut protected, &mut joins, &active);
+        let english = language == OutputLanguage::English || (language == OutputLanguage::Unknown
+            && (active.has_rules() || !saved_terms.is_empty()) && (text.contains("um") || text.contains("uh"))
+            && crate::english_fillers::looks_english(&text));
+        active.apply_gaps(text, raw_len, &mut protected, &mut joins, english, saved_terms)
     } else {
         text
     };
