@@ -137,7 +137,15 @@ public final class BehaviorTest {
         assertEquals(true, model.abis.contains("arm64-v8a")
                         && !model.requiresDotProduct && !model.requiresFp16,
                 "the baseline backend keeps every arm64 model installable");
-        assertEquals(15, ModelCatalog.curatedDownloads().size(), "picker only offers qualified choices");
+        assertEquals(16, ModelCatalog.curatedDownloads().size(), "picker only offers qualified choices");
+        ModelDescriptor v2 = ModelCatalog.findByFileName("parakeet-tdt-0.6b-v2-Q4_K_M.gguf");
+        assertEquals(true, ModelCatalog.curatedDownloads().contains(v2)
+                        && v2.isVerifiedDownload() && v2.byteSize == 475491840L
+                        && v2.sha256.equals("4853f9653f641d376e6f7de65d73c7a34a73677704a606727bf51acc83f999f3")
+                        && v2.downloadUrl.contains("/58239cf6d0ecb0af921e7936c1e5e0a8dba91dbb/")
+                        && v2.supportsLanguage("en-GB") && !v2.supportsLanguage("de")
+                        && !v2.supportsLanguage("") && v2.streaming == ModelDescriptor.Capability.UNSUPPORTED,
+                "English-only TDT v2 has a pinned picker download and no automatic detection");
         Set<String> curated = new HashSet<>();
         for (ModelDescriptor choice : ModelCatalog.curatedDownloads()) curated.add(choice.fileName);
         assertEquals(true, curated.contains("parakeet-tdt-0.6b-v3-Q8_0.gguf"), "owner reference has a verified download");

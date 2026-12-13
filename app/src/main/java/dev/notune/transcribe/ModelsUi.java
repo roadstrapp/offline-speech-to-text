@@ -231,6 +231,11 @@ final class ModelsUi {
         return value;
     }
 
+    private String languages(ModelDescriptor model) {
+        return ModelGuidance.isEnglishOnly(model) ? context.getString(R.string.guidance_english)
+                : Integer.toString(model.languages.size());
+    }
+
     private String flag(ModelDescriptor.Capability flag) {
         return context.getString(flag == ModelDescriptor.Capability.SUPPORTED
                 ? R.string.models_compare_yes : flag == ModelDescriptor.Capability.UNSUPPORTED
@@ -299,8 +304,7 @@ final class ModelsUi {
                 context.getString(ModelGuidanceText.speed(first)), second,
                 second == null ? null : context.getString(ModelGuidanceText.speed(second)));
         feature(parent, R.string.ostt_language, first,
-                Integer.toString(first.languages.size()), second,
-                second == null ? null : Integer.toString(second.languages.size()));
+                languages(first), second, second == null ? null : languages(second));
         feature(parent, R.string.models_compare_auto, first, flag(ModelGuidance.detection(first)),
                 second, second == null ? null : flag(ModelGuidance.detection(second)));
         feature(parent, R.string.models_compare_lock, first, flag(ModelGuidance.languageLock(first)),

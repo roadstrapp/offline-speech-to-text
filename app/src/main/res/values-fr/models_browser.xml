@@ -14,10 +14,10 @@
     <string name="models_granite_5_difference">En mode automatique ou en anglais, Speech 5 vérifie les expressions enregistrées à partir de l’audio. Il prend en charge l’italien.</string>
     <string name="models_granite_4_difference">4.1 2B applique le dictionnaire après la transcription. Il demande plus de mémoire et peut prendre plus de temps que la durée de l’enregistrement.</string>
     <string name="models_granite_summary">En mode automatique ou en anglais, Speech 5 vérifie les expressions enregistrées à partir de l’audio.</string>
-    <string name="models_parakeet_summary">v3 détecte automatiquement 25 langues européennes.</string>
+    <string name="models_parakeet_summary">TDT v2 reconnaît uniquement l’anglais. v3 détecte 25 langues européennes.</string>
     <string name="models_whisper_summary">Base traduit vers l’anglais. Large v3 Turbo transcrit uniquement.</string>
     <string name="models_canary_summary">Choisissez la langue avant l’enregistrement.</string>
-    <string name="models_parakeet_intro">v3 détecte 25 langues européennes. primeLine est optimisé pour l’allemand. Aucune de ces versions ne traduit la parole.</string>
+    <string name="models_parakeet_intro">TDT v2 reconnaît uniquement l’anglais. v3 détecte 25 langues européennes. primeLine est optimisé pour l’allemand. Aucune de ces versions ne traduit la parole.</string>
     <string name="models_whisper_intro">Les versions multilingues détectent la langue et traduisent vers l’anglais, sauf Turbo qui ne fait que transcrire. Tiny.en est réservé à l’anglais.</string>
     <string name="models_canary_intro">Choisissez la langue parlée avant l’enregistrement. Vérifiez les langues disponibles pour chaque version.</string>
     <string name="models_import_link">Importer un modèle</string>

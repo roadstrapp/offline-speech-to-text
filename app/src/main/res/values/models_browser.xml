@@ -14,10 +14,10 @@
     <string name="models_granite_5_difference">Speech 5 checks saved phrases against audio in Auto or English. It supports Italian.</string>
     <string name="models_granite_4_difference">4.1 2B applies the dictionary after transcription. It needs more memory and can take longer than the recording.</string>
     <string name="models_granite_summary">Speech 5 checks saved phrases against the audio in Auto or English.</string>
-    <string name="models_parakeet_summary">v3 automatically detects 25 European languages.</string>
+    <string name="models_parakeet_summary">TDT v2 supports English only. v3 detects 25 European languages.</string>
     <string name="models_whisper_summary">Base translates to English. Large v3 Turbo only transcribes.</string>
     <string name="models_canary_summary">Choose the language before you start recording.</string>
-    <string name="models_parakeet_intro">v3 detects 25 European languages. primeLine is tuned for German. None of these versions translates speech.</string>
+    <string name="models_parakeet_intro">TDT v2 supports English only. v3 detects 25 European languages. primeLine is tuned for German. None of these versions translates speech.</string>
     <string name="models_whisper_intro">Multilingual versions detect the language and translate to English, except Turbo, which only transcribes. Tiny.en is for English.</string>
     <string name="models_canary_intro">Select your spoken language before recording. Check each version for supported languages.</string>
     <string name="models_import_link">Import a model</string>

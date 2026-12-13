@@ -14,10 +14,10 @@
     <string name="models_granite_5_difference">Speech 5 gleicht gespeicherte Ausdrücke im Automatikmodus oder auf Englisch mit dem Ton ab. Es unterstützt Italienisch.</string>
     <string name="models_granite_4_difference">4.1 2B nutzt das Wörterbuch nach der Transkription. Es braucht mehr Arbeitsspeicher und kann länger als die Aufnahme dauern.</string>
     <string name="models_granite_summary">Speech 5 gleicht gespeicherte Ausdrücke im Automatikmodus oder auf Englisch mit dem Ton ab.</string>
-    <string name="models_parakeet_summary">v3 erkennt automatisch 25 europäische Sprachen.</string>
+    <string name="models_parakeet_summary">TDT v2 unterstützt nur Englisch. v3 erkennt 25 europäische Sprachen.</string>
     <string name="models_whisper_summary">Base übersetzt ins Englische. Large v3 Turbo transkribiert nur.</string>
     <string name="models_canary_summary">Wähle die Sprache vor der Aufnahme.</string>
-    <string name="models_parakeet_intro">v3 erkennt 25 europäische Sprachen. primeLine ist für Deutsch optimiert. Keine dieser Versionen übersetzt Sprache.</string>
+    <string name="models_parakeet_intro">TDT v2 unterstützt nur Englisch. v3 erkennt 25 europäische Sprachen. primeLine ist für Deutsch optimiert. Keine dieser Versionen übersetzt Sprache.</string>
     <string name="models_whisper_intro">Mehrsprachige Versionen erkennen die Sprache und übersetzen ins Englische. Turbo transkribiert nur. Tiny.en ist für Englisch.</string>
     <string name="models_canary_intro">Wähle vor der Aufnahme die gesprochene Sprache. Die verfügbaren Sprachen hängen von der Version ab.</string>
     <string name="models_import_link">Modell importieren</string>

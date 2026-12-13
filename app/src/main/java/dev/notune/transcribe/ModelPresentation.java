@@ -18,6 +18,7 @@ public final class ModelPresentation {
             case ModelCatalog.GRANITE_4_1_2B_FILE: return "Granite 4.1 2B";
             case ModelCatalog.CANARY_FLASH_FILE: return "Canary 180M Flash";
             case "canary-1b-v2-Q4_K_M.gguf": return "Canary 1B v2";
+            case ModelCatalog.PARAKEET_V2_FILE: return "Parakeet TDT v2";
             case "parakeet-ultra-Q4_K_M.gguf": return "Parakeet Ultra";
             case "whisper-tiny.en-Q4_K_M.gguf": return "Whisper Tiny.en";
             case "whisper-tiny-Q4_K_M.gguf": return "Whisper Tiny";

@@ -10,7 +10,7 @@ Save preferred words in the dictionary and group several mishearings under one c
 
 The app download does not bundle a speech model. Home recommends Granite Speech 5 when it fits your phone and languages. Tap Download to get started, or compare models by speed, languages, dictionary support and download size. Speed estimates come from one phone and vary by device. In Models, choose a version and tap Download and install, or import a compatible transcribe.cpp GGUF file. Downloads continue when you switch apps. Installed models stay in private storage through ordinary updates.
 
-Granite Speech 5 checks preferred phrases against the audio in Auto and English. Parakeet can use preferred words during recognition. With supported multilingual models, Languages I speak limits detection to the languages you choose.
+Granite Speech 5 checks preferred phrases against the audio in Auto and English. Choose Parakeet TDT v2 for English only or Parakeet v3 for 25 European languages. Both give preferred words more weight during recognition. With supported multilingual models, Languages I speak limits detection to the languages you choose.
 
 The app is free and open source under the MIT License, with a native Android interface, a Rust core and the transcribe.cpp speech engine.
 

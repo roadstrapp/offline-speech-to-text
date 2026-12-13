@@ -20,6 +20,13 @@ public final class ModelPresentationTest {
             assert names.add(ModelPresentation.shortName(model)) : model.fileName;
             assert ModelGuidance.preferredWords(model) != ModelGuidance.PreferredWords.UNKNOWN;
         }
+        ModelDescriptor v2 = ModelCatalog.findByFileName(ModelCatalog.PARAKEET_V2_FILE);
+        assert "Parakeet TDT v2".equals(ModelPresentation.nameForFile(v2.fileName));
+        assert ModelGuidance.isEnglishOnly(v2) && !ModelGuidance.isEnglishOnly(standard);
+        assert ModelGuidance.languageLock(v2) == ModelDescriptor.Capability.UNSUPPORTED;
+        assert ModelGuidance.detection(v2) == ModelDescriptor.Capability.UNSUPPORTED;
+        assert ModelGuidance.translation(v2) == ModelDescriptor.Capability.UNSUPPORTED;
+        assert ModelGuidance.preferredWords(v2) == ModelGuidance.PreferredWords.WORD_BOOST;
         checkComparisonRows();
         String imported = ModelPresentation.nameForFile("my_local_recording_model.gguf");
         assert "my local recording model".equals(imported);

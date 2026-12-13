@@ -493,6 +493,10 @@ public class ModelsActivity extends AppCompatActivity {
                 model.languages.size(), model.languages.size());
     }
 
+    private String languageSummary(ModelDescriptor model) {
+        return ModelGuidance.isEnglishOnly(model) ? getString(R.string.guidance_english) : languageCount(model);
+    }
+
     private String pair(String first, String second) {
         return getString(R.string.models_compact_meta, first, second);
     }
@@ -517,13 +521,13 @@ public class ModelsActivity extends AppCompatActivity {
         }
         ui.section(downloadCatalog, R.string.models_other_models, false);
         for (String file : Arrays.asList(ModelCatalog.GRANITE_5_FILE, "whisper-base-Q4_K_M.gguf",
-                DefaultModelContract.FILE_NAME, "canary-1b-v2-Q4_K_M.gguf")) {
+                DefaultModelContract.FILE_NAME, ModelCatalog.PARAKEET_V2_FILE, "canary-1b-v2-Q4_K_M.gguf")) {
             ModelDescriptor model = ModelCatalog.findByFileName(file);
             if (model == null || catalogModel(model.id) == null || isInstalled(model)
                     || (!hasInstalledModels && model == recommendedModel)) continue;
             ui.row(downloadCatalog, familyIcon(model.architecture), ModelPresentation.shortName(model),
                     getString(ModelGuidanceText.subtitle(model)), size(model), false,
-                    () -> showModelDetails(model));
+                    () -> showModelDetails(model)).setTag(model.id);
             ui.divider(downloadCatalog);
         }
         ui.row(downloadCatalog, R.drawable.ostt_layers, getString(R.string.models_families_link),
@@ -556,7 +560,7 @@ public class ModelsActivity extends AppCompatActivity {
         ui.note(downloadCatalog, 0, familyDescription(family, true));
         ui.section(downloadCatalog, R.string.models_versions, false);
         for (ModelDescriptor model : versions) {
-            String subtitle = languageCount(model);
+            String subtitle = languageSummary(model);
             int separator = model.displayName.lastIndexOf(" · ");
             if (separator > 0) subtitle = pair(subtitle, model.displayName.substring(separator + 3));
             if (isInstalled(model)) subtitle = pair(subtitle, getString(
@@ -1059,7 +1063,7 @@ public class ModelsActivity extends AppCompatActivity {
         String title = known ? ModelPresentation.shortName(model) : ModelPresentation.importedName(fileName);
         String size = known ? size(model) : Formatter.formatShortFileSize(this,
                 new File(modelsDir(), fileName).length());
-        String subtitle = pair(size, known ? languageCount(model) : getString(R.string.models_imported_short));
+        String subtitle = pair(size, known ? languageSummary(model) : getString(R.string.models_imported_short));
         if (fileName == null) subtitle = getString(BuildConfig.HAS_BUNDLED_MODEL
                 ? R.string.models_builtin_sub : R.string.models_builtin_retained_sub);
         if (active) ui.section(modelList, R.string.models_in_use, true);
@@ -1076,8 +1080,12 @@ public class ModelsActivity extends AppCompatActivity {
         ModelDescriptor active = activeKnownModel();
         boolean ignoresHint = active != null && active.languages.size() > 1
                 && ModelGuidance.languageLock(active) == ModelDescriptor.Capability.UNSUPPORTED;
-        ((TextView) findViewById(R.id.models_language_desc)).setText(ignoresHint
-                ? R.string.models_language_not_locked : R.string.models_language_desc_short);
+        int languageDescription = ignoresHint
+                ? R.string.models_language_not_locked : R.string.models_language_desc_short;
+        if (active != null && ModelGuidance.isEnglishOnly(active)) {
+            languageDescription = R.string.guidance_english;
+        }
+        ((TextView) findViewById(R.id.models_language_desc)).setText(languageDescription);
         boolean ignoresTranslation = active != null
                 && ModelGuidance.translation(active) == ModelDescriptor.Capability.UNSUPPORTED;
         ((TextView) findViewById(R.id.models_translate_info)).setText(ignoresTranslation

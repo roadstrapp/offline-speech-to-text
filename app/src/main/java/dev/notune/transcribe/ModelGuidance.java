@@ -11,6 +11,10 @@ final class ModelGuidance {
 
     private ModelGuidance() {}
 
+    static boolean isEnglishOnly(ModelDescriptor model) {
+        return model.languages.size() == 1 && model.languages.contains("en");
+    }
+
     static boolean isAutomaticGranite(ModelDescriptor model) {
         return ModelCatalog.GRANITE_5_FILE.equals(model.fileName)
                 || ModelCatalog.GRANITE_4_1_2B_FILE.equals(model.fileName);
@@ -39,6 +43,7 @@ final class ModelGuidance {
                 return PreferredWords.AUDIO_CHECK;
             case DefaultModelContract.FILE_NAME:
             case "parakeet-tdt-0.6b-v3-Q8_0.gguf":
+            case ModelCatalog.PARAKEET_V2_FILE:
             case "parakeet-primeline-Q4_K_M.gguf":
             case "parakeet-ultra-Q4_K_M.gguf":
                 return PreferredWords.WORD_BOOST;

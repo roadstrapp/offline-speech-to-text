@@ -40,7 +40,7 @@ final class ModelGuidanceText {
         if (ModelGuidance.translation(model) == ModelDescriptor.Capability.SUPPORTED) {
             return R.string.guidance_translation;
         }
-        if (model.languages.size() == 1 && model.languages.contains("en")) {
+        if (ModelGuidance.isEnglishOnly(model)) {
             return R.string.guidance_english;
         }
         return R.string.guidance_unknown;

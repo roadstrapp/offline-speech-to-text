@@ -14,10 +14,10 @@
     <string name="models_granite_5_difference">Speech 5 coteja las frases guardadas con el audio en modo automático o en inglés. Admite italiano.</string>
     <string name="models_granite_4_difference">4.1 2B aplica el diccionario tras la transcripción. Necesita más memoria y puede tardar más que la grabación.</string>
     <string name="models_granite_summary">Speech 5 coteja las frases guardadas con el audio en modo automático o en inglés.</string>
-    <string name="models_parakeet_summary">v3 detecta automáticamente 25 idiomas europeos.</string>
+    <string name="models_parakeet_summary">TDT v2 solo admite inglés. v3 detecta 25 idiomas europeos.</string>
     <string name="models_whisper_summary">Base traduce al inglés. Large v3 Turbo solo transcribe.</string>
     <string name="models_canary_summary">Elige el idioma antes de grabar.</string>
-    <string name="models_parakeet_intro">v3 detecta 25 idiomas europeos. primeLine está optimizado para el alemán. Ninguna versión traduce el habla.</string>
+    <string name="models_parakeet_intro">TDT v2 solo admite inglés. v3 detecta 25 idiomas europeos. primeLine está optimizado para el alemán. Ninguna versión traduce el habla.</string>
     <string name="models_whisper_intro">Las versiones multilingües detectan el idioma y traducen al inglés, salvo Turbo, que solo transcribe. Tiny.en es para inglés.</string>
     <string name="models_canary_intro">Elige el idioma antes de grabar. Consulta los idiomas disponibles en cada versión.</string>
     <string name="models_import_link">Importar un modelo</string>

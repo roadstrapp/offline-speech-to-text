@@ -11,6 +11,7 @@ import java.util.Locale;
  * Offline catalog for exact model artifacts supported by transcribe.cpp 0.5.2.
  */
 public final class ModelCatalog {
+    static final String PARAKEET_V2_FILE = "parakeet-tdt-0.6b-v2-Q4_K_M.gguf";
     static final String CANARY_FLASH_FILE = "canary-180m-flash-Q4_K_M.gguf";
     private static final long MIB = 1024L * 1024L;
     private static final String RUNTIME = "transcribe.cpp 0.5.2";
@@ -208,7 +209,7 @@ public final class ModelCatalog {
         add(models, "Parakeet", "parakeet-ctc-1.1b-gguf", "93c267c7c5c97dddc7ce98648b086422419e948b", "parakeet-ctc-1.1b-Q4_K_M.gguf", 818156576L, "9e4c104086067ee3afefbf7d41929024261682926cf0a57cc5a1f557fc5b69e5");
         add(models, "Parakeet", "parakeet-rnnt-0.6b-gguf", "3373d1aeee5a5257c94c2fa6c4b12302ce7be2aa", "parakeet-rnnt-0.6b-Q4_K_M.gguf", 476390816L, "70b32229e2b576a3be66176ebc484476f3d715d911c11a4e17167790ce378cf7");
         add(models, "Parakeet", "parakeet-rnnt-1.1b-gguf", "ed23dc01082573cc3d220a4bf12f31797f55eaf6", "parakeet-rnnt-1.1b-Q4_K_M.gguf", 825244928L, "9e8636f491867751ca5b5c18ca91adf52014b1ae406b46516a9a8680ba1049a1");
-        add(models, "Parakeet", "parakeet-tdt-0.6b-v2-gguf", "58239cf6d0ecb0af921e7936c1e5e0a8dba91dbb", "parakeet-tdt-0.6b-v2-Q4_K_M.gguf", 475491840L, "4853f9653f641d376e6f7de65d73c7a34a73677704a606727bf51acc83f999f3");
+        add(models, "Parakeet", "parakeet-tdt-0.6b-v2-gguf", "58239cf6d0ecb0af921e7936c1e5e0a8dba91dbb", PARAKEET_V2_FILE, 475491840L, "4853f9653f641d376e6f7de65d73c7a34a73677704a606727bf51acc83f999f3");
         add(models, "Parakeet", "parakeet-tdt-1.1b-gguf", "bc3855fb729e7d925e1e19c99f7b4f0fe195fb44", "parakeet-tdt-1.1b-Q4_K_M.gguf", 825248416L, "38e85773763afe7b79c8538fbd091367b4644123358ea209eeb665879e3fcb13");
         add(models, "Parakeet", "parakeet-tdt_ctc-1.1b-gguf", "3c3c2d921217597c4b3027e4012b524bad9c8bdc", "parakeet-tdt_ctc-1.1b-Q4_K_M.gguf", 825248000L, "5c27d9289e23019c459b1cef87baa5b672343733ccd3762796e68aec447169cd");
         add(models, "Parakeet", "parakeet-tdt_ctc-110m-gguf", "1c3f0d5378fdd358905cc410a93ed9e64f52d170", "parakeet-tdt_ctc-110m-Q4_K_M.gguf", 89989600L, "486414fd90185a8c8a4ced7c123cfb133ff4f7958426c6b8bd9049946b56b448");
@@ -257,7 +258,7 @@ public final class ModelCatalog {
     /** Curated picker; keep full metadata lookup for existing and manual imports. */
     public static List<ModelDescriptor> curatedDownloads() {
         java.util.Set<String> choices = new LinkedHashSet<>(Arrays.asList(
-                DefaultModelContract.FILE_NAME, "parakeet-tdt-0.6b-v3-Q8_0.gguf",
+                DefaultModelContract.FILE_NAME, PARAKEET_V2_FILE, "parakeet-tdt-0.6b-v3-Q8_0.gguf",
                 "parakeet-primeline-Q4_K_M.gguf", "parakeet-ultra-Q4_K_M.gguf",
                 CANARY_FLASH_FILE, "canary-1b-v2-Q4_K_M.gguf", GRANITE_5_FILE, GRANITE_4_1_2B_FILE,
                 "whisper-tiny.en-Q4_K_M.gguf",
@@ -317,7 +318,7 @@ public final class ModelCatalog {
                     ? ModelDescriptor.Capability.SUPPORTED
                     : ModelDescriptor.Capability.UNSUPPORTED;
             streaming = ModelDescriptor.Capability.UNSUPPORTED;
-        } else if (WHISPER_ENGLISH_FILES.contains(fileName)) {
+        } else if (WHISPER_ENGLISH_FILES.contains(fileName) || PARAKEET_V2_FILE.equals(fileName)) {
             languages.add("en");
             detection = ModelDescriptor.Capability.UNSUPPORTED;
             translation = ModelDescriptor.Capability.UNSUPPORTED;
