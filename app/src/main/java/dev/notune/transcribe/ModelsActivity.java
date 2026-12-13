@@ -614,7 +614,9 @@ public class ModelsActivity extends AppCompatActivity {
             description = pair(description, deviceFitLabel(fit));
         }
         ui.note(downloadCatalog, 0, description);
-        showCompatibility(model);
+        List<String> spoken = SpokenLanguages.read(getFilesDir());
+        boolean needsEnglish = ModelGuidance.excludesEnglish(model, spoken);
+        showCompatibility(model, spoken, needsEnglish);
         List<String> names = new ArrayList<>();
         for (String tag : model.languages) names.add(Locale.forLanguageTag(tag).getDisplayLanguage());
         names.sort(java.text.Collator.getInstance());
@@ -630,7 +632,10 @@ public class ModelsActivity extends AppCompatActivity {
         }
         ui.row(downloadCatalog, R.drawable.ostt_info, getString(R.string.models_details_title),
                 null, null, false, () -> technicalDetails(model)).setId(R.id.models_details);
-        if (active) {
+        if (needsEnglish) {
+            ui.action(actions, true, getString(R.string.ostt_language_options), R.drawable.ostt_globe,
+                    () -> showPage(PAGE_LANGUAGE)).setEnabled(!busy);
+        } else if (active) {
             ui.action(actions, true, getString(R.string.models_compare_keep,
                     ModelPresentation.shortName(model)), 0, this::handleBackNavigation);
         } else if (installed) {
@@ -655,14 +660,15 @@ public class ModelsActivity extends AppCompatActivity {
         return routes.size() < 2 ? -1 : routes.get(routes.size() - 2).getInt(EXTRA_PAGE);
     }
 
-    private void showCompatibility(ModelDescriptor model) {
-        List<String> languages = SpokenLanguages.read(getFilesDir());
+    private void showCompatibility(ModelDescriptor model, List<String> languages, boolean needsEnglish) {
         if (!SpokenLanguages.needsDetector(languages)) {
             String hint = readConfig("model_language");
             languages.clear();
             if (!hint.isEmpty() && !"auto".equalsIgnoreCase(hint)) languages.add(hint);
         }
-        if (SpokenLanguages.needsDetector(languages)
+        if (needsEnglish) {
+            ui.note(downloadCatalog, R.drawable.ostt_info, getString(R.string.models_needs_english));
+        } else if (SpokenLanguages.needsDetector(languages)
                 && model.languageChoice == ModelDescriptor.Capability.UNSUPPORTED) {
             ui.note(downloadCatalog, R.drawable.ostt_info, getString(R.string.models_list_ignored));
         } else if (languages.stream().anyMatch(language -> !model.supportsLanguage(language))) {
@@ -1188,6 +1194,7 @@ public class ModelsActivity extends AppCompatActivity {
             refreshList();
             return;
         }
+        if (needsLanguageChange(model)) return;
         ModelGuidance.DeviceFit fit = downloadFit(model);
         if (!fits(fit)) {
             snackbar(deviceFitLabel(fit));
@@ -1390,8 +1397,19 @@ public class ModelsActivity extends AppCompatActivity {
         return DOWNLOAD_LIFECYCLE.isRunning() || IMPORT_LIFECYCLE.isRunning();
     }
 
+    // Recheck on retries and selection, including a list changed in another activity.
+    private boolean needsLanguageChange(ModelDescriptor model) {
+        if (model == null || !ModelGuidance.excludesEnglish(model, SpokenLanguages.read(getFilesDir()))) {
+            return false;
+        }
+        snackbar(getString(R.string.models_needs_english));
+        if (page != PAGE_LANGUAGE) showPage(PAGE_LANGUAGE);
+        return true;
+    }
+
     private void selectModel(String fileNameOrNull) {
         if (transferBusy()) { snackbar(getString(R.string.models_busy)); return; }
+        if (needsLanguageChange(ModelCatalog.findByFileName(fileNameOrNull))) return;
         try {
             if (fileNameOrNull == null) {
                 ImportedModelSelection.deactivate(getFilesDir());

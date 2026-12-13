@@ -43,6 +43,7 @@
     <string name="models_transfer_sizes">%1$s из %2$s</string>
     <string name="models_transfer_import">Импорт модели</string>
     <string name="models_transfer_canceling">Отмена…</string>
+    <string name="models_needs_english">Чтобы использовать эту модель, добавьте английский в список сохранённых языков или очистите список.</string>
     <string name="models_list_ignored">Эта модель игнорирует сохранённый список языков.</string>
     <string name="models_mismatch">Эта модель поддерживает не все выбранные языки.</string>
     <string name="models_translation_mismatch">Эта модель не поддерживает выбранную настройку перевода.</string>

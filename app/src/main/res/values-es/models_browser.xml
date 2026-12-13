@@ -43,6 +43,7 @@
     <string name="models_transfer_sizes">%1$s de %2$s</string>
     <string name="models_transfer_import">Importando modelo</string>
     <string name="models_transfer_canceling">Cancelando…</string>
+    <string name="models_needs_english">Añade inglés a tus idiomas guardados o borra la lista para usar este modelo.</string>
     <string name="models_list_ignored">Este modelo ignora tu lista de idiomas guardada.</string>
     <string name="models_mismatch">Este modelo no admite todos los idiomas seleccionados.</string>
     <string name="models_translation_mismatch">Este modelo no admite tu ajuste de traducción.</string>

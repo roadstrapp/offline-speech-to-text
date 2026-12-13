@@ -15,6 +15,12 @@ final class ModelGuidance {
         return model.languages.size() == 1 && model.languages.contains("en");
     }
 
+    // Match language_selection::model_policy. A saved list restricts the languages
+    // a single-language model may use, even when it cannot switch between them.
+    static boolean excludesEnglish(ModelDescriptor model, List<String> spoken) {
+        return isEnglishOnly(model) && spoken.size() >= 2 && !spoken.contains("en");
+    }
+
     static boolean isAutomaticGranite(ModelDescriptor model) {
         return ModelCatalog.GRANITE_5_FILE.equals(model.fileName)
                 || ModelCatalog.GRANITE_4_1_2B_FILE.equals(model.fileName);

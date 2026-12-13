@@ -23,6 +23,10 @@ public final class ModelPresentationTest {
         ModelDescriptor v2 = ModelCatalog.findByFileName(ModelCatalog.PARAKEET_V2_FILE);
         assert "Parakeet TDT v2".equals(ModelPresentation.nameForFile(v2.fileName));
         assert ModelGuidance.isEnglishOnly(v2) && !ModelGuidance.isEnglishOnly(standard);
+        assert ModelGuidance.excludesEnglish(v2, java.util.Arrays.asList("fr", "de"));
+        assert !ModelGuidance.excludesEnglish(v2, java.util.Arrays.asList("fr", "en"));
+        assert !ModelGuidance.excludesEnglish(v2, java.util.Collections.emptyList());
+        assert !ModelGuidance.excludesEnglish(standard, java.util.Arrays.asList("fr", "de"));
         assert ModelGuidance.languageLock(v2) == ModelDescriptor.Capability.UNSUPPORTED;
         assert ModelGuidance.detection(v2) == ModelDescriptor.Capability.UNSUPPORTED;
         assert ModelGuidance.translation(v2) == ModelDescriptor.Capability.UNSUPPORTED;

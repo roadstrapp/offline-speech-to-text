@@ -90,7 +90,10 @@ final class HomeSetup {
             String title = ModelPresentation.nameForFile(name);
             ModelDescriptor model = ModelCatalog.findByFileName(name.isEmpty()
                     ? DefaultModelContract.FILE_NAME : name);
-            if (model != null && ModelGuidance.languageLock(model) == ModelDescriptor.Capability.UNSUPPORTED
+            if (model != null && ModelGuidance.isEnglishOnly(model)) {
+                display = host.getString(R.string.guidance_english);
+                settings.setDetail(display);
+            } else if (model != null && ModelGuidance.languageLock(model) == ModelDescriptor.Capability.UNSUPPORTED
                     && ModelGuidance.detection(model) == ModelDescriptor.Capability.SUPPORTED) {
                 display = host.getString(R.string.ostt_auto);
             }
