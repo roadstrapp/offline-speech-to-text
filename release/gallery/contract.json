@@ -23,7 +23,7 @@
       "id": "home-ready",
       "purpose": "Start a private dictation.",
       "navigation": "Launch after setup.",
-      "state": "Granite Speech 5 is active with automatic language detection. Voice keyboard, file transcription and live subtitles are available.",
+      "state": "Granite Speech 5 and Auto appear above the voice keyboard, file transcription and live subtitles.",
       "expected": "Home offers the microphone, file transcription and subtitle actions.",
       "capture_role": "Hero candidate",
       "sources": [
@@ -45,13 +45,17 @@
     },
     {
       "id": "settings",
-      "purpose": "Settings — Bottom Settings tab",
+      "purpose": "Choose a group of settings.",
       "navigation": "Bottom Settings tab",
-      "state": "Navigation to individual settings pages",
-      "expected": "Navigation to individual settings pages",
+      "state": "Voice input, keyboard, recording, languages and subtitles appear above Appearance, Diagnostics, Advanced and About OSTT.",
+      "expected": "Open Diagnostics from the Settings tab.",
       "capture_role": "Support",
       "sources": [
-        "app/src/main/java/dev/notune/transcribe/MainActivity.java"
+        "app/src/main/java/dev/notune/transcribe/MainActivity.java",
+        "app/src/main/res/layout/activity_main.xml",
+        "app/src/main/res/values/strings.xml",
+        "app/src/main/res/values/strings_home_navigation.xml",
+        "app/src/main/res/values/diagnostics.xml"
       ]
     },
     {
@@ -124,25 +128,36 @@
       ]
     },
     {
-      "id": "privacy",
-      "purpose": "Manage privacy and explicitly consent to temporary sensitive transcript diagnostics.",
-      "navigation": "Settings → Privacy",
-      "state": "Sensitive transcript diagnostics are off by default. The consent dialog describes the contents and one-hour capture limit.",
-      "expected": "An active capture has a visible warning and stop control. Saving sensitive text requires a separate explicit warning; clearing stops and deletes the local trace.",
+      "id": "diagnostics",
+      "purpose": "Manage local logs and export a troubleshooting report.",
+      "navigation": "Settings → Diagnostics",
+      "state": "Activity logging is off. A separate button starts one hour of text capture. Export report and Clear logs appear below.",
+      "expected": "Choose Export report to review the available contents.",
       "capture_role": "Support",
       "sources": [
-        "app/src/main/java/dev/notune/transcribe/MainActivity.java"
+        "app/src/main/java/dev/notune/transcribe/MainActivity.java",
+        "app/src/main/res/layout/activity_main.xml",
+        "app/src/main/res/values/strings.xml",
+        "app/src/main/res/values/strings_home_navigation.xml",
+        "app/src/main/res/values/diagnostics.xml",
+        "app/src/main/java/dev/notune/transcribe/DiagnosticLog.java",
+        "app/src/main/java/dev/notune/transcribe/DiagnosticReport.java",
+        "app/src/main/java/dev/notune/transcribe/TranscriptDiagnostics.java"
       ]
     },
     {
       "id": "advanced",
       "purpose": "Advanced — Settings → Advanced",
       "navigation": "Settings → Advanced",
-      "state": "Diagnostic and benchmark controls with measured values identified",
-      "expected": "Diagnostic and benchmark controls with measured values identified",
+      "state": "Testing controls are available.",
+      "expected": "Open the available tests and return to Settings.",
       "capture_role": "Support",
       "sources": [
-        "app/src/main/java/dev/notune/transcribe/MainActivity.java"
+        "app/src/main/java/dev/notune/transcribe/MainActivity.java",
+        "app/src/main/res/layout/activity_main.xml",
+        "app/src/main/res/values/strings.xml",
+        "app/src/main/res/values/strings_home_navigation.xml",
+        "app/src/main/res/values/diagnostics.xml"
       ]
     },
     {
@@ -229,7 +244,7 @@
       "id": "installed-models",
       "purpose": "Check installed models and alternatives.",
       "navigation": "Open Models.",
-      "state": "Granite Speech 5 is active and Parakeet v3 Q8 is installed. Other models include Parakeet TDT v2, labeled English only with a 475 MB download.",
+      "state": "Granite Speech 5 is active. Parakeet v3 Q8 is installed. Parakeet TDT v2 is marked English only.",
       "expected": "Choose Parakeet TDT 0.6B v2 for English or compare the available speech models.",
       "capture_role": "Hero candidate",
       "sources": [
@@ -308,7 +323,7 @@
       "id": "personal-corrections",
       "purpose": "Group misheard phrases by the spelling they should become.",
       "navigation": "Open Dictionary and select Corrections.",
-      "state": "Corrections are on. Three heard forms share Cobalt Field as their replacement. A second correction capitalizes IPF.",
+      "state": "The Corrections tab shows three heard forms for Cobalt Field and a separate capitalization rule for IPF.",
       "expected": "The list shows each replacement and its number of heard forms.",
       "capture_role": "Support",
       "sources": [
@@ -501,6 +516,96 @@
       "sources": [
         "app/src/main/java/dev/notune/transcribe/MainActivity.java",
         "app/src/main/java/dev/notune/transcribe/HomeSetup.java"
+      ]
+    },
+    {
+      "id": "diagnostics-info",
+      "purpose": "Review the contents of the activity log.",
+      "navigation": "Settings → Diagnostics → What gets logged?",
+      "state": "The app explains local storage and limits.",
+      "expected": "Activity logs exclude speech, audio and dictionary entries.",
+      "capture_role": "Support",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/MainActivity.java",
+        "app/src/main/res/layout/activity_main.xml",
+        "app/src/main/res/values/strings.xml",
+        "app/src/main/res/values/strings_home_navigation.xml",
+        "app/src/main/res/values/diagnostics.xml",
+        "app/src/main/java/dev/notune/transcribe/DiagnosticLog.java",
+        "app/src/main/java/dev/notune/transcribe/DiagnosticReport.java",
+        "app/src/main/java/dev/notune/transcribe/TranscriptDiagnostics.java"
+      ]
+    },
+    {
+      "id": "diagnostics-performance",
+      "purpose": "Choose how long to record performance details.",
+      "navigation": "Settings → Diagnostics → Performance details",
+      "state": "Logging may affect speed and battery life.",
+      "expected": "Select one hour, 24 hours or until switched off.",
+      "capture_role": "Support",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/MainActivity.java",
+        "app/src/main/res/layout/activity_main.xml",
+        "app/src/main/res/values/strings.xml",
+        "app/src/main/res/values/strings_home_navigation.xml",
+        "app/src/main/res/values/diagnostics.xml",
+        "app/src/main/java/dev/notune/transcribe/DiagnosticLog.java",
+        "app/src/main/java/dev/notune/transcribe/DiagnosticReport.java",
+        "app/src/main/java/dev/notune/transcribe/TranscriptDiagnostics.java"
+      ]
+    },
+    {
+      "id": "diagnostics-consent",
+      "purpose": "Review the warning before capturing private speech.",
+      "navigation": "Settings → Diagnostics → Capture text for 1 hour",
+      "state": "A confirmation explains which text will be stored.",
+      "expected": "After confirmation a visible banner links to the stop control.",
+      "capture_role": "Support",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/MainActivity.java",
+        "app/src/main/res/layout/activity_main.xml",
+        "app/src/main/res/values/strings.xml",
+        "app/src/main/res/values/strings_home_navigation.xml",
+        "app/src/main/res/values/diagnostics.xml",
+        "app/src/main/java/dev/notune/transcribe/DiagnosticLog.java",
+        "app/src/main/java/dev/notune/transcribe/DiagnosticReport.java",
+        "app/src/main/java/dev/notune/transcribe/TranscriptDiagnostics.java"
+      ]
+    },
+    {
+      "id": "diagnostics-export",
+      "purpose": "Choose what goes into a diagnostic report.",
+      "navigation": "Settings → Diagnostics → Export report",
+      "state": "Include transcript text starts unchecked.",
+      "expected": "Audio stays out of the report. Including transcript text requires a separate choice.",
+      "capture_role": "Support",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/MainActivity.java",
+        "app/src/main/res/layout/activity_main.xml",
+        "app/src/main/res/values/strings.xml",
+        "app/src/main/res/values/strings_home_navigation.xml",
+        "app/src/main/res/values/diagnostics.xml",
+        "app/src/main/java/dev/notune/transcribe/DiagnosticLog.java",
+        "app/src/main/java/dev/notune/transcribe/DiagnosticReport.java",
+        "app/src/main/java/dev/notune/transcribe/TranscriptDiagnostics.java"
+      ]
+    },
+    {
+      "id": "diagnostics-clear",
+      "purpose": "Review which logs and saved text will be removed.",
+      "navigation": "Settings → Diagnostics → Clear logs",
+      "state": "A confirmation appears before deletion.",
+      "expected": "Clearing stops text capture and preserves any files already exported.",
+      "capture_role": "Support",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/MainActivity.java",
+        "app/src/main/res/layout/activity_main.xml",
+        "app/src/main/res/values/strings.xml",
+        "app/src/main/res/values/strings_home_navigation.xml",
+        "app/src/main/res/values/diagnostics.xml",
+        "app/src/main/java/dev/notune/transcribe/DiagnosticLog.java",
+        "app/src/main/java/dev/notune/transcribe/DiagnosticReport.java",
+        "app/src/main/java/dev/notune/transcribe/TranscriptDiagnostics.java"
       ]
     }
   ]

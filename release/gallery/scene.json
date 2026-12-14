@@ -18,10 +18,11 @@
       "replacement": "IPF"
     },
     "model_choices": [
-      "Granite Speech 5 is active and Parakeet v3 Q8 is installed. Other models include Parakeet TDT v2, labeled English only with a 475 MB download.",
-      "Granite Speech 5 and Parakeet TDT v2 appear side by side. The table shows English only for v2 and distinguishes audio checks from word boosts."
-    ]
+      "Granite Speech 5 is active. Parakeet v3 Q8 is installed. Parakeet TDT v2 is marked English only."
+    ],
+    "settings": "Voice input, keyboard, recording, languages and subtitles appear above Appearance, Diagnostics, Advanced and About OSTT.",
+    "diagnostics": "Activity logging is off. A separate button starts one hour of text capture. Export report and Clear logs appear below."
   },
-  "provenance": "Native screenshots from the 0.35.0 release qualification on a Pixel 6a.",
-  "capture_relationship": "The Android validation build shows the English Parakeet option and the model comparison. The dictionary screens use fictional preferred names and grouped corrections."
+  "provenance": "Native screenshots from the 0.36.0 release qualification on a Pixel 6a.",
+  "capture_relationship": "The Android validation build shows the model picker, grouped corrections, Settings and Diagnostics. The correction examples use fictional names."
 }

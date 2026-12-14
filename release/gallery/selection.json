@@ -1,35 +1,35 @@
 {
-  "release": "0.35.0",
+  "release": "0.36.0",
   "images": [
     {
       "screen": "home-ready",
       "image": "images/granite-home.png",
-      "caption": "Tap the microphone to start dictating.",
-      "sha256": "d55d1995e808535eb4ef4949f1abfd4c1f3d9873c1aee7c05cf8cf8242b5defd"
+      "caption": "Tap the microphone to dictate on your device.",
+      "sha256": "911341637cf87e2d196acafcb20c425885289b0afc2f90929282a46b02e685e1"
     },
     {
       "screen": "installed-models",
       "image": "images/granite-installed-models.png",
-      "caption": "Choose Parakeet TDT v2 for English dictation.",
-      "sha256": "b152a2364586e269ec95a29228861917ddf1f62f5d6adef4cf471cf74326430f"
-    },
-    {
-      "screen": "compare-models",
-      "image": "images/comparison.png",
-      "caption": "Compare languages and dictionary support before downloading.",
-      "sha256": "5b233f8f977456ab02a9104f7c6a85ac63ea50695630da5ce03cbe5df6511c13"
-    },
-    {
-      "screen": "dictionary-words",
-      "image": "images/preferred-words.png",
-      "caption": "Save the names and phrases you use often.",
-      "sha256": "605f29c5212e720731988aea81e100bb37dee3fd54fc6a4a3d8a8145aa70e2c2"
+      "caption": "See which model is active and compare alternatives.",
+      "sha256": "9f4b65e51b839c1cbf6f5d159ace1d620c3f0e9918e51dd424cfbd79aeb9155e"
     },
     {
       "screen": "personal-corrections",
       "image": "images/corrections-list.png",
-      "caption": "Give several mishearings one spelling.",
-      "sha256": "41435e819beb15ae0f422af29b1cf95cb40352479ec97100ff6b6dfaa9f9606e"
+      "caption": "Save several ways a name gets misheard under one correction.",
+      "sha256": "f0e1ce590dacdb94030d65912c93006934246f9e3418813d703b2d49d8b696d7"
+    },
+    {
+      "screen": "settings",
+      "image": "images/settings.png",
+      "caption": "Find dictation tools and app settings in separate groups.",
+      "sha256": "5bcb2a4010b31bf9ee191ba155cdd2592fc049d3fd78e57fd729f4545e07e56e"
+    },
+    {
+      "screen": "diagnostics",
+      "image": "images/diagnostics.png",
+      "caption": "Export one report with or without captured transcript text.",
+      "sha256": "9caebebe1fb13b011641169592ae45bc56f0a6c28444890475ea32d0109b6184"
     }
   ]
 }
