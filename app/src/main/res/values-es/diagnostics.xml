@@ -7,7 +7,7 @@
     <string name="setting_diagnostic_logging_desc">El registro está desactivado de forma predeterminada. Los registros de actividad incluyen errores, detalles del modelo y tiempos de procesamiento. Nunca incluyen audio, texto reconocido ni tu diccionario. OSTT conserva los últimos 64 KiB, o 1 MiB con los datos de rendimiento.\n\nLa captura de texto es independiente. No se envía nada automáticamente.</string>
     <string name="troubleshooting_title">Datos de rendimiento</string>
     <string name="troubleshooting_warning_title">¿Añadir datos de rendimiento?</string>
-    <string name="troubleshooting_warning">Registra el tiempo de CPU, el nivel de batería y el estado térmico durante el dictado. Esto puede afectar a la velocidad y la duración de la batería. El registro indica cuándo dictas, sin incluir audio ni texto.</string>
+    <string name="troubleshooting_warning">Registra el tiempo de CPU, el nivel de batería, la fuente de alimentación y el estado térmico durante el dictado. Esto puede afectar a la velocidad y la duración de la batería. El registro indica cuándo dictas, sin incluir audio ni texto.</string>
     <string name="troubleshooting_enable">Durante 1 hora</string>
     <string name="troubleshooting_enable_day">Durante 24 horas</string>
     <string name="troubleshooting_enable_forever">Hasta que lo desactive</string>

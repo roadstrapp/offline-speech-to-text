@@ -7,7 +7,7 @@
     <string name="setting_diagnostic_logging_desc">Die Protokollierung ist standardmäßig aus. Aktivitätsprotokolle enthalten Fehler, Modelldetails und Zeitangaben. Sie enthalten nie Audio, erkannten Text oder dein Wörterbuch. OSTT behält die neuesten Einträge bis zu einer Größe von 64 KiB, mit Leistungsdaten bis zu 1 MiB.\n\nDie Texterfassung ist separat. Es wird nichts automatisch gesendet.</string>
     <string name="troubleshooting_title">Leistungsdaten</string>
     <string name="troubleshooting_warning_title">Leistungsdaten hinzufügen?</string>
-    <string name="troubleshooting_warning">Beim Diktieren CPU-Zeit, Akkustand und thermischen Zustand protokollieren. Das kann die App verlangsamen und die Akkulaufzeit verkürzen. Das Protokoll zeigt, wann du diktierst, enthält aber weder Audio noch Text.</string>
+    <string name="troubleshooting_warning">Beim Diktieren CPU-Zeit, Akkustand, Stromquelle und thermischen Zustand protokollieren. Das kann die App verlangsamen und die Akkulaufzeit verkürzen. Das Protokoll zeigt, wann du diktierst, enthält aber weder Audio noch Text.</string>
     <string name="troubleshooting_enable">Für 1 Stunde</string>
     <string name="troubleshooting_enable_day">Für 24 Stunden</string>
     <string name="troubleshooting_enable_forever">Bis zur Deaktivierung</string>

@@ -7,7 +7,7 @@
     <string name="setting_diagnostic_logging_desc">Logging is off by default. Activity logs include errors, model details and timing. They never include audio, recognized text or your dictionary. OSTT keeps the most recent 64 KiB, or 1 MiB with performance details.\n\nText capture is separate. Nothing is sent automatically.</string>
     <string name="troubleshooting_title">Performance details</string>
     <string name="troubleshooting_warning_title">Add performance details?</string>
-    <string name="troubleshooting_warning">Log CPU time, battery level and thermal status during dictation. This can affect speed and battery life. The log shows when you dictate, without audio or text.</string>
+    <string name="troubleshooting_warning">Log CPU time, battery level, power source and thermal status during dictation. This can affect speed and battery life. The log shows when you dictate, without audio or text.</string>
     <string name="troubleshooting_enable">For 1 hour</string>
     <string name="troubleshooting_enable_day">For 24 hours</string>
     <string name="troubleshooting_enable_forever">Until I turn it off</string>

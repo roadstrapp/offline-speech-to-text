@@ -7,7 +7,7 @@
     <string name="setting_diagnostic_logging_desc">La journalisation est désactivée par défaut. Les journaux d’activité indiquent les erreurs, les détails du modèle et les temps de traitement. Ils n’incluent jamais le son, le texte reconnu ou votre dictionnaire. OSTT conserve les 64 KiB les plus récents, ou 1 MiB avec les données de performance.\n\nLa capture de texte est indépendante. Rien n’est envoyé automatiquement.</string>
     <string name="troubleshooting_title">Données de performance</string>
     <string name="troubleshooting_warning_title">Ajouter les données de performance ?</string>
-    <string name="troubleshooting_warning">Pendant la dictée, consignez le temps processeur, le niveau de batterie et l’état thermique. Cela peut ralentir l’application et réduire l’autonomie. Le journal indique quand vous dictez, sans audio ni texte.</string>
+    <string name="troubleshooting_warning">Pendant la dictée, consignez le temps processeur, le niveau de batterie, la source d’alimentation et l’état thermique. Cela peut ralentir l’application et réduire l’autonomie. Le journal indique quand vous dictez, sans audio ni texte.</string>
     <string name="troubleshooting_enable">Pendant 1 heure</string>
     <string name="troubleshooting_enable_day">Pendant 24 heures</string>
     <string name="troubleshooting_enable_forever">Jusqu’à désactivation</string>
