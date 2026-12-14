@@ -72,6 +72,7 @@ final class TroubleshootingControls {
         binding = true;
         boolean enabled = DiagnosticLog.isTroubleshootingEnabled(activity.getFilesDir());
         toggle.setEnabled(DiagnosticLog.isEnabled(activity.getFilesDir()));
+        toggle.setVisibility(toggle.isEnabled() ? View.VISIBLE : View.GONE);
         toggle.setChecked(enabled);
         banner.setVisibility(enabled ? View.VISIBLE : View.GONE);
         binding = false;

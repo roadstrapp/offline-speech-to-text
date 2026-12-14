@@ -147,7 +147,7 @@
 <string name="file_save_failed">Não foi possível salvar a transcrição</string>
 <string name="file_not_audio">Este arquivo não parece ser de áudio</string>
     <string name="setting_bluetooth_mic">Usar microfone Bluetooth quando conectado</string>
-    <string name="setting_bluetooth_mic_desc">Grava com um headset Bluetooth ou um aparelho auditivo LE Audio conectado no teclado de voz, na janela de entrada, na gravação longa e na entrada de voz de outros apps. Enquanto o microfone está ativo, o headset muda para o modo de chamada, então músicas e outros sons ficam com qualidade menor até o fim da gravação. Se nenhum estiver conectado, o microfone do telefone é usado.</string>
+    <string name="setting_bluetooth_mic_desc">Sem fone conectado, usa o microfone do telefone. A qualidade do áudio Bluetooth pode cair durante a gravação.</string>
     <string name="mic_toggle_bluetooth">Microfone Bluetooth</string>
     <string name="mic_toggle_phone">Microfone do telefone</string>
     <string name="mic_toggle_desc_bluetooth">Gravando com o microfone Bluetooth. Toque para mudar para o microfone do telefone.</string>

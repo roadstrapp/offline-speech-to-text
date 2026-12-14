@@ -147,7 +147,7 @@
 <string name="file_save_failed">Не удалось сохранить текст</string>
 <string name="file_not_audio">Этот файл не похож на аудиофайл</string>
     <string name="setting_bluetooth_mic">Использовать Bluetooth-микрофон, если подключён</string>
-    <string name="setting_bluetooth_mic_desc">Запись через подключённую Bluetooth-гарнитуру или слуховой аппарат LE Audio в голосовой клавиатуре, окне ввода, длинной записи и голосовом вводе для других приложений. Пока микрофон включён, гарнитура переходит в режим звонка, поэтому музыка и другие звуки звучат хуже до конца записи. Если ничего не подключено, используется микрофон телефона.</string>
+    <string name="setting_bluetooth_mic_desc">Без гарнитуры используется микрофон телефона. Во время записи качество звука Bluetooth может снизиться.</string>
     <string name="mic_toggle_bluetooth">Bluetooth-микрофон</string>
     <string name="mic_toggle_phone">Микрофон телефона</string>
     <string name="mic_toggle_desc_bluetooth">Запись через Bluetooth-микрофон. Нажмите, чтобы переключиться на микрофон телефона.</string>

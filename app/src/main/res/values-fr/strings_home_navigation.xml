@@ -8,10 +8,10 @@
     <string name="home_model_language">Modèle et langue</string>
     <string name="home_recording_title">Enregistrement et pauses</string>
     <string name="home_subtitles_short">Sous-titres en direct</string>
-    <string name="home_privacy_title">Confidentialité et diagnostic</string>
+    <string name="home_privacy_title">Diagnostic</string>
     <string name="home_advanced_title">Options avancées</string>
     <string name="home_about_title">À propos et aide</string>
-    <string name="home_diagnostics_info">À propos des journaux de diagnostic</string>
+    <string name="home_diagnostics_info">Que contiennent les journaux ?</string>
     <string name="home_predecode_info">À propos du traitement anticipé</string>
     <string name="home_back">Retour</string>
     <string name="home_on_device_model">%1$s · Sur l’appareil</string>

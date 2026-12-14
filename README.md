@@ -18,7 +18,7 @@ Offline Speech to Text (OSTT) turns speech into text on your Android phone. Reco
 - Speech model downloads continue when you leave the screen or switch apps. Return to Speech models to check progress or cancel, or use the notification when enabled.
 - Try **Settings → Advanced → AI cleanup preview** for English hesitation and punctuation suggestions. Compare them with the unchanged original before copying. This experimental feature does not replace arbitrary misspelled words or change other dictation results.
 - Run the built-in benchmark to compare thread settings for the active model. Automatic inference uses at most two performance cores. Optimized Arm64 inference has a baseline fallback for older phones.
-- Use a true-black AMOLED dark appearance, choose light, or follow the system setting. A bounded diagnostic log is available for troubleshooting. Detailed troubleshooting requires a separate timed consent; [the diagnostic guide](docs/power-diagnostics.md) explains its contents and limits.
+- Choose a true-black AMOLED theme, light mode or the system setting. Open Settings → Diagnostics to [export a report](docs/power-diagnostics.md).
 
 ## Screenshots
 
@@ -59,7 +59,7 @@ Apps can use OSTT through standard Android APIs. `ACTION_RECOGNIZE_SPEECH` opens
 
 The app makes no network request on launch. A network connection opens only after the user confirms a model download. Speech recognition and dictionary processing run on the device. Models remain in app-private storage across ordinary updates.
 
-Diagnostics are disabled by default. Ordinary logging contains fixed timing and resource metadata, excluding audio and transcript content. Detailed collection offers 1 hour, 24 hours or continuous collection until manually disabled. Log export requires an explicit Save or Share action. A separate, one-hour sensitive transcript diagnostics mode can record raw and corrected caller-audio text locally, only after its own warning and consent. See the [diagnostics guide](docs/power-diagnostics.md#sensitive-transcript-diagnostics) for scope, retention and export. Experimental long-dictation preparation is separately opt-in and disabled by default; its latency and battery effects depend on the phone and model.
+Logging is off by default. Activity logs record errors and timing. You can add performance details for one hour, 24 hours or until you switch them off. Audio is never included. [Text capture](docs/power-diagnostics.md#sensitive-transcript-diagnostics) requires separate consent and lasts up to one hour. Select **Include transcript text** for each report that needs the saved text. The experimental option to prepare long dictations during recording is off by default. Its speed and battery effects depend on the phone and model.
 
 ## Build and contribute
 

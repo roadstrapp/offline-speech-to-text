@@ -20,7 +20,7 @@ All `SpeechRecognizer` construction and control calls must run on the main threa
 The experimental **Prepare long dictation while recording** setting affects only
 OSTT's own voice keyboard. It prepares
 existing overlapping windows while keeping results private and retaining continuous
-speech across ordinary pauses. Detailed troubleshooting is a separate, warned local opt-in for one hour, 24 hours or until manually disabled;
+speech across ordinary pauses. You can enable **Performance details** for one hour, 24 hours or until you turn it off. For details,
 see [Power and performance diagnostics](power-diagnostics.md). It preserves
 provider eligibility and the caller's ownership and retry obligations.
 

@@ -37,7 +37,6 @@ import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.bottomnavigation.BottomNavigationView;
 import androidx.appcompat.app.AppCompatDelegate;
 import androidx.core.content.ContextCompat;
-import androidx.core.content.FileProvider;
 import androidx.core.view.ViewCompat;
 import androidx.core.widget.ImageViewCompat;
 
@@ -45,7 +44,6 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.snackbar.Snackbar;
 
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.util.ArrayList;
@@ -60,9 +58,7 @@ public class MainActivity extends AppCompatActivity {
     private static final int PERM_REQ_CODE = 101;
     private static final int REQ_VOICE_TEST = 202;
     private static final int REQ_SAVE_DIAGNOSTICS = 203;
-    private static final int REQ_SAVE_TRANSCRIPT_DIAGNOSTICS = 204;
     private static final int MIN_TOUCH_TARGET_DP = 48;
-    private static final int MAX_SHARED_DIAGNOSTIC_FILES = 8;
     private static final long TRANSCRIPT_DIAGNOSTICS_REFRESH_MS = 15_000L;
 
     static {
@@ -95,6 +91,13 @@ public class MainActivity extends AppCompatActivity {
     private boolean returnToHome;
     private HomeSetup homeSetup;
     private DictationResult result;
+    // Keep consent tied to one snapshot across rotation. Never put speech in saved instance state.
+    public static final class PendingReport extends androidx.lifecycle.ViewModel {
+        private byte[] bytes;
+    }
+    private PendingReport pendingReport;
+    private Button exportReport;
+    private boolean bindingLogSwitch;
     private AlertDialog resultDialog;
 
     // Keep an on-screen result through configuration changes, never in saved state or on disk.
@@ -135,11 +138,6 @@ public class MainActivity extends AppCompatActivity {
                 thread.setDaemon(true);
                 return thread;
             });
-    private final ExecutorService transcriptExportIo = Executors.newSingleThreadExecutor(runnable -> {
-        Thread thread = new Thread(runnable, "transcript-diagnostic-export");
-        thread.setDaemon(true);
-        return thread;
-    });
     private final ExecutorService diagnosticIo = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "diagnostic-export");
         thread.setDaemon(true);
@@ -154,6 +152,7 @@ public class MainActivity extends AppCompatActivity {
         returnToHome = savedInstanceState != null && savedInstanceState.getBoolean("from_home");
         setContentView(R.layout.activity_main);
 
+        pendingReport = new androidx.lifecycle.ViewModelProvider(this).get(PendingReport.class);
         result = new androidx.lifecycle.ViewModelProvider(this).get(DictationResult.class);
         homeSetup = new HomeSetup(this);
         statusText = findViewById(R.id.text_status);
@@ -238,30 +237,26 @@ public class MainActivity extends AppCompatActivity {
         CompoundButton diagnosticSwitch = findViewById(R.id.switch_diagnostic_logging);
         diagnosticSwitch.setChecked(DiagnosticLog.isEnabled(getFilesDir()));
         diagnosticSwitch.setOnCheckedChangeListener((buttonView, enabled) -> {
+            if (bindingLogSwitch) return;
             try {
                 DiagnosticLog.setEnabled(getFilesDir(), enabled);
                 if (enabled) {
                     DiagnosticLog.event(getFilesDir(), "app_start",
                             "process=app,version_code=" + BuildConfig.VERSION_CODE);
                 }
-            } catch (IOException e) {
+            } catch (IOException | RuntimeException e) {
+                bindingLogSwitch = true;
+                diagnosticSwitch.setChecked(DiagnosticLog.isEnabled(getFilesDir()));
+                bindingLogSwitch = false;
                 snackbar(getString(R.string.diagnostic_log_error));
             }
             if (troubleshootingControls != null) troubleshootingControls.resume();
         });
         troubleshootingControls = new TroubleshootingControls(this);
-        findViewById(R.id.btn_clear_diagnostic_log).setOnClickListener(v -> {
-            try {
-                DiagnosticLog.clear(getFilesDir());
-                snackbar(getString(R.string.diagnostic_log_cleared));
-            } catch (IOException e) {
-                snackbar(getString(R.string.diagnostic_log_error));
-            }
-        });
-        findViewById(R.id.btn_save_diagnostic_log).setOnClickListener(v ->
-                chooseDiagnosticExportDestination());
-        findViewById(R.id.btn_share_diagnostic_log).setOnClickListener(v ->
-                shareDiagnosticLog());
+        findViewById(R.id.btn_clear_diagnostic_log).setOnClickListener(v -> confirmClearDiagnostics());
+        exportReport = findViewById(R.id.btn_save_diagnostic_log);
+        exportReport.setEnabled(pendingReport.bytes == null);
+        exportReport.setOnClickListener(v -> confirmDiagnosticExport());
         transcriptDiagnosticsBanner = findViewById(R.id.transcript_diagnostics_banner);
         transcriptDiagnosticsStatus = findViewById(R.id.text_transcript_diagnostics_status);
         transcriptDiagnosticsEnableButton = findViewById(R.id.btn_enable_transcript_diagnostics);
@@ -270,10 +265,6 @@ public class MainActivity extends AppCompatActivity {
         transcriptDiagnosticsEnableButton.setOnClickListener(v ->
                 confirmEnableTranscriptDiagnostics());
         transcriptDiagnosticsStopButton.setOnClickListener(v -> stopTranscriptDiagnostics());
-        findViewById(R.id.btn_save_transcript_diagnostics).setOnClickListener(v ->
-                chooseTranscriptDiagnosticExportDestination());
-        findViewById(R.id.btn_clear_transcript_diagnostics).setOnClickListener(v ->
-                clearTranscriptDiagnostics());
         transcriptDiagnosticsEnableButton.setEnabled(false);
         transcriptDiagnosticsStopButton.setEnabled(false);
         findViewById(R.id.btn_source).setOnClickListener(v -> openLink(
@@ -823,15 +814,16 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         if (requestCode == REQ_SAVE_DIAGNOSTICS) {
-            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
-                writeDiagnosticExport(data.getData());
+            byte[] snapshot = pendingReport.bytes;
+            pendingReport.bytes = null;
+            exportReport.setEnabled(true);
+            if (resultCode != RESULT_OK) return;
+            Uri destination = data == null ? null : data.getData();
+            if (snapshot == null || destination == null || !"content".equals(destination.getScheme())) {
+                snackbar(getString(R.string.diagnostic_log_export_error));
+                return;
             }
-            return;
-        }
-        if (requestCode == REQ_SAVE_TRANSCRIPT_DIAGNOSTICS) {
-            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
-                writeTranscriptDiagnosticExport(data.getData());
-            }
+            writeDiagnosticExport(destination, snapshot);
             return;
         }
         if (requestCode == REQ_VOICE_TEST && resultCode == RESULT_OK && data != null) {
@@ -909,22 +901,33 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
-    private void clearTranscriptDiagnostics() {
+    private void confirmClearDiagnostics() {
+        if (!canPresentActiveDiagnosticUi()) return;
+        dismissTranscriptDiagnosticsDialog();
+        transcriptDiagnosticsDialog = new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.diagnostic_log_clear_title)
+                .setMessage(R.string.diagnostic_log_clear_desc)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.diagnostic_log_clear, (dialog, which) -> clearDiagnostics())
+                .show();
+    }
+
+    private void clearDiagnostics() {
         final File filesDir = getFilesDir();
         executeTranscriptControl(() -> {
             try {
                 TranscriptDiagnostics.clear(filesDir);
+                DiagnosticLog.clear(filesDir);
                 boolean active = TranscriptDiagnostics.captureToken(filesDir) != null;
                 runOnUiThread(() -> {
                     applyTranscriptDiagnosticsState(active);
                     if (canUpdateTranscriptUi()) {
-                        snackbar(getString(R.string.transcript_diagnostics_cleared));
+                        snackbar(getString(R.string.diagnostic_log_cleared));
                     }
                 });
             } catch (IOException | RuntimeException exception) {
-                Log.w(TAG, "Could not clear transcript diagnostics: "
-                        + exception.getClass().getSimpleName());
-                refreshTranscriptDiagnosticsAfterError(R.string.transcript_diagnostics_error);
+                Log.w(TAG, "Could not clear diagnostics: " + exception.getClass().getSimpleName());
+                refreshTranscriptDiagnosticsAfterError(R.string.diagnostic_log_error);
             }
         });
     }
@@ -966,12 +969,16 @@ public class MainActivity extends AppCompatActivity {
         transcriptDiagnosticsBanner.setVisibility(active ? View.VISIBLE : View.GONE);
         transcriptDiagnosticsStatus.setText(active
                 ? R.string.transcript_diagnostics_status_active
-                : R.string.transcript_diagnostics_status_inactive);
+                : DiagnosticReport.hasTranscripts(getFilesDir())
+                    ? R.string.transcript_diagnostics_retained
+                    : R.string.transcript_diagnostics_status_inactive);
         transcriptDiagnosticsStatus.setTextColor(active
                 ? themeColor(com.google.android.material.R.attr.colorError)
                 : themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant));
         transcriptDiagnosticsEnableButton.setEnabled(!active && !transcriptEnableInFlight);
         transcriptDiagnosticsStopButton.setEnabled(active);
+        transcriptDiagnosticsEnableButton.setVisibility(active ? View.GONE : View.VISIBLE);
+        transcriptDiagnosticsStopButton.setVisibility(active ? View.VISIBLE : View.GONE);
         stopTranscriptDiagnosticsRefresh();
         if (transcriptRefreshAllowed) {
             transcriptRefreshHandler.postDelayed(
@@ -1013,191 +1020,79 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    private void executeTranscriptExport(Runnable task) {
-        if (diagnosticUiDestroyed || transcriptExportIo.isShutdown()) return;
-        try {
-            transcriptExportIo.execute(task);
-        } catch (java.util.concurrent.RejectedExecutionException ignored) {
-            // Activity is destroying; ignore late export submissions.
-        }
-    }
-
-    private void chooseTranscriptDiagnosticExportDestination() {
-        if (!canPresentActiveDiagnosticUi()) return;
-        final File filesDir = getFilesDir();
-        executeTranscriptExport(() -> {
-            try {
-                if (TranscriptDiagnostics.snapshot(filesDir).length == 0) {
-                    postDiagnosticMessage(R.string.transcript_diagnostics_empty);
-                    return;
-                }
-                runOnUiThread(this::confirmSaveTranscriptDiagnostics);
-            } catch (IOException | RuntimeException exception) {
-                Log.w(TAG, "Could not inspect transcript diagnostics: "
-                        + exception.getClass().getSimpleName());
-                postDiagnosticMessage(R.string.transcript_diagnostics_export_error);
-            }
-        });
-    }
-
-    private void confirmSaveTranscriptDiagnostics() {
-        if (!canPresentActiveDiagnosticUi()) return;
+    private void confirmDiagnosticExport() {
+        if (!canPresentActiveDiagnosticUi() || pendingReport.bytes != null) return;
         dismissTranscriptDiagnosticsDialog();
-        transcriptDiagnosticsDialog = new MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.transcript_diagnostics_export_title)
-                .setMessage(R.string.transcript_diagnostics_export_message)
+        MaterialAlertDialogBuilder dialog = new MaterialAlertDialogBuilder(this);
+        View options = android.view.LayoutInflater.from(dialog.getContext())
+                .inflate(R.layout.dialog_diagnostic_export, null);
+        CompoundButton includeText = options.findViewById(R.id.include_transcript_text);
+        boolean available = DiagnosticReport.hasTranscripts(getFilesDir());
+        includeText.setChecked(false);
+        includeText.setEnabled(available);
+        TextView hint = options.findViewById(R.id.export_text_hint);
+        hint.setText(available ? R.string.diagnostic_text_warning : R.string.diagnostic_text_missing);
+        transcriptDiagnosticsDialog = dialog.setTitle(R.string.diagnostic_log_save)
+                .setView(options)
                 .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(R.string.transcript_diagnostics_export_confirm,
-                        (dialog, which) -> launchTranscriptDiagnosticCreateDocument())
+                .setPositiveButton(R.string.diagnostic_save_as, (ignored, which) ->
+                        prepareDiagnosticReport(available && includeText.isChecked()))
                 .show();
     }
 
-    private void launchTranscriptDiagnosticCreateDocument() {
-        if (!canPresentActiveDiagnosticUi()) return;
+    private void prepareDiagnosticReport(boolean includeText) {
+        if (!canPresentActiveDiagnosticUi() || !exportReport.isEnabled()) return;
+        exportReport.setEnabled(false);
+        if (!executeTranscriptControl(() -> {
+            try {
+                byte[] snapshot = DiagnosticReport.snapshot(getFilesDir(), BuildConfig.VERSION_NAME,
+                        BuildConfig.VERSION_CODE, android.os.Build.VERSION.SDK_INT, includeText);
+                runOnUiThread(() -> chooseReportLocation(snapshot, includeText));
+            } catch (IOException | RuntimeException failure) {
+                runOnUiThread(this::reportPreparationFailed);
+            }
+        })) reportPreparationFailed();
+    }
+
+    private void reportPreparationFailed() {
+        if (!canUpdateTranscriptUi()) return;
+        pendingReport.bytes = null;
+        exportReport.setEnabled(true);
+        snackbar(getString(R.string.diagnostic_log_export_error));
+    }
+
+    private void chooseReportLocation(byte[] snapshot, boolean includeText) {
+        if (!canUpdateTranscriptUi()) return;
+        if (!canPresentActiveDiagnosticUi() || !"privacy".equals(homeDestination)) {
+            exportReport.setEnabled(true);
+            return;
+        }
+        String timestamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date());
+        String prefix = includeText ? "ostt-report-with-text-" : "ostt-report-";
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("text/plain")
+                .putExtra(Intent.EXTRA_TITLE, prefix + timestamp + ".txt");
+        pendingReport.bytes = snapshot;
         try {
-            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
-                    .addCategory(Intent.CATEGORY_OPENABLE)
-                    .setType("text/plain")
-                    .putExtra(Intent.EXTRA_TITLE, transcriptDiagnosticExportFileName());
-            startActivityForResult(intent, REQ_SAVE_TRANSCRIPT_DIAGNOSTICS);
-        } catch (ActivityNotFoundException exception) {
-            snackbar(getString(R.string.transcript_diagnostics_export_error));
+            startActivityForResult(intent, REQ_SAVE_DIAGNOSTICS);
+        } catch (RuntimeException failure) {
+            reportPreparationFailed();
         }
     }
 
-    private void writeTranscriptDiagnosticExport(Uri destination) {
-        final File filesDir = getFilesDir();
-        executeTranscriptExport(() -> {
-            try {
-                byte[] snapshot = TranscriptDiagnostics.snapshot(filesDir);
-                if (snapshot.length == 0) {
-                    postDiagnosticMessage(R.string.transcript_diagnostics_empty);
-                    return;
-                }
-                try (OutputStream output = getContentResolver()
-                        .openOutputStream(destination, "wt")) {
-                    if (output == null) throw new IOException("No output stream");
-                    output.write(snapshot);
-                }
-                postDiagnosticMessage(R.string.transcript_diagnostics_saved);
-            } catch (IOException | RuntimeException exception) {
-                Log.w(TAG, "Could not export transcript diagnostics: "
-                        + exception.getClass().getSimpleName());
-                postDiagnosticMessage(R.string.transcript_diagnostics_export_error);
-            }
-        });
-    }
-
-    private static String transcriptDiagnosticExportFileName() {
-        String timestamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
-                .format(new Date());
-        return "ostt-sensitive-transcript-diagnostics-" + timestamp + ".txt";
-    }
-
-
-    private void chooseDiagnosticExportDestination() {
+    private void writeDiagnosticExport(Uri destination, byte[] snapshot) {
         diagnosticIo.execute(() -> {
             try {
-                if (DiagnosticLog.snapshot(getFilesDir()).length == 0) {
-                    postDiagnosticMessage(R.string.diagnostic_log_empty);
-                    return;
-                }
-                runOnUiThread(() -> {
-                    if (!canPresentDiagnosticUi()) return;
-                    try {
-                        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
-                                .addCategory(Intent.CATEGORY_OPENABLE)
-                                .setType("text/plain")
-                                .putExtra(Intent.EXTRA_TITLE, diagnosticExportFileName());
-                        startActivityForResult(intent, REQ_SAVE_DIAGNOSTICS);
-                    } catch (ActivityNotFoundException exception) {
-                        snackbar(getString(R.string.diagnostic_log_export_error));
-                    }
-                });
-            } catch (IOException | RuntimeException exception) {
-                postDiagnosticMessage(R.string.diagnostic_log_export_error);
-            }
-        });
-    }
-
-    private void writeDiagnosticExport(Uri destination) {
-        diagnosticIo.execute(() -> {
-            try {
-                byte[] snapshot = DiagnosticLog.snapshot(getFilesDir());
-                if (snapshot.length == 0) {
-                    postDiagnosticMessage(R.string.diagnostic_log_empty);
-                    return;
-                }
-                try (OutputStream output = getContentResolver()
-                        .openOutputStream(destination, "wt")) {
-                    if (output == null) throw new IOException("No output stream");
+                try (OutputStream output = getContentResolver().openOutputStream(destination, "wt")) {
+                    if (output == null) throw new IOException("Cannot open report destination");
                     output.write(snapshot);
                 }
                 postDiagnosticMessage(R.string.diagnostic_log_saved);
-            } catch (IOException | RuntimeException exception) {
+            } catch (IOException | RuntimeException failure) {
                 postDiagnosticMessage(R.string.diagnostic_log_export_error);
             }
         });
-    }
-
-    private void shareDiagnosticLog() {
-        diagnosticIo.execute(() -> {
-            try {
-                byte[] snapshot = DiagnosticLog.snapshot(getFilesDir());
-                if (snapshot.length == 0) {
-                    postDiagnosticMessage(R.string.diagnostic_log_empty);
-                    return;
-                }
-                File directory = new File(getCacheDir(), "diagnostics");
-                if (!directory.isDirectory() && !directory.mkdirs()) {
-                    throw new IOException("Could not create diagnostics cache");
-                }
-                pruneSharedDiagnosticFiles(directory);
-                // A unique immutable snapshot prevents a later share from
-                // changing the bytes behind an earlier recipient's grant.
-                File export = new File(directory,
-                        "ostt-diagnostics-share-" + System.currentTimeMillis() + "-"
-                                + System.nanoTime() + ".txt");
-                try (OutputStream output = new FileOutputStream(export, false)) {
-                    output.write(snapshot);
-                }
-                if (!export.setReadOnly()) {
-                    throw new IOException("Could not protect diagnostics snapshot");
-                }
-                Uri uri = FileProvider.getUriForFile(
-                        this, getPackageName() + ".fileprovider", export);
-                Intent send = new Intent(Intent.ACTION_SEND)
-                        .setType("text/plain")
-                        .putExtra(Intent.EXTRA_STREAM, uri);
-                send.setClipData(ClipData.newUri(getContentResolver(), export.getName(), uri));
-                send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                runOnUiThread(() -> {
-                    if (!canPresentDiagnosticUi()) return;
-                    try {
-                        startActivity(Intent.createChooser(send,
-                                getString(R.string.diagnostic_log_share_chooser)));
-                    } catch (ActivityNotFoundException exception) {
-                        snackbar(getString(R.string.diagnostic_log_export_error));
-                    }
-                });
-            } catch (IOException | RuntimeException exception) {
-                postDiagnosticMessage(R.string.diagnostic_log_export_error);
-            }
-        });
-    }
-
-    private static void pruneSharedDiagnosticFiles(File directory) {
-        File[] files = directory.listFiles((parent, name) ->
-                name.startsWith("ostt-diagnostics-share-") && name.endsWith(".txt"));
-        if (files == null || files.length < MAX_SHARED_DIAGNOSTIC_FILES) return;
-        java.util.Arrays.sort(files,
-                java.util.Comparator.comparingLong(File::lastModified));
-        int remove = files.length - MAX_SHARED_DIAGNOSTIC_FILES + 1;
-        for (int index = 0; index < remove; index++) {
-            // Cache cleanup is best effort; a failed delete cannot expose data
-            // or prevent the fresh explicit share.
-            files[index].delete();
-        }
     }
 
     private boolean canPresentDiagnosticUi() {
@@ -1208,12 +1103,6 @@ public class MainActivity extends AppCompatActivity {
         runOnUiThread(() -> {
             if (canPresentDiagnosticUi()) snackbar(getString(message));
         });
-    }
-
-    private static String diagnosticExportFileName() {
-        String timestamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
-                .format(new Date());
-        return "ostt-diagnostics-" + timestamp + ".txt";
     }
 
     /**
@@ -1446,7 +1335,6 @@ public class MainActivity extends AppCompatActivity {
         stopTranscriptDiagnosticsRefresh();
         dismissTranscriptDiagnosticsDialog();
         if (troubleshootingControls != null) troubleshootingControls.destroy();
-        transcriptExportIo.shutdown();
         diagnosticIo.shutdown();
         super.onDestroy();
     }

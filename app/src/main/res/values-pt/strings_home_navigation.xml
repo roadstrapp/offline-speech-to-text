@@ -8,10 +8,10 @@
     <string name="home_model_language">Modelo e idioma</string>
     <string name="home_recording_title">Gravação e pausas</string>
     <string name="home_subtitles_short">Legendas ao vivo</string>
-    <string name="home_privacy_title">Privacidade e diagnóstico</string>
+    <string name="home_privacy_title">Diagnóstico</string>
     <string name="home_advanced_title">Opções avançadas</string>
     <string name="home_about_title">Sobre e ajuda</string>
-    <string name="home_diagnostics_info">Sobre os registros de diagnóstico</string>
+    <string name="home_diagnostics_info">O que fica registrado?</string>
     <string name="home_predecode_info">Sobre o processamento antecipado</string>
     <string name="home_back">Voltar</string>
     <string name="home_on_device_model">%1$s · No dispositivo</string>

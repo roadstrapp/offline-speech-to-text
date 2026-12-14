@@ -8,10 +8,10 @@
     <string name="home_model_language">Модель и язык</string>
     <string name="home_recording_title">Запись и паузы</string>
     <string name="home_subtitles_short">Субтитры в реальном времени</string>
-    <string name="home_privacy_title">Конфиденциальность и диагностика</string>
+    <string name="home_privacy_title">Диагностика</string>
     <string name="home_advanced_title">Дополнительно</string>
     <string name="home_about_title">О приложении и справка</string>
-    <string name="home_diagnostics_info">О журналах диагностики</string>
+    <string name="home_diagnostics_info">Что попадает в журнал?</string>
     <string name="home_predecode_info">О ранней обработке</string>
     <string name="home_back">Назад</string>
     <string name="home_on_device_model">%1$s · На устройстве</string>

@@ -13,8 +13,9 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
@@ -41,26 +42,28 @@ public final class DiagnosticLog {
     private static final String LOG_FILE = "diagnostic.log";
     private static final String LOCK_FILE = ".diagnostic.lock";
     private static final String ENHANCED_FILE = "diagnostic_troubleshooting";
+    // A full pipeline record with maximum-width numeric fields can exceed 240 characters.
+    private static final int MAX_DETAIL_LENGTH = 256;
     public static final long TROUBLESHOOTING_DURATION_MS = 60L * 60L * 1000L;
     public static final long TROUBLESHOOTING_DAY_MS = 24L * TROUBLESHOOTING_DURATION_MS;
-    private static final Pattern SAFE_DETAIL = Pattern.compile(
-            "(?:[a-z][a-z0-9_]*=[a-zA-Z0-9_.:/-]+)(?:,(?:[a-z][a-z0-9_]*=[a-zA-Z0-9_.:/-]+))*");
     private static final Set<String> EVENTS = new HashSet<>(Arrays.asList(
             "app_start", "app_stop", "app_lifecycle", "service_state",
             "ime_start", "ime_stop", "ime_state",
             "model_state", "model_provenance", "timing", "resource",
             "notification_state", "error_code", "recognition_outcome", "callback_delivery", "session", "pipeline", "window_plan"));
+    private static final Set<String> DETAILED_EVENTS = tokens("resource", "session", "pipeline", "window_plan");
+    private static final Pattern TIMESTAMP = Pattern.compile("[0-9]{1,19}");
     private static final Pattern UNSIGNED_METADATA = Pattern.compile("[0-9]{1,12}");
     private static final Pattern BATTERY_METADATA = Pattern.compile("[0-9]{1,3}");
     private static final Pattern THERMAL_METADATA = Pattern.compile("[0-6]");
-    private static final Pattern ERROR_METADATA = Pattern.compile("E_[A-Z0-9_]{1,64}");
+    private static final Pattern ERROR_METADATA = Pattern.compile("E_RECOGNIZER_(?:[0-9]{1,10}|UNKNOWN)");
     private static final Set<String> STATES = tokens("start", "stop", "ready", "unknown", "error",
             "loading", "processing", "idle", "enabled", "disabled", "visible", "hidden",
             "created", "destroyed", "recording", "cancelled");
-    private static final Set<String> ROUTES = tokens("ime", "microphone", "caller_audio");
+    private static final Set<String> ROUTES = tokens("ime", "microphone", "caller_audio", "file");
     private static final Set<String> PHASES = tokens("capture", "processing", "delivery", "sample");
     private static final Set<String> MODEL_FAMILIES = tokens("unknown", "whisper", "parakeet", "moonshine", "gigaam", "medasr", "granite");
-    private static final Set<String> REASONS = tokens("start", "stop", "end", "cancel", "destroy", "error",
+    private static final Set<String> REASONS = tokens("start", "stop", "end", "cancel", "destroy", "error", "replaced",
             "text", "empty_decode", "insufficient_audio", "input_error", "delivered", "retained", "discarded", "callback_failed");
     private static final Set<String> OUTCOMES = tokens("text", "insufficient_audio", "empty_decode", "input_error");
     private static final Set<String> SOURCES = tokens("bundled", "imported", "bundled_opt_in");
@@ -92,14 +95,29 @@ public final class DiagnosticLog {
         return marker(filesDir).isFile();
     }
 
+    // A writer in another process may still be queued during Clear or an
+    // off/on cycle. Replace the marker atomically to invalidate those writes
+    // without waiting for either process. Older builds used an empty marker.
+    private static void rotateMarker(File filesDir) throws IOException {
+        File temporary = new File(filesDir, ENABLED_FILE + ".tmp");
+        long generation = ThreadLocalRandom.current().nextLong();
+        Files.write(temporary.toPath(), ByteBuffer.allocate(8).putLong(generation).array());
+        replaceMarker(temporary, marker(filesDir));
+    }
+
+    private static byte[] readMarker(File filesDir) throws IOException {
+        File file = marker(filesDir);
+        if (!file.isFile() || file.length() > 8) return null;
+        byte[] value = Files.readAllBytes(file.toPath());
+        return value.length == 0 || value.length == 8 ? value : null;
+    }
+
     public static void setEnabled(File filesDir, boolean enabled) throws IOException {
         filesDir.mkdirs();
         withLock(filesDir, () -> {
             File marker = marker(filesDir);
             if (enabled) {
-                File temporary = new File(filesDir, ENABLED_FILE + ".tmp");
-                Files.write(temporary.toPath(), new byte[0]);
-                replaceMarker(temporary, marker);
+                if (!marker.isFile()) rotateMarker(filesDir);
             } else {
                 Files.deleteIfExists(marker.toPath());
                 Files.deleteIfExists(new File(filesDir, ENHANCED_FILE).toPath());
@@ -174,16 +192,21 @@ public final class DiagnosticLog {
 
     public static void clear(File filesDir) throws IOException {
         filesDir.mkdirs();
-        withLock(filesDir, () -> Files.deleteIfExists(log(filesDir).toPath()));
+        withLock(filesDir, () -> {
+            if (isEnabled(filesDir)) rotateMarker(filesDir);
+            Files.deleteIfExists(log(filesDir).toPath());
+        });
     }
 
     /**
      * Returns one locked, bounded snapshot for an explicit user export.
      *
-     * The app never exposes the live private file. Callers copy these bytes to
-     * a user-selected document or a temporary FileProvider share instead.
+     * The report includes only validated events. The live log stays private.
      */
     static byte[] snapshot(File filesDir) throws IOException {
+        // Drain prior events in this process before taking the file lock.
+        // The other process can still append after this point.
+        if (!awaitIdle(5000L)) throw new IOException("Diagnostic writer busy");
         filesDir.mkdirs();
         byte[][] result = new byte[][] {new byte[0]};
         withLock(filesDir, () -> {
@@ -195,7 +218,20 @@ public final class DiagnosticLog {
             }
             result[0] = Files.readAllBytes(target.toPath());
         });
-        return result[0];
+        // Validate retained data as well as new events. Skip corrupt records
+        // and incomplete final writes without holding the cross-process lock.
+        String raw = new String(result[0], StandardCharsets.UTF_8);
+        StringBuilder safe = new StringBuilder(raw.length());
+        int start = 0;
+        for (int end; (end = raw.indexOf('\n', start)) >= 0; start = end + 1) {
+            if (end - start > MAX_DETAIL_LENGTH + 64) continue;
+            String[] fields = raw.substring(start, end).split(" ", 3);
+            if (fields.length == 3 && TIMESTAMP.matcher(fields[0]).matches()
+                    && EVENTS.contains(fields[1]) && isSafeDetail(fields[2], DETAILED_EVENTS.contains(fields[1]))) {
+                safe.append(raw, start, end + 1);
+            }
+        }
+        return safe.toString().getBytes(StandardCharsets.UTF_8);
     }
 
     public static void event(File filesDir, String event, String detail) {
@@ -208,14 +244,14 @@ public final class DiagnosticLog {
 
     private static void enqueue(File filesDir, String event, String detail, boolean enhanced) {
         long occurredAt = System.currentTimeMillis();
-        if (!EVENTS.contains(event) || !isSafeDetail(detail) || !isEnabled(filesDir)) {
-            return;
-        }
-        if (enhanced && !isTroubleshootingEnabled(filesDir)) return;
+        if (!EVENTS.contains(event) || enhanced != DETAILED_EVENTS.contains(event)
+                || !isSafeDetail(detail, enhanced)) return;
         try {
-            WRITER.execute(() -> writeEvent(filesDir, event, detail, enhanced, occurredAt));
-        } catch (RejectedExecutionException ignored) {
-            // The bounded queue drops excess diagnostics rather than affecting the app.
+            byte[] generation = readMarker(filesDir);
+            if (generation == null || (enhanced && !isTroubleshootingEnabled(filesDir))) return;
+            WRITER.execute(() -> writeEvent(filesDir, event, detail, enhanced, occurredAt, generation));
+        } catch (IOException | RuntimeException ignored) {
+            // Unavailable storage or a full queue must not interfere with recognition.
         }
     }
 
@@ -238,11 +274,12 @@ public final class DiagnosticLog {
                 + ",audio_ms=" + Math.max(0L, Math.min(999999999999L, audioMs)));
     }
 
-    private static void writeEvent(File filesDir, String event, String detail, boolean enhanced, long occurredAt) {
+    private static void writeEvent(File filesDir, String event, String detail, boolean enhanced,
+                                   long occurredAt, byte[] generation) {
         try {
             filesDir.mkdirs();
             withLock(filesDir, () -> {
-                if (!isEnabled(filesDir)) return;
+                if (!Arrays.equals(generation, readMarker(filesDir))) return;
                 boolean detailed = isTroubleshootingEnabled(filesDir);
                 if (enhanced && !detailed) return;
                 long maxBytes = detailed ? MAX_BYTES : BASIC_MAX_BYTES;
@@ -279,19 +316,26 @@ public final class DiagnosticLog {
     }
 
     static boolean awaitIdleForTest(long timeoutMillis) {
+        return awaitIdle(timeoutMillis);
+    }
+
+    private static boolean awaitIdle(long timeoutMillis) {
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
-        while (System.nanoTime() < deadline) {
+        FutureTask<Void> barrier = new FutureTask<>(() -> null);
+        try {
             try {
-                Future<?> barrier = WRITER.submit(() -> { });
-                barrier.get(Math.max(1L, timeoutMillis), TimeUnit.MILLISECONDS);
-                return true;
-            } catch (RejectedExecutionException ignored) {
-                Thread.yield();
-            } catch (Exception ignored) {
-                return false;
+                WRITER.execute(barrier);
+            } catch (RejectedExecutionException full) {
+                if (!WRITER.getQueue().offer(barrier, timeoutMillis, TimeUnit.MILLISECONDS)) return false;
             }
+            barrier.get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
+            return true;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (Exception ignored) {
+            return false;
         }
-        return false;
     }
 
     private static File marker(File filesDir) {
@@ -302,14 +346,13 @@ public final class DiagnosticLog {
         return new File(filesDir, LOG_FILE);
     }
 
-    private static boolean isSafeDetail(String detail) {
-        if (detail == null || detail.length() > 240 || !SAFE_DETAIL.matcher(detail).matches()) {
-            return false;
-        }
-        for (String field : detail.split(",")) {
-            String[] pair = field.split("=", 2);
-            String key = pair[0];
-            String value = pair[1];
+    private static boolean isSafeDetail(String detail, boolean enhanced) {
+        if (detail == null || detail.isEmpty() || detail.length() > MAX_DETAIL_LENGTH) return false;
+        for (String field : detail.split(",", -1)) {
+            int separator = field.indexOf('=');
+            if (separator <= 0) return false;
+            String key = field.substring(0, separator);
+            String value = field.substring(separator + 1);
             boolean safe;
             switch (key) {
                 case "process":
@@ -325,36 +368,40 @@ public final class DiagnosticLog {
                 case "cpu_threads":
                 case "version_code":
                 case "memory_kb":
-                case "session_id":
-                case "cpu_ms":
                 case "stop_wait_ms":
                 case "first_input_ms":
                 case "input_ms":
                 case "warmup_ms":
                 case "gate_wait_ms":
-                case "prepare_ms":
                 case "decode_ms":
+                    safe = UNSIGNED_METADATA.matcher(value).matches();
+                    break;
+                case "session_id":
+                case "cpu_ms":
+                case "prepare_ms":
                 case "postprocess_ms":
                 case "prepared_windows":
                 case "planned_windows":
                 case "raw_window_limit_ms":
+                    safe = enhanced && UNSIGNED_METADATA.matcher(value).matches();
+                    break;
                 case "model_warm":
-                    safe = UNSIGNED_METADATA.matcher(value).matches();
+                    safe = enhanced && (value.equals("0") || value.equals("1"));
                     break;
                 case "battery_pct":
-                    safe = value.equals("unknown") || BATTERY_METADATA.matcher(value).matches();
+                    safe = enhanced && (value.equals("unknown") || BATTERY_METADATA.matcher(value).matches());
                     break;
                 case "thermal":
-                    safe = value.equals("unknown") || THERMAL_METADATA.matcher(value).matches();
+                    safe = enhanced && (value.equals("unknown") || THERMAL_METADATA.matcher(value).matches());
                     break;
                 case "power":
-                    safe = value.equals("battery") || value.equals("external") || value.equals("unknown");
+                    safe = enhanced && (value.equals("battery") || value.equals("external") || value.equals("unknown"));
                     break;
                 case "route":
-                    safe = ROUTES.contains(value);
+                    safe = enhanced ? ROUTES.contains(value) : value.equals("caller_audio");
                     break;
                 case "phase":
-                    safe = PHASES.contains(value);
+                    safe = enhanced && PHASES.contains(value);
                     break;
                 case "model_family":
                     safe = MODEL_FAMILIES.contains(value);
