@@ -1,9 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="diagnostics_detail">Registros e relatórios</string>
-    <string name="diagnostics_activity">Atividade</string>
     <string name="setting_diagnostic_logging">Registrar atividade</string>
-    <string name="diagnostics_activity_hint">Salve erros e tempos de processamento no dispositivo, sem fala nem áudio.</string>
+    <string name="diagnostics_activity_hint">Erros e tempos, sem texto nem áudio.</string>
     <string name="setting_diagnostic_logging_desc">O registro vem desativado por padrão. Os registros de atividade incluem erros, detalhes do modelo e tempos de processamento. Nunca incluem áudio, texto reconhecido ou seu dicionário. O OSTT mantém os últimos 64 KiB, ou 1 MiB com os dados de desempenho.\n\nA captura de texto é independente. Nada é enviado automaticamente.</string>
     <string name="troubleshooting_title">Dados de desempenho</string>
     <string name="troubleshooting_warning_title">Adicionar dados de desempenho?</string>
@@ -12,13 +11,11 @@
     <string name="troubleshooting_enable_day">Por 24 horas</string>
     <string name="troubleshooting_enable_forever">Até eu desativar</string>
     <string name="troubleshooting_active">Registrando dados de desempenho</string>
-    <string name="transcript_diagnostics_section_title">Texto transcrito</string>
-    <string name="transcript_diagnostics_status_inactive">Capture o que o OSTT reconhece e corrige no áudio enviado por outros apps.</string>
+    <string name="setting_transcript_text">Texto transcrito</string>
+    <string name="transcript_diagnostics_status_inactive">Capture texto de outros apps por 1 hora.</string>
     <string name="transcript_diagnostics_status_active">Capturando texto de outros apps por até 1 hora.</string>
     <string name="transcript_diagnostics_retained">Captura encerrada. Você pode exportar o texto salvo.</string>
     <string name="transcript_diagnostics_active_banner">Capturando texto transcrito. Toque para gerenciar.</string>
-    <string name="transcript_diagnostics_enable_button">Capturar texto por 1 hora</string>
-    <string name="transcript_diagnostics_stop_button">Parar captura de texto</string>
     <string name="transcript_diagnostics_enable_title">Capturar falas privadas?</string>
     <string name="transcript_diagnostics_enable_message">Por até 1 hora, o OSTT salva o texto original e o corrigido do áudio enviado por outros apps. Use frases de teste sem dados privados.\n\nIniciar a captura substitui o texto capturado antes. A captura termina quando você a interrompe ou reinicia o celular. O texto fica neste dispositivo até você apagá-lo ou iniciar outra captura. O áudio não é salvo.</string>
     <string name="transcript_diagnostics_enable_confirm">Iniciar captura</string>

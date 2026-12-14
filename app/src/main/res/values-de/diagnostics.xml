@@ -1,9 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="diagnostics_detail">Protokolle und Berichte</string>
-    <string name="diagnostics_activity">Aktivität</string>
     <string name="setting_diagnostic_logging">Aktivität protokollieren</string>
-    <string name="diagnostics_activity_hint">Fehler und Zeitangaben auf diesem Gerät speichern. Ohne Sprachinhalte oder Audio.</string>
+    <string name="diagnostics_activity_hint">Fehler und Zeiten ohne Text oder Audio.</string>
     <string name="setting_diagnostic_logging_desc">Die Protokollierung ist standardmäßig aus. Aktivitätsprotokolle enthalten Fehler, Modelldetails und Zeitangaben. Sie enthalten nie Audio, erkannten Text oder dein Wörterbuch. OSTT behält die neuesten Einträge bis zu einer Größe von 64 KiB, mit Leistungsdaten bis zu 1 MiB.\n\nDie Texterfassung ist separat. Es wird nichts automatisch gesendet.</string>
     <string name="troubleshooting_title">Leistungsdaten</string>
     <string name="troubleshooting_warning_title">Leistungsdaten hinzufügen?</string>
@@ -12,13 +11,11 @@
     <string name="troubleshooting_enable_day">Für 24 Stunden</string>
     <string name="troubleshooting_enable_forever">Bis zur Deaktivierung</string>
     <string name="troubleshooting_active">Leistungsdaten werden protokolliert</string>
-    <string name="transcript_diagnostics_section_title">Transkript</string>
-    <string name="transcript_diagnostics_status_inactive">Erfasse, was OSTT in Audiodaten aus anderen Apps erkennt und korrigiert.</string>
+    <string name="setting_transcript_text">Transkript</string>
+    <string name="transcript_diagnostics_status_inactive">Text aus anderen Apps 1 Stunde lang erfassen.</string>
     <string name="transcript_diagnostics_status_active">Text aus anderen Apps wird bis zu 1 Stunde lang erfasst.</string>
     <string name="transcript_diagnostics_retained">Erfassung beendet. Du kannst den gespeicherten Text exportieren.</string>
     <string name="transcript_diagnostics_active_banner">Texterfassung läuft. Zum Verwalten tippen.</string>
-    <string name="transcript_diagnostics_enable_button">Text 1 Stunde lang erfassen</string>
-    <string name="transcript_diagnostics_stop_button">Texterfassung beenden</string>
     <string name="transcript_diagnostics_enable_title">Private Äußerungen erfassen?</string>
     <string name="transcript_diagnostics_enable_message">OSTT speichert bis zu 1 Stunde lang den ursprünglichen und den korrigierten Text zu Audiodaten aus anderen Apps. Verwende Testsätze ohne private Angaben.\n\nBeim Start wird der bisher erfasste Text ersetzt. Die Erfassung endet, wenn du sie stoppst oder dein Smartphone neu startest. Der Text bleibt auf diesem Gerät, bis du ihn löschst oder die Erfassung erneut startest. Audio wird nie gespeichert.</string>
     <string name="transcript_diagnostics_enable_confirm">Erfassung starten</string>

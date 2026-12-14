@@ -659,14 +659,13 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             dlgF.setAccessible(true);
             runSafelyOnMainSync(this::openDiagnostics);
             View banner = current.findViewById(R.id.transcript_diagnostics_banner);
-            View enableBtn = current.findViewById(R.id.btn_enable_transcript_diagnostics);
-            View stopBtn = current.findViewById(R.id.btn_stop_transcript_diagnostics);
+            CompoundButton capture = current.findViewById(R.id.switch_transcript_diagnostics);
             View save = current.findViewById(R.id.btn_save_diagnostic_log);
             View clear = current.findViewById(R.id.btn_clear_diagnostic_log);
             CompoundButton logging = current.findViewById(R.id.switch_diagnostic_logging);
             CompoundButton details = current.findViewById(R.id.switch_troubleshooting);
-            awaitTd(() -> uiTest(() -> banner.getVisibility() == View.GONE && enableBtn.isEnabled()
-                    && enableBtn.isShown() && !stopBtn.isEnabled() && !stopBtn.isShown())
+            awaitTd(() -> uiTest(() -> banner.getVisibility() == View.GONE && capture.isEnabled()
+                    && capture.isShown() && !capture.isChecked())
                     && TranscriptDiagnostics.captureToken(dir) == null, "td_ui_init");
             runSafelyOnMainSync(() -> {
                 if (logging.isChecked()) logging.performClick();
@@ -682,25 +681,26 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             androidx.appcompat.app.AlertDialog basic = awaitTdDialog(dlgF, null, "td_ui_basic_dlg");
             verifyIncludeText(basic, false, false);
             clickTd(basic, android.content.DialogInterface.BUTTON_NEGATIVE);
-            runSafelyOnMainSync(enableBtn::performClick);
+            runSafelyOnMainSync(capture::performClick);
             androidx.appcompat.app.AlertDialog d1 = awaitTdDialog(dlgF, basic, "td_ui_enable_dlg");
-            if (TranscriptDiagnostics.captureToken(dir) != null) throw new AssertionError("td_ui_bypass");
+            if (uiTest(capture::isChecked) || TranscriptDiagnostics.captureToken(dir) != null)
+                throw new AssertionError("td_ui_bypass");
             clickTd(d1, android.content.DialogInterface.BUTTON_NEGATIVE);
-            if (uiTest(() -> d1.isShowing() || banner.getVisibility() == View.VISIBLE)
+            if (uiTest(() -> d1.isShowing() || capture.isChecked() || banner.getVisibility() == View.VISIBLE)
                     || TranscriptDiagnostics.captureToken(dir) != null) throw new AssertionError("td_ui_cancel");
-            runSafelyOnMainSync(enableBtn::performClick);
+            runSafelyOnMainSync(capture::performClick);
             androidx.appcompat.app.AlertDialog d2 = awaitTdDialog(dlgF, d1, "td_ui_enable_dlg2");
             clickTd(d2, android.content.DialogInterface.BUTTON_POSITIVE);
-            awaitTd(() -> uiTest(() -> banner.isShown() && stopBtn.isEnabled() && stopBtn.isShown()
-                    && !enableBtn.isEnabled() && !enableBtn.isShown())
+            awaitTd(() -> uiTest(() -> banner.isShown() && capture.isEnabled()
+                    && capture.isShown() && capture.isChecked())
                     && TranscriptDiagnostics.captureToken(dir) != null, "td_ui_enable");
             TranscriptDiagnostics.enqueue(dir, TranscriptDiagnostics.captureToken(dir), 1L, "fixture.bin", "en",
                     0, 0, 0, 0, "Public test", "Public test", "Public test", "Public test", "Public test");
             if (!TranscriptDiagnostics.awaitIdleForTest(5000) || TranscriptDiagnostics.snapshot(dir).length == 0)
                 throw new AssertionError("td_ui_seed");
-            runSafelyOnMainSync(stopBtn::performClick);
-            awaitTd(() -> uiTest(() -> banner.getVisibility() == View.GONE && !stopBtn.isEnabled()
-                    && !stopBtn.isShown() && enableBtn.isEnabled() && enableBtn.isShown())
+            runSafelyOnMainSync(capture::performClick);
+            awaitTd(() -> uiTest(() -> banner.getVisibility() == View.GONE && !capture.isChecked()
+                    && capture.isEnabled() && capture.isShown())
                     && TranscriptDiagnostics.captureToken(dir) == null, "td_ui_stop");
             if (TranscriptDiagnostics.snapshot(dir).length == 0) throw new AssertionError("td_ui_stop_cleared");
 
@@ -745,25 +745,27 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                 catch (InterruptedException e) { Thread.currentThread().interrupt(); }
             });
             try {
-                runSafelyOnMainSync(enableBtn::performClick);
+                runSafelyOnMainSync(capture::performClick);
                 androidx.appcompat.app.AlertDialog pending = awaitTdDialog(dlgF, d4, "td_ui_recreate_enable");
                 clickTd(pending, android.content.DialogInterface.BUTTON_POSITIVE);
+                if (uiTest(() -> capture.isEnabled() || capture.isChecked()))
+                    throw new AssertionError("td_ui_pending");
                 prior = current;
                 closeCurrent();
                 launchMain();
                 runSafelyOnMainSync(this::openDiagnostics);
-                View replacementEnable = current.findViewById(R.id.btn_enable_transcript_diagnostics);
+                CompoundButton replacement = current.findViewById(R.id.switch_transcript_diagnostics);
                 View replacementBanner = current.findViewById(R.id.transcript_diagnostics_banner);
-                if (uiTest(replacementEnable::isEnabled)) throw new AssertionError("td_ui_recreate_premature");
+                if (uiTest(replacement::isEnabled)) throw new AssertionError("td_ui_recreate_premature");
                 release.countDown();
                 queue.submit(() -> {}).get(5, java.util.concurrent.TimeUnit.SECONDS);
-                awaitTd(() -> uiTest(() -> replacementBanner.isShown() && !replacementEnable.isEnabled())
+                awaitTd(() -> uiTest(() -> replacementBanner.isShown() && replacement.isEnabled() && replacement.isChecked())
                         && TranscriptDiagnostics.captureToken(dir) != null, "td_ui_recreate_active");
                 runSafelyOnMainSync(() -> current.findViewById(R.id.btn_clear_diagnostic_log).performClick());
                 clickTd(awaitTdDialog(dlgF, null, "td_ui_recreate_clear_dlg"),
                         android.content.DialogInterface.BUTTON_POSITIVE);
                 awaitTd(() -> uiTest(() -> replacementBanner.getVisibility() == View.GONE
-                        && replacementEnable.isEnabled()) && TranscriptDiagnostics.captureToken(dir) == null,
+                        && replacement.isEnabled() && !replacement.isChecked()) && TranscriptDiagnostics.captureToken(dir) == null,
                         "td_ui_recreate_clear");
             } finally { release.countDown(); }
         } catch (Throwable t) {

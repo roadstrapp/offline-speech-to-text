@@ -183,17 +183,13 @@
                 </RadioGroup>
             </LinearLayout>
             <LinearLayout ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:orientation="vertical" ns0:id="@+id/page_privacy" ns0:visibility="gone">
-                <TextView ns0:id="@+id/heading_privacy" style="@style/OsttLabel" ns0:accessibilityHeading="true" ns0:text="@string/diagnostics_activity" />
                 <com.google.android.material.materialswitch.MaterialSwitch ns0:id="@+id/switch_diagnostic_logging" style="@style/OsttSettingSwitch" ns0:text="@string/setting_diagnostic_logging" />
                 <TextView style="@style/OsttSettingHint" ns0:text="@string/diagnostics_activity_hint" />
                 <com.google.android.material.materialswitch.MaterialSwitch ns0:id="@+id/switch_troubleshooting" style="@style/OsttSettingSwitch" ns0:text="@string/troubleshooting_title" />
+                <com.google.android.material.materialswitch.MaterialSwitch ns0:id="@+id/switch_transcript_diagnostics" style="@style/OsttSettingSwitch" ns0:text="@string/setting_transcript_text" />
+                <TextView ns0:id="@+id/text_transcript_diagnostics_status" style="@style/OsttSettingHint" ns0:text="@string/transcript_diagnostics_status_inactive" />
                 <com.google.android.material.button.MaterialButton ns0:id="@+id/btn_privacy_info" ns0:gravity="start|center_vertical" ns0:paddingStart="0dp" ns0:paddingEnd="0dp" style="@style/OsttHomeLink" ns0:text="@string/home_diagnostics_info" />
                 <View style="@style/OsttLine" />
-                <TextView ns0:id="@+id/heading_transcript_diagnostics" style="@style/OsttLabel" ns0:accessibilityHeading="true" ns0:text="@string/transcript_diagnostics_section_title" />
-                <TextView ns0:id="@+id/text_transcript_diagnostics_status" style="@style/OsttSettingHint" ns0:text="@string/transcript_diagnostics_status_inactive" />
-                <com.google.android.material.button.MaterialButton ns0:id="@+id/btn_enable_transcript_diagnostics" style="@style/Widget.Material3.Button.OutlinedButton" ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:minHeight="52dp" ns1:cornerRadius="14dp" ns0:text="@string/transcript_diagnostics_enable_button" ns0:layout_marginTop="10dp" />
-                <com.google.android.material.button.MaterialButton ns0:id="@+id/btn_stop_transcript_diagnostics" style="@style/Widget.Material3.Button.OutlinedButton" ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:minHeight="52dp" ns1:cornerRadius="14dp" ns0:text="@string/transcript_diagnostics_stop_button" ns0:layout_marginTop="10dp" ns0:visibility="gone" />
-                <View ns0:layout_marginTop="22dp" style="@style/OsttLine" />
                 <com.google.android.material.button.MaterialButton ns0:id="@+id/btn_save_diagnostic_log" style="@style/Widget.Material3.Button" ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:minHeight="52dp" ns1:cornerRadius="14dp" ns0:text="@string/diagnostic_log_save" ns0:layout_marginTop="20dp" />
                 <com.google.android.material.button.MaterialButton ns0:id="@+id/btn_clear_diagnostic_log" style="@style/OsttHomeLink" ns0:text="@string/diagnostic_log_clear" />
             </LinearLayout>

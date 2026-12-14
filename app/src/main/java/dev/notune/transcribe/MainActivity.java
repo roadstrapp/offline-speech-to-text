@@ -122,11 +122,11 @@ public class MainActivity extends AppCompatActivity {
     private TroubleshootingControls troubleshootingControls;
     private TextView transcriptDiagnosticsBanner;
     private TextView transcriptDiagnosticsStatus;
-    private Button transcriptDiagnosticsEnableButton;
-    private Button transcriptDiagnosticsStopButton;
+    private CompoundButton transcriptSwitch;
+    private boolean bindingTranscriptSwitch;
     private AlertDialog transcriptDiagnosticsDialog;
     private boolean transcriptRefreshAllowed;
-    private boolean transcriptEnableInFlight;
+    private boolean transcriptChangeInFlight;
     private boolean transcriptStateReady;
     private boolean diagnosticUiDestroyed;
     private final Handler transcriptRefreshHandler = new Handler(Looper.getMainLooper());
@@ -259,14 +259,16 @@ public class MainActivity extends AppCompatActivity {
         exportReport.setOnClickListener(v -> confirmDiagnosticExport());
         transcriptDiagnosticsBanner = findViewById(R.id.transcript_diagnostics_banner);
         transcriptDiagnosticsStatus = findViewById(R.id.text_transcript_diagnostics_status);
-        transcriptDiagnosticsEnableButton = findViewById(R.id.btn_enable_transcript_diagnostics);
-        transcriptDiagnosticsStopButton = findViewById(R.id.btn_stop_transcript_diagnostics);
         transcriptDiagnosticsBanner.setOnClickListener(v -> showHomeDestination("privacy"));
-        transcriptDiagnosticsEnableButton.setOnClickListener(v ->
-                confirmEnableTranscriptDiagnostics());
-        transcriptDiagnosticsStopButton.setOnClickListener(v -> stopTranscriptDiagnostics());
-        transcriptDiagnosticsEnableButton.setEnabled(false);
-        transcriptDiagnosticsStopButton.setEnabled(false);
+        transcriptSwitch = findViewById(R.id.switch_transcript_diagnostics);
+        transcriptSwitch.setEnabled(false);
+        transcriptSwitch.setOnCheckedChangeListener((button, checked) -> {
+            if (bindingTranscriptSwitch) return;
+            // Keep the last confirmed state through consent and the ordered disk write.
+            bindTranscriptSwitch(!checked);
+            if (checked) confirmEnableTranscriptDiagnostics();
+            else setTranscriptCapture(false);
+        });
         findViewById(R.id.btn_source).setOnClickListener(v -> openLink(
                 "https://gitworkshop.dev/npub1jg2qmt3rxjksq65v3nk7dq6yaz2c4uf3qt9epdhxwms2xwd47j2s38a228/relay.ngit.dev/offline-speech-to-text"));
         findViewById(R.id.btn_license).setOnClickListener(v -> openLink(
@@ -482,8 +484,6 @@ public class MainActivity extends AppCompatActivity {
                 R.id.heading_appearance,
                 R.id.heading_settings,
                 R.id.heading_benchmark,
-                R.id.heading_privacy,
-                R.id.heading_transcript_diagnostics,
                 R.id.heading_page_settings,
                 R.id.heading_page_keyboard
         };
@@ -516,7 +516,7 @@ public class MainActivity extends AppCompatActivity {
         super.onResume();
         transcriptRefreshAllowed = true;
         transcriptStateReady = false;
-        transcriptDiagnosticsEnableButton.setEnabled(false);
+        transcriptSwitch.setEnabled(false);
         refreshTranscriptDiagnosticsUi();
         if (troubleshootingControls != null) troubleshootingControls.resume();
         updateImeStatus();
@@ -839,66 +839,53 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void confirmEnableTranscriptDiagnostics() {
-        if (!canPresentActiveDiagnosticUi() || !transcriptStateReady || transcriptEnableInFlight) return;
+        if (!canPresentActiveDiagnosticUi() || !transcriptStateReady || transcriptChangeInFlight) return;
         dismissTranscriptDiagnosticsDialog();
         transcriptDiagnosticsDialog = new MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.transcript_diagnostics_enable_title)
                 .setMessage(R.string.transcript_diagnostics_enable_message)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.transcript_diagnostics_enable_confirm,
-                        (dialog, which) -> enableTranscriptDiagnostics())
+                        (dialog, which) -> setTranscriptCapture(true))
                 .show();
     }
 
-    private void enableTranscriptDiagnostics() {
-        if (!canPresentActiveDiagnosticUi() || !transcriptStateReady || transcriptEnableInFlight) return;
-        transcriptEnableInFlight = true;
-        if (transcriptDiagnosticsEnableButton != null) {
-            transcriptDiagnosticsEnableButton.setEnabled(false);
-        }
+    private void bindTranscriptSwitch(boolean active) {
+        bindingTranscriptSwitch = true;
+        transcriptSwitch.setChecked(active);
+        bindingTranscriptSwitch = false;
+    }
+
+    private void setTranscriptCapture(boolean enabled) {
+        if (!canPresentActiveDiagnosticUi() || !transcriptStateReady || transcriptChangeInFlight) return;
+        transcriptChangeInFlight = true;
+        transcriptSwitch.setEnabled(false);
         final File filesDir = getFilesDir();
         if (!executeTranscriptControl(() -> {
             try {
-                TranscriptDiagnostics.enable(filesDir);
+                if (enabled) TranscriptDiagnostics.enable(filesDir);
+                else TranscriptDiagnostics.stop(filesDir);
                 boolean active = TranscriptDiagnostics.captureToken(filesDir) != null;
                 runOnUiThread(() -> {
-                    transcriptEnableInFlight = false;
+                    transcriptChangeInFlight = false;
                     applyTranscriptDiagnosticsState(active);
                     if (canUpdateTranscriptUi()) {
-                        snackbar(getString(active
-                                ? R.string.transcript_diagnostics_enabled
-                                : R.string.transcript_diagnostics_error));
+                        int message = active ? R.string.transcript_diagnostics_enabled
+                                : R.string.transcript_diagnostics_stopped;
+                        snackbar(getString(active == enabled ? message : R.string.transcript_diagnostics_error));
                     }
                 });
             } catch (IOException | RuntimeException exception) {
-                Log.w(TAG, "Could not enable transcript diagnostics: "
+                Log.w(TAG, "Could not update transcript diagnostics: "
                         + exception.getClass().getSimpleName());
-                runOnUiThread(() -> transcriptEnableInFlight = false);
+                runOnUiThread(() -> transcriptChangeInFlight = false);
                 refreshTranscriptDiagnosticsAfterError(R.string.transcript_diagnostics_error);
             }
         })) {
-            transcriptEnableInFlight = false;
+            transcriptChangeInFlight = false;
+            transcriptSwitch.setEnabled(true);
+            snackbar(getString(R.string.transcript_diagnostics_error));
         }
-    }
-
-    private void stopTranscriptDiagnostics() {
-        final File filesDir = getFilesDir();
-        executeTranscriptControl(() -> {
-            try {
-                TranscriptDiagnostics.stop(filesDir);
-                boolean active = TranscriptDiagnostics.captureToken(filesDir) != null;
-                runOnUiThread(() -> {
-                    applyTranscriptDiagnosticsState(active);
-                    if (canUpdateTranscriptUi()) {
-                        snackbar(getString(R.string.transcript_diagnostics_stopped));
-                    }
-                });
-            } catch (IOException | RuntimeException exception) {
-                Log.w(TAG, "Could not stop transcript diagnostics: "
-                        + exception.getClass().getSimpleName());
-                refreshTranscriptDiagnosticsAfterError(R.string.transcript_diagnostics_error);
-            }
-        });
     }
 
     private void confirmClearDiagnostics() {
@@ -975,10 +962,8 @@ public class MainActivity extends AppCompatActivity {
         transcriptDiagnosticsStatus.setTextColor(active
                 ? themeColor(com.google.android.material.R.attr.colorError)
                 : themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant));
-        transcriptDiagnosticsEnableButton.setEnabled(!active && !transcriptEnableInFlight);
-        transcriptDiagnosticsStopButton.setEnabled(active);
-        transcriptDiagnosticsEnableButton.setVisibility(active ? View.GONE : View.VISIBLE);
-        transcriptDiagnosticsStopButton.setVisibility(active ? View.VISIBLE : View.GONE);
+        bindTranscriptSwitch(active);
+        transcriptSwitch.setEnabled(!transcriptChangeInFlight);
         stopTranscriptDiagnosticsRefresh();
         if (transcriptRefreshAllowed) {
             transcriptRefreshHandler.postDelayed(
@@ -1332,7 +1317,7 @@ public class MainActivity extends AppCompatActivity {
         }
         diagnosticUiDestroyed = true;
         transcriptRefreshAllowed = false;
-        transcriptEnableInFlight = false;
+        transcriptChangeInFlight = false;
         stopTranscriptDiagnosticsRefresh();
         dismissTranscriptDiagnosticsDialog();
         if (troubleshootingControls != null) troubleshootingControls.destroy();

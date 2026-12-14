@@ -1,9 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="diagnostics_detail">Журналы и отчёты</string>
-    <string name="diagnostics_activity">Активность</string>
     <string name="setting_diagnostic_logging">Вести журнал активности</string>
-    <string name="diagnostics_activity_hint">Сохранять на устройстве ошибки и время обработки без речи и аудио.</string>
+    <string name="diagnostics_activity_hint">Ошибки и время обработки без текста и аудио.</string>
     <string name="setting_diagnostic_logging_desc">По умолчанию журнал отключён. В него попадают ошибки, сведения о модели и время обработки. В журнале никогда нет аудио, распознанного текста или вашего словаря. OSTT хранит последние записи объёмом до 64 KiB, а с данными о производительности — до 1 MiB.\n\nСохранение текста включается отдельно. Ничего не отправляется автоматически.</string>
     <string name="troubleshooting_title">Данные о производительности</string>
     <string name="troubleshooting_warning_title">Добавить данные о производительности?</string>
@@ -12,13 +11,11 @@
     <string name="troubleshooting_enable_day">На 24 часа</string>
     <string name="troubleshooting_enable_forever">Пока я не отключу</string>
     <string name="troubleshooting_active">Идёт сбор данных о производительности</string>
-    <string name="transcript_diagnostics_section_title">Распознанный текст</string>
-    <string name="transcript_diagnostics_status_inactive">Сохраняйте текст, который OSTT распознаёт и исправляет в аудио из других приложений.</string>
+    <string name="setting_transcript_text">Распознанный текст</string>
+    <string name="transcript_diagnostics_status_inactive">Сохранять текст из других приложений в течение часа.</string>
     <string name="transcript_diagnostics_status_active">Идёт сохранение текста из других приложений. Сеанс длится до 1 часа.</string>
     <string name="transcript_diagnostics_retained">Сохранение остановлено. Сохранённый текст можно экспортировать.</string>
     <string name="transcript_diagnostics_active_banner">Идёт сохранение текста. Нажмите для настройки.</string>
-    <string name="transcript_diagnostics_enable_button">Сохранять текст 1 час</string>
-    <string name="transcript_diagnostics_stop_button">Остановить сохранение текста</string>
     <string name="transcript_diagnostics_enable_title">Сохранять личные высказывания?</string>
     <string name="transcript_diagnostics_enable_message">OSTT сохраняет исходный и исправленный текст из аудио, которое отправляют другие приложения. Сеанс длится до 1 часа. Используйте тестовые фразы без личных данных.\n\nПри запуске предыдущий текст будет заменён. Сохранение прекратится, если вы его остановите или перезагрузите телефон. Текст останется на устройстве, пока вы его не удалите или не запустите сохранение снова. Аудио не сохраняется.</string>
     <string name="transcript_diagnostics_enable_confirm">Начать сохранение</string>

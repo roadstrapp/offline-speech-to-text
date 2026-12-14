@@ -478,7 +478,7 @@ class ReleaseConfigurationTest(unittest.TestCase):
         android = "{http://schemas.android.com/apk/res/android}"
         headings = [node for node in root.iter()
                     if node.attrib.get(android + "accessibilityHeading") == "true"]
-        self.assertEqual(10, len(headings))
+        self.assertEqual(8, len(headings))
         self.assertTrue(all(node.attrib.get(android + "id", "").startswith("@+id/")
                             for node in headings))
 
@@ -714,10 +714,18 @@ class ReleaseConfigurationTest(unittest.TestCase):
         self.assertIn("private speech", values["diagnostic_text_warning"].lower())
         android = "{http://schemas.android.com/apk/res/android}"
         options = ET.parse(res / "layout/dialog_diagnostic_export.xml")
-        checkbox = next(v for v in options.iter() if v.get(android + "id") == "@+id/include_transcript_text")
-        self.assertEqual("false", checkbox.get(android + "checked"))
-        self.assertEqual("false", checkbox.get(android + "saveEnabled"))
+        include = next(v for v in options.iter() if v.get(android + "id") == "@+id/include_transcript_text")
+        self.assertEqual("false", include.get(android + "checked"))
+        self.assertEqual("false", include.get(android + "saveEnabled"))
         layout = (res / "layout/activity_main.xml").read_text()
+        switch = "com.google.android.material.materialswitch.MaterialSwitch"
+        page = next(v for v in ET.fromstring(layout).iter() if v.get(android + "id") == "@+id/page_privacy")
+        toggles = [v for v in page if v.tag == switch]
+        self.assertEqual(["@+id/switch_diagnostic_logging", "@+id/switch_troubleshooting",
+                          "@+id/switch_transcript_diagnostics"], [v.get(android + "id") for v in toggles])
+        self.assertEqual(switch, include.tag)
+        for toggle in [*toggles, include]:
+            self.assertEqual("@style/OsttSettingSwitch", toggle.get("style"))
         self.assertEqual(1, layout.count("@+id/btn_save_diagnostic_log"))
         for old in ("btn_save_transcript_diagnostics", "btn_share_diagnostic_log", "btn_clear_transcript_diagnostics"):
             self.assertNotIn(old, layout)

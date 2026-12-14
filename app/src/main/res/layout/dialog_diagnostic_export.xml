@@ -13,12 +13,10 @@
             android:layout_height="wrap_content"
             android:textAppearance="?attr/textAppearanceBodyLarge"
             android:text="@string/diagnostic_log_export_desc" />
-        <com.google.android.material.checkbox.MaterialCheckBox
+        <com.google.android.material.materialswitch.MaterialSwitch
             android:id="@+id/include_transcript_text"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:minHeight="48dp"
+            style="@style/OsttSettingSwitch"
+            android:layout_marginTop="8dp"
             android:saveEnabled="false"
             android:checked="false"
             android:text="@string/diagnostic_include_text" />

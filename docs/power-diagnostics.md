@@ -2,7 +2,7 @@
 
 Open **Settings → Diagnostics**. Logging is off by default. Turn on **Log activity** before reproducing an issue to record errors, capture time, pauses, inference time and thread counts. Activity logs exclude audio and transcript text.
 
-Choose **Export report** to save one plain text file with the app version, Android API level, model and recording settings, and available activity and performance events. Even with no events, you can export settings. Leave **Include transcript text** unchecked unless you need to inspect speech recognition. Choose a trusted location. The report contains a snapshot taken before the file picker opens.
+Choose **Export report** to save one plain text file with the app version, Android API level, model and recording settings, and available activity and performance events. Even with no events, you can export settings. Leave **Include transcript text** off unless you need to inspect speech recognition. Choose a trusted location. The report contains a snapshot taken before the file picker opens.
 
 ## Detailed troubleshooting and battery reports
 
@@ -51,13 +51,13 @@ while detailed consent is active.
 
 ## Sensitive transcript diagnostics
 
-Use **Capture text for 1 hour** only with test phrases that contain no private information. Confirm the warning to start. Only recognition requests with audio supplied by another app that start and finish during capture qualify. The keyboard, recorder, file transcription and manual cleanup are excluded.
+Turn on **Transcript text** only with test phrases that contain no private information. Confirm the warning to start. Only recognition requests with audio supplied by another app that start and finish during capture qualify. The keyboard, recorder, file transcription and manual cleanup are excluded.
 
 The private trace contains the assembled recognition text before exact corrections, the text after exact corrections, after preferred-word cleanup, after caller-term cleanup and the final result. It includes the loaded model filename (basename only), output language and term counts, not audio, full dictionary lists, prompts or caller identity. Recognized and corrected text can itself contain private words. Individual text fields are bounded, and the separate log retains at most 256 KiB.
 
-Tap the banner to manage capture. **Stop capturing text** keeps the saved text. Capture expires after one hour or on reboot, even if the wall clock changes. Starting again replaces the previous text.
+Tap the banner to manage capture. Turning off **Transcript text** keeps the saved text. Capture expires after one hour or on reboot, even if the wall clock changes. Starting again replaces the previous text.
 
-Choose **Export report** and check **Include transcript text** to append these records to the report. The box starts unchecked every time. The destination provider may sync your file. **Clear logs** removes the local logs and leaves exported files in place.
+Choose **Export report** and turn on **Include transcript text** to append these records to the report. The switch starts off for each report. The destination provider may sync your file. **Clear logs** removes the local logs and leaves exported files in place.
 
 ## Safe background preparation
 
@@ -103,7 +103,7 @@ Application/keyboard starts, recognition-service creation and enabling logging r
 2. Repeat with a manual thread count only when comparing a suspected regression. Use the median result; the first run may include model loading and cold caches.
 3. Turn on **Log activity** and test a dictation, a pause and resume, and a switch to another app while using the keyboard.
 4. Confirm that capture ends after transcription, Pause releases the microphone on supported Android audio backends, and the diagnostic durations match the interaction.
-5. Choose **Export report**, leave **Include transcript text** unchecked and select a location. Turn off logging and clear the logs when finished.
+5. Choose **Export report**, leave **Include transcript text** off and select a location. Turn off logging and clear the logs when finished.
 6. For device power rails, profile a release build with Android Studio's Power Profiler while repeating the same fixed workload. Compare traces on the same device, model, temperature, and battery state; Android's battery percentage is coarse context and requires controlled comparison.
 
 Automatic mode intentionally uses at most two performance cores. A controlled Pixel 6a run with the built-in 11-second sample measured about 225 process CPU ticks in Automatic mode versus 318 at four threads, while median inference latency changed from about 1.0 seconds to 0.9 seconds. Manual higher-thread modes remain available for users who prefer minimum latency over energy use.
