@@ -7,7 +7,7 @@
     <string name="setting_diagnostic_logging_desc">La registrazione è disattivata per impostazione predefinita. I log delle attività includono errori, dettagli del modello e tempi di elaborazione. Non includono mai audio, testo riconosciuto o il tuo dizionario. OSTT conserva gli ultimi 64 KiB, oppure 1 MiB con i dati sulle prestazioni.\n\nL’acquisizione del testo è indipendente. Non viene inviato nulla in automatico.</string>
     <string name="troubleshooting_title">Dati sulle prestazioni</string>
     <string name="troubleshooting_warning_title">Aggiungere i dati sulle prestazioni?</string>
-    <string name="troubleshooting_warning">Registra l’uso della CPU e della memoria, il livello della batteria e la temperatura durante la dettatura. La velocità e l’autonomia potrebbero risentirne. Il log indica quando detti, senza includere audio o testo.</string>
+    <string name="troubleshooting_warning">Registra il tempo di CPU, il livello della batteria e lo stato termico durante la dettatura. La velocità e l’autonomia potrebbero risentirne. Il log indica quando detti, senza includere audio o testo.</string>
     <string name="troubleshooting_enable">Per 1 ora</string>
     <string name="troubleshooting_enable_day">Per 24 ore</string>
     <string name="troubleshooting_enable_forever">Finché non disattivo la funzione</string>

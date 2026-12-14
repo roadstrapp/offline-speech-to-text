@@ -287,26 +287,31 @@ public final class DiagnosticLog {
                 byte[] line = (occurredAt + " " + event + " " + detail + "\n")
                         .getBytes(StandardCharsets.UTF_8);
                 File target = log(filesDir);
-                long existingSize = target.isFile() ? target.length() : 0L;
-                if (existingSize + line.length <= maxBytes) {
-                    try (FileChannel channel = new RandomAccessFile(target, "rw").getChannel()) {
+                try (RandomAccessFile file = new RandomAccessFile(target, "rw")) {
+                    FileChannel channel = file.getChannel();
+                    long existingSize = file.length();
+                    if (existingSize + line.length <= maxBytes && endsAtRecord(file, existingSize)) {
                         channel.position(existingSize);
                         writeFully(channel, ByteBuffer.wrap(line));
+                        return;
                     }
-                    return;
-                }
 
-                byte[] existing = target.isFile() ? Files.readAllBytes(target.toPath()) : new byte[0];
-                int keep = (int) Math.min(existing.length,
-                        Math.max(0L, compactToBytes - line.length));
-                int start = existing.length - keep;
-                while (start < existing.length && start > 0 && existing[start - 1] != '\n') {
-                    start++;
-                    keep--;
-                }
-                try (FileChannel channel = new RandomAccessFile(target, "rw").getChannel()) {
+                    // Read a bounded tail, even when recovering a damaged or oversized log.
+                    // A partial final row must never swallow the next valid event.
+                    long budget = existingSize + line.length <= maxBytes ? maxBytes : compactToBytes;
+                    int keep = (int) Math.min(existingSize, budget - line.length);
+                    long offset = existingSize - keep;
+                    boolean aligned = endsAtRecord(file, offset);
+                    file.seek(offset);
+                    byte[] tail = new byte[keep];
+                    file.readFully(tail);
+                    int start = 0;
+                    if (!aligned) {
+                        while (start < keep && tail[start++] != '\n') { /* skip partial first row */ }
+                    }
+                    while (keep > start && tail[keep - 1] != '\n') keep--;
                     channel.truncate(0);
-                    if (keep > 0) writeFully(channel, ByteBuffer.wrap(existing, start, keep));
+                    if (keep > start) writeFully(channel, ByteBuffer.wrap(tail, start, keep - start));
                     writeFully(channel, ByteBuffer.wrap(line));
                 }
             });
@@ -431,6 +436,12 @@ public final class DiagnosticLog {
 
     private interface IoAction {
         void run() throws IOException;
+    }
+
+    private static boolean endsAtRecord(RandomAccessFile file, long end) throws IOException {
+        if (end == 0) return true;
+        file.seek(end - 1);
+        return file.read() == '\n';
     }
 
     private static void writeFully(FileChannel channel, ByteBuffer buffer) throws IOException {

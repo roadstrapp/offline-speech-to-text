@@ -17,7 +17,7 @@ public final class DiagnosticReportTest {
     }
 
     private static byte[] snapshot(File dir, boolean includeTranscripts) throws IOException {
-        return DiagnosticReport.snapshot(dir, "1.2.3", 42, 33, includeTranscripts);
+        return DiagnosticReport.snapshot(dir, "1.2.3", 42, 33, false, includeTranscripts);
     }
 
     private static String text(byte[] bytes) {
@@ -32,6 +32,18 @@ public final class DiagnosticReportTest {
         assert empty.contains("App version = 1.2.3 (42)\nAndroid API = 33\n");
         Instant.parse(empty.split("\n")[1].split(" = ")[1]);
         assert empty.contains("CPU threads = automatic");
+        assert empty.contains("Selected model = none selected");
+        String builtIn = "Selected model = " + ModelCatalog.findByFileName(DefaultModelContract.FILE_NAME).displayName;
+        assert text(DiagnosticReport.snapshot(dir, "1.2.3", 42, 33, true, false)).contains(builtIn);
+        Path retained = Files.createDirectory(root.resolve("builtin-model"));
+        Path model = retained.resolve(DefaultModelContract.FILE_NAME);
+        try (java.io.RandomAccessFile sparse = new java.io.RandomAccessFile(model.toFile(), "rw")) {
+            sparse.setLength(DefaultModelContract.BYTE_SIZE);
+        }
+        assert text(snapshot(dir, false)).contains("Selected model = none selected");
+        Files.createFile(retained.resolve(".extraction_complete"));
+        assert text(snapshot(dir, false)).contains(builtIn);
+        Files.delete(model);
         assert empty.contains("Activity logging = off");
         assert empty.contains("No retained events.");
         assert empty.contains("Transcript text = excluded");
@@ -46,7 +58,15 @@ public final class DiagnosticReportTest {
         Files.writeString(root.resolve("recording.wav"), "secret");
         Files.writeString(root.resolve("model_language"), "en-US");
         AutoStopDelay.set(dir, 5000);
+        ModelDescriptor granite = ModelCatalog.findByFileName(ModelCatalog.GRANITE_5_FILE);
+        Path namedImport = Files.createDirectory(root.resolve("models")).resolve(granite.fileName);
+        try (java.io.RandomAccessFile sparse = new java.io.RandomAccessFile(namedImport.toFile(), "rw")) {
+            sparse.setLength(granite.byteSize);
+        }
+        assert text(snapshot(dir, false)).contains("Selected model = custom or unknown");
+        VerifiedModelProvenance.markVerified(dir, namedImport.toFile(), granite);
         String settings = text(snapshot(dir, false));
+        Files.delete(namedImport);
         assert settings.contains("Language mode = fixed");
         assert settings.contains("Silence threshold (ms) = 5000");
         Files.writeString(root.resolve("model_languages"), "en,de");

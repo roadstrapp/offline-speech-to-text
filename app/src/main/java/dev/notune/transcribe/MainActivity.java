@@ -1046,7 +1046,8 @@ public class MainActivity extends AppCompatActivity {
         if (!executeTranscriptControl(() -> {
             try {
                 byte[] snapshot = DiagnosticReport.snapshot(getFilesDir(), BuildConfig.VERSION_NAME,
-                        BuildConfig.VERSION_CODE, android.os.Build.VERSION.SDK_INT, includeText);
+                        BuildConfig.VERSION_CODE, android.os.Build.VERSION.SDK_INT,
+                        BuildConfig.HAS_BUNDLED_MODEL, includeText);
                 runOnUiThread(() -> chooseReportLocation(snapshot, includeText));
             } catch (IOException | RuntimeException failure) {
                 runOnUiThread(this::reportPreparationFailed);

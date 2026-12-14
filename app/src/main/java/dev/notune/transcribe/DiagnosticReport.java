@@ -19,7 +19,7 @@ final class DiagnosticReport {
 
     /** Call on the worker before launching the destination picker. Keep only the returned bytes. */
     static byte[] snapshot(File filesDir, String versionName, int versionCode, int androidApi,
-                           boolean includeTranscripts) throws IOException {
+                           boolean packagedModelAvailable, boolean includeTranscripts) throws IOException {
         Instant created = Instant.now();
         byte[] transcripts = includeTranscripts ? TranscriptDiagnostics.snapshot(filesDir) : new byte[0];
         byte[] events = DiagnosticLog.snapshot(filesDir);
@@ -34,7 +34,7 @@ final class DiagnosticReport {
                 + "Activity logging = " + state(DiagnosticLog.isEnabled(filesDir)) + "\n"
                 + "Performance details = " + state(DiagnosticLog.isTroubleshootingEnabled(filesDir)) + "\n"
                 + "Text capture = " + state(TranscriptDiagnostics.captureToken(filesDir) != null) + "\n"
-                + "Selected model = " + selectedModel(filesDir) + "\n"
+                + "Selected model = " + selectedModel(filesDir, packagedModelAvailable) + "\n"
                 + "CPU threads = " + configuredThreads(filesDir) + "\n"
                 + "Language mode = " + languageMode(filesDir) + "\n"
                 + "Translation = " + setting(filesDir, "model_translate") + "\n"
@@ -66,12 +66,21 @@ final class DiagnosticReport {
         return state(new File(filesDir, name).isFile());
     }
 
-    private static String selectedModel(File filesDir) {
+    private static String selectedModel(File filesDir, boolean packagedModelAvailable) {
         String selection = marker(filesDir, "active_model");
         if (selection == null) return "unknown";
-        if (selection.isEmpty()) return "none selected";
+        if (selection.isEmpty()) {
+            if (!packagedModelAvailable && !SpeechModelInventory.hasRetainedBuiltInModel(filesDir)) {
+                return "none selected";
+            }
+            return ModelCatalog.verifiedDefault().displayName;
+        }
         ModelDescriptor entry = ModelCatalog.findByFileName(selection);
-        return entry == null ? "custom or unknown" : entry.displayName;
+        if (entry == null || !VerifiedModelProvenance.isVerified(filesDir,
+                new File(new File(filesDir, "models"), entry.fileName), entry)) {
+            return "custom or unknown";
+        }
+        return entry.displayName;
     }
 
     private static String languageMode(File filesDir) {

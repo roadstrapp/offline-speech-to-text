@@ -111,6 +111,17 @@ public final class DiagnosticRegressionTest {
                 + valid + "1002 error_code code=E_PRIVATE_TEXT\n1003 timing elapsed_ms=1");
         assert new String(DiagnosticLog.snapshot(root.toFile()), StandardCharsets.UTF_8).equals(valid)
                 : "Only complete, allowlisted records may leave the private log";
+        for (boolean compact : new boolean[] {false, true}) {
+            if (compact) {
+                Files.writeString(root.resolve("diagnostic.log"), "x".repeat((int) DiagnosticLog.BASIC_MAX_BYTES)
+                        + "\n" + valid + "1003 timing elapsed_ms=1");
+            }
+            DiagnosticLog.event(root.toFile(), "app_start", "process=app,version_code=86");
+            String recovered = new String(DiagnosticLog.snapshot(root.toFile()), StandardCharsets.UTF_8);
+            assert recovered.startsWith(valid) && recovered.lines().count() == 2
+                    && recovered.endsWith(" app_start process=app,version_code=86\n")
+                    : "A partial tail must not swallow the next event";
+        }
     }
 
     private static void eventTimestamp() throws Exception {
