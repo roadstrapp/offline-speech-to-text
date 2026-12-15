@@ -131,7 +131,7 @@
       "id": "diagnostics",
       "purpose": "Manage local logs and export a troubleshooting report.",
       "navigation": "Settings → Diagnostics",
-      "state": "Activity logging is off. A separate button starts one hour of text capture. Export report and Clear logs appear below.",
+      "state": "Log activity and Transcript text are off. Export report and Clear logs appear below the two switches.",
       "expected": "Choose Export report to review the available contents.",
       "capture_role": "Support",
       "sources": [
@@ -142,7 +142,8 @@
         "app/src/main/res/values/diagnostics.xml",
         "app/src/main/java/dev/notune/transcribe/DiagnosticLog.java",
         "app/src/main/java/dev/notune/transcribe/DiagnosticReport.java",
-        "app/src/main/java/dev/notune/transcribe/TranscriptDiagnostics.java"
+        "app/src/main/java/dev/notune/transcribe/TranscriptDiagnostics.java",
+        "app/src/main/res/layout/dialog_diagnostic_export.xml"
       ]
     },
     {
@@ -533,7 +534,8 @@
         "app/src/main/res/values/diagnostics.xml",
         "app/src/main/java/dev/notune/transcribe/DiagnosticLog.java",
         "app/src/main/java/dev/notune/transcribe/DiagnosticReport.java",
-        "app/src/main/java/dev/notune/transcribe/TranscriptDiagnostics.java"
+        "app/src/main/java/dev/notune/transcribe/TranscriptDiagnostics.java",
+        "app/src/main/res/layout/dialog_diagnostic_export.xml"
       ]
     },
     {
@@ -551,13 +553,14 @@
         "app/src/main/res/values/diagnostics.xml",
         "app/src/main/java/dev/notune/transcribe/DiagnosticLog.java",
         "app/src/main/java/dev/notune/transcribe/DiagnosticReport.java",
-        "app/src/main/java/dev/notune/transcribe/TranscriptDiagnostics.java"
+        "app/src/main/java/dev/notune/transcribe/TranscriptDiagnostics.java",
+        "app/src/main/res/layout/dialog_diagnostic_export.xml"
       ]
     },
     {
       "id": "diagnostics-consent",
       "purpose": "Review the warning before capturing private speech.",
-      "navigation": "Settings → Diagnostics → Capture text for 1 hour",
+      "navigation": "Settings → Diagnostics → Transcript text",
       "state": "A confirmation explains which text will be stored.",
       "expected": "After confirmation a visible banner links to the stop control.",
       "capture_role": "Support",
@@ -569,14 +572,15 @@
         "app/src/main/res/values/diagnostics.xml",
         "app/src/main/java/dev/notune/transcribe/DiagnosticLog.java",
         "app/src/main/java/dev/notune/transcribe/DiagnosticReport.java",
-        "app/src/main/java/dev/notune/transcribe/TranscriptDiagnostics.java"
+        "app/src/main/java/dev/notune/transcribe/TranscriptDiagnostics.java",
+        "app/src/main/res/layout/dialog_diagnostic_export.xml"
       ]
     },
     {
       "id": "diagnostics-export",
       "purpose": "Choose what goes into a diagnostic report.",
       "navigation": "Settings → Diagnostics → Export report",
-      "state": "Include transcript text starts unchecked.",
+      "state": "The switch to include transcript text starts off for each report.",
       "expected": "Audio stays out of the report. Including transcript text requires a separate choice.",
       "capture_role": "Support",
       "sources": [
@@ -587,7 +591,8 @@
         "app/src/main/res/values/diagnostics.xml",
         "app/src/main/java/dev/notune/transcribe/DiagnosticLog.java",
         "app/src/main/java/dev/notune/transcribe/DiagnosticReport.java",
-        "app/src/main/java/dev/notune/transcribe/TranscriptDiagnostics.java"
+        "app/src/main/java/dev/notune/transcribe/TranscriptDiagnostics.java",
+        "app/src/main/res/layout/dialog_diagnostic_export.xml"
       ]
     },
     {
@@ -605,7 +610,8 @@
         "app/src/main/res/values/diagnostics.xml",
         "app/src/main/java/dev/notune/transcribe/DiagnosticLog.java",
         "app/src/main/java/dev/notune/transcribe/DiagnosticReport.java",
-        "app/src/main/java/dev/notune/transcribe/TranscriptDiagnostics.java"
+        "app/src/main/java/dev/notune/transcribe/TranscriptDiagnostics.java",
+        "app/src/main/res/layout/dialog_diagnostic_export.xml"
       ]
     }
   ]
