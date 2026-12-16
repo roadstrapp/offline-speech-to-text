@@ -23,6 +23,7 @@ import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.materialswitch.MaterialSwitch;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -62,7 +63,8 @@ public final class CleanupPreviewActivity extends AppCompatActivity {
             confirmRemove();
             return true;
         });
-        WORKER.execute(() -> CleanupPack.deleteLegacyCache(getApplicationContext()));
+        File cacheDir = getCacheDir();
+        WORKER.execute(() -> CleanupPack.deleteLegacyCache(cacheDir));
         input = findViewById(R.id.cleanup_input);
         status = findViewById(R.id.cleanup_status);
         result = findViewById(R.id.cleanup_result);
@@ -135,12 +137,13 @@ public final class CleanupPreviewActivity extends AppCompatActivity {
         }
         clearResult();
         setRunning(true);
-        android.content.Context app = getApplicationContext();
+        File filesDir = getFilesDir();
+        File cacheDir = getCacheDir();
         WORKER.execute(() -> {
             boolean removed;
             try {
                 CleanupPreviewModel.release();
-                CleanupPack.remove(app);
+                CleanupPack.remove(filesDir, cacheDir);
                 removed = true;
             } catch (java.io.IOException | RuntimeException error) {
                 removed = false;

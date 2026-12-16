@@ -1,7 +1,5 @@
 package dev.notune.transcribe;
 
-import android.content.Context;
-
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -119,28 +117,38 @@ final class CleanupPack {
                 throw new IOException("AI cleanup download failed verification");
             }
         }
-        File parent = directory(filesDir).getParentFile();
+        unpack(zip, directory(filesDir), NAMES, SIZES, SHA);
+    }
+
+    /**
+     * Replaces {@code dir} with exactly the named entries of {@code zip}, each checked
+     * against its size and digest, or leaves {@code dir} untouched on any failure.
+     */
+    static void unpack(File zip, File dir, String[] names, long[] sizes, String[] sha)
+            throws IOException {
+        File parent = dir.getParentFile();
         if (!parent.isDirectory() && !parent.mkdirs()) throw new IOException("Private storage is unavailable");
+        File[] stale = parent.listFiles((d, name) -> name.startsWith(".cleanup-"));
+        if (stale != null) for (File old : stale) deleteTree(old);
         File staging = Files.createTempDirectory(parent.toPath(), ".cleanup-").toFile();
         try {
             try (ZipFile archive = new ZipFile(zip)) {
                 Set<String> expected = new HashSet<>();
-                Collections.addAll(expected, NAMES);
+                Collections.addAll(expected, names);
                 Enumeration<? extends ZipEntry> entries = archive.entries();
                 int count = 0;
                 while (entries.hasMoreElements()) {
-                    ZipEntry entry = entries.nextElement();
-                    if (!expected.contains(entry.getName())) {
+                    if (!expected.contains(entries.nextElement().getName())) {
                         throw new IOException("AI cleanup download has unexpected contents");
                     }
                     count++;
                 }
-                if (count != NAMES.length) throw new IOException("AI cleanup download is incomplete");
-                for (int i = 0; i < NAMES.length; i++) {
-                    File target = new File(staging, NAMES[i]);
-                    try (InputStream in = archive.getInputStream(archive.getEntry(NAMES[i]));
+                if (count != names.length) throw new IOException("AI cleanup download is incomplete");
+                for (int i = 0; i < names.length; i++) {
+                    File target = new File(staging, names[i]);
+                    try (InputStream in = archive.getInputStream(archive.getEntry(names[i]));
                          FileOutputStream out = new FileOutputStream(target)) {
-                        if (!SHA[i].equals(copy(in, out, SIZES[i]))) {
+                        if (!sha[i].equals(copy(in, out, sizes[i]))) {
                             throw new IOException("AI cleanup download failed verification");
                         }
                         out.getFD().sync();
@@ -149,7 +157,6 @@ final class CleanupPack {
                     if (!target.setReadOnly()) throw new IOException("Private storage is unavailable");
                 }
             }
-            File dir = directory(filesDir);
             deleteTree(dir);
             try {
                 Files.move(staging.toPath(), dir.toPath(), StandardCopyOption.ATOMIC_MOVE);
@@ -162,25 +169,24 @@ final class CleanupPack {
     }
 
     /** Deletes the download. A library already loaded stays mapped until the process ends. */
-    static synchronized void remove(Context context) throws IOException {
-        File filesDir = context.getFilesDir();
+    static synchronized void remove(File filesDir, File cacheDir) throws IOException {
         deleteTree(directory(filesDir));
         Files.deleteIfExists(archive(filesDir).toPath());
         VerifiedModelProvenance.forget(filesDir, FILE_NAME);
         ModelDownloadTask.discardStagedDownload(filesDir, DESCRIPTOR);
-        deleteLegacyCache(context);
+        deleteLegacyCache(cacheDir);
     }
 
     /** 0.31 to 0.36 unpacked bundled weights into the cache; nothing uses them now. */
-    static void deleteLegacyCache(Context context) {
+    static void deleteLegacyCache(File cacheDir) {
         try {
-            deleteTree(new File(context.getCacheDir(), "cleanup-preview-v3"));
+            deleteTree(new File(cacheDir, "cleanup-preview-v3"));
         } catch (IOException ignored) {
             // The system clears the cache directory under storage pressure anyway.
         }
     }
 
-    private static void deleteTree(File file) throws IOException {
+    static void deleteTree(File file) throws IOException {
         if (!file.exists()) return;
         File[] children = file.isDirectory() ? file.listFiles() : null;
         if (children != null) for (File child : children) deleteTree(child);

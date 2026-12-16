@@ -65,6 +65,8 @@ javac -d "$OUT" \
   "$ROOT/tests/DiagnosticRegressionTest.java" \
   "$ROOT/tests/DiagnosticReportTest.java" \
   "$ROOT/tests/ModelDownloadBoundaryTest.java" \
+  "$ROOT/app/src/main/java/dev/notune/transcribe/CleanupPack.java" \
+  "$ROOT/tests/CleanupPackTest.java" \
   "$ROOT/tests/ModelImportTaskTest.java" \
   "$ROOT/tests/CustomTermsStoreTest.java" \
   "$ROOT/tests/PersonalCorrectionsStoreTest.java" \
@@ -85,6 +87,7 @@ java -ea -cp "$OUT" dev.notune.transcribe.DiagnosticReportTest
 java -ea -cp "$OUT" dev.notune.transcribe.TranscriptDiagnosticsTest
 java -ea -cp "$OUT" dev.notune.transcribe.AutoStopDelayTest
 java -ea -cp "$OUT" dev.notune.transcribe.ModelDownloadBoundaryTest
+java -ea -cp "$OUT" dev.notune.transcribe.CleanupPackTest
 java -ea -cp "$OUT" dev.notune.transcribe.ModelImportTaskTest
 java -ea -cp "$OUT" dev.notune.transcribe.CustomTermsStoreTest
 java -ea -cp "$OUT" dev.notune.transcribe.BiasingWordsTest

@@ -33,6 +33,61 @@ public final class ModelDownloadBoundaryTest {
         concurrentOwnershipFailsWithoutTouchingStaging();
         conflictingDestinationIsRecoverableAndAtomicActivationSucceeds();
         staleStagingIsSweptButFreshResumeStateSurvives();
+        blossomArchiveInstallsOnlyAsAuxiliaryDownload();
+    }
+
+    private static void blossomArchiveInstallsOnlyAsAuxiliaryDownload() throws Exception {
+        String sha = sha256(APPROVED);
+        Path files = Files.createTempDirectory("ostt-blossom-archive-test");
+        ScriptedConnections connections = new ScriptedConnections()
+                .add(302, new byte[0], headers("Location",
+                        "https://r2a.primal.net/uploads2/x/" + sha + ".bin"))
+                .add(200, APPROVED, headers("ETag", "v1"));
+        Result result = run(files, archive(APPROVED, true), connections, new AtomicBoolean());
+        assertEquals(null, result.failure, "a pinned Blossom archive downloads");
+        assertEquals("pack.zip", result.complete, "the archive installs under its pinned name");
+        assertFileBytes(files.resolve("aux-models/pack.zip"), APPROVED,
+                "the archive lands in auxiliary storage, never with speech models");
+        assertFalse(Files.exists(files.resolve("models/pack.zip")),
+                "speech model storage stays free of archives");
+        assertFalse(Files.exists(files.resolve("active_model")),
+                "an auxiliary archive never becomes the active speech model");
+        VerifiedModelProvenance.forget(files.toFile(), "pack.zip");
+        assertFalse(Files.exists(files.resolve("model_provenance/pack.zip.verified")),
+                "archive provenance markers can be removed");
+
+        result = run(Files.createTempDirectory("ostt-archive-speech-test"), archive(APPROVED, false),
+                new ScriptedConnections().add(200, APPROVED, headers("ETag", "v1")),
+                new AtomicBoolean());
+        assertTrue(result.failure != null && result.complete == null,
+                "a speech model descriptor cannot install an archive");
+
+        for (String host : new String[] {"https://primal.net/x", "https://evil.primal.net/x",
+                "https://blossom.primal.net.evil.example/x", "http://blossom.primal.net/x"}) {
+            boolean rejected = false;
+            try {
+                ModelDownloadTask.requireAllowedHttps(new URL(host));
+            } catch (IOException expected) {
+                rejected = true;
+            }
+            assertTrue(rejected, "only the two Blossom hosts are trusted: " + host);
+        }
+        assertTrue(ModelInstaller.isSafeArchiveName("pack.zip")
+                        && !ModelInstaller.isSafeArchiveName("../pack.zip")
+                        && !ModelInstaller.isSafeModelName("pack.zip"),
+                "archive names are separate from speech model names");
+    }
+
+    private static ModelDescriptor archive(byte[] bytes, boolean auxiliary) throws Exception {
+        String sha = sha256(bytes);
+        return new ModelDescriptor("test-pack", "Test pack", "test", "test",
+                "pack.zip", bytes.length, sha, "https://blossom.primal.net/" + sha + ".zip",
+                "https://example.invalid/source", "test-license",
+                "https://example.invalid/license", Collections.singleton("arm64-v8a"),
+                false, false, Collections.singleton("en"),
+                ModelDescriptor.Capability.UNSUPPORTED, ModelDescriptor.Capability.UNSUPPORTED,
+                ModelDescriptor.Capability.UNSUPPORTED, ModelDescriptor.Capability.UNSUPPORTED,
+                1, 1, ModelDescriptor.Provenance.EXACT_PINNED, auxiliary);
     }
 
     private static void disallowedRedirectAndRedirectLimitFailClosed() throws Exception {
