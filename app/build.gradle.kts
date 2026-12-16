@@ -284,7 +284,7 @@ val cargoNdkBuild by tasks.registering {
         destDir.listFiles { f -> f.name.endsWith(".so") }!!.forEach { lib ->
             val code = ProcessBuilder(strip.absolutePath, "--strip-unneeded", lib.absolutePath)
                 .inheritIO().start().waitFor()
-            if (code != 0) throw GradleException("Native debug stripping failed: ${lib.name}")
+            if (code != 0) throw GradleException("Native stripping failed: ${lib.name}")
         }
         println("Packaged baseline and optimized native backends")
     }
