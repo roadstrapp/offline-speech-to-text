@@ -184,6 +184,7 @@
     <string name="spoken_languages_retry">Retry</string>
     <string name="spoken_languages_downloading">Downloading language detector…</string>
     <string name="spoken_languages_download_failed">Download failed. %1$s</string>
+    <string name="model_download_unpack_failed">The downloaded files failed verification.</string>
     <string name="models_translate">Translate to English</string>
     <string name="models_translate_desc">Compatible models translate supported languages into English, including in live subtitles. Granite 4.1 2B supports translation. Granite Speech 5 only transcribes.</string>
     <string name="btn_models">Manage speech models</string>
@@ -414,4 +415,13 @@
     <string name="cleanup_preview_asr">Unpunctuated input (Parakeet; turn off for Granite or Whisper)</string>
     <string name="cleanup_preview_add_correction">Add correction to Dictionary</string>
     <string name="cleanup_preview_copied">Suggestion copied</string>
+    <string name="cleanup_pack_title">Download AI cleanup?</string>
+    <string name="cleanup_pack_body">The cleanup preview needs a one-time %1$s download with its model and runtime. After that it runs offline on this phone. You can remove it from this screen at any time.</string>
+    <string name="cleanup_pack_download_button">Download cleanup (%1$s)</string>
+    <string name="cleanup_pack_downloading">Downloading AI cleanup…</string>
+    <string name="cleanup_pack_remove">Remove AI cleanup download</string>
+    <string name="cleanup_pack_remove_body">This frees %1$s. You can download it again later.</string>
+    <string name="cleanup_pack_remove_confirm">Remove</string>
+    <string name="cleanup_pack_removed">AI cleanup download removed</string>
+    <string name="cleanup_pack_remove_failed">Could not remove the download. Try again.</string>
 </resources>

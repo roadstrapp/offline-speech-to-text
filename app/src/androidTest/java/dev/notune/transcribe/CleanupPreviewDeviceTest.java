@@ -40,17 +40,17 @@ final class CleanupPreviewDeviceTest {
             Context context = test.getTargetContext();
             require(context.getPackageName().equals("app.offlinespeechtotext.validation"),
                     "isolated validation package required");
-            require(BuildConfig.HAS_CLEANUP_PREVIEW, "experimental model not bundled");
+            installPackForTest(test, context);
             report.put("device", Build.MODEL);
             report.put("android_sdk", Build.VERSION.SDK_INT);
             report.put("abis", new JSONArray(Arrays.asList(Build.SUPPORTED_ABIS)));
-            report.put("cache_existed", new File(context.getCacheDir(), "cleanup-preview-v3").isDirectory());
+            report.put("legacy_cache_existed", new File(context.getCacheDir(), "cleanup-preview-v3").isDirectory());
             CleanupPreviewModel.release();
             report.put("pss_before_kib", Debug.getPss());
             report.put("quality_failures", failures);
 
             // First call after native release includes loading; initial extraction/hash
-            // may also be included and is identified by cache_existed.
+            // is never included because the pack is unpacked before this point.
             long started = SystemClock.elapsedRealtimeNanos();
             String cold = CleanupPreviewModel.clean(context, CANARY, false);
             report.put("cold_ms", elapsedMs(started));
@@ -229,6 +229,27 @@ final class CleanupPreviewDeviceTest {
         double[] sorted = values.clone();
         Arrays.sort(sorted);
         return sorted[(int) Math.ceil(sorted.length * percentile) - 1];
+    }
+
+    /**
+     * Installs the cleanup pack through the same verified install and unpack steps as the
+     * in-app download. The test APK carries the pack only when built with
+     * -PcleanupPackForTest=DIR; the app APK never does.
+     */
+    private static void installPackForTest(Instrumentation test, Context context) throws Exception {
+        File filesDir = context.getFilesDir();
+        if (CleanupPack.isInstalled(filesDir)) return;
+        File staged = new File(context.getCacheDir(), "cleanup-pack-test.zip");
+        try (java.io.InputStream in = test.getContext().getAssets().open(CleanupPack.FILE_NAME);
+             java.io.OutputStream out = new java.io.FileOutputStream(staged)) {
+            byte[] buffer = new byte[65536];
+            for (int n; (n = in.read(buffer)) != -1; ) out.write(buffer, 0, n);
+        } catch (java.io.IOException missing) {
+            throw new IllegalStateException("cleanup pack not installed; build the test APK with -PcleanupPackForTest");
+        }
+        ModelInstaller.installVerified(filesDir, staged, CleanupPack.DESCRIPTOR);
+        CleanupPack.installDownloaded(filesDir);
+        require(CleanupPack.isInstalled(filesDir), "cleanup pack did not install");
     }
 
     private static void require(boolean condition, String failure) {

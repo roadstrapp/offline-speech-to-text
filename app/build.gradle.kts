@@ -15,11 +15,10 @@ val includeBundledModel = providers.gradleProperty("includeBundledModel")
 val isolatedDebugPackage = providers.gradleProperty("isolatedDebugPackage")
     .orNull?.toBooleanStrictOrNull() ?: false
 
-// Explicitly bundled experimental cleanup; both the shipping and isolated validation
-// builds use the same verified assets and native library when enabled.
-val includeCleanupPreview = providers.gradleProperty("includeCleanupPreview")
-    .orNull?.toBooleanStrictOrNull() ?: false
-val cleanupPreviewAssets = providers.gradleProperty("cleanupPreviewAssets")
+// Optional AI features and their runtimes never ship inside the APK. They are
+// user-initiated downloads pinned by SHA-256 in the app (see CleanupPack.java and
+// tools/cleanup-pack). verifyApkContents enforces this for every release APK.
+val releaseApkBudgetBytes = 30L * 1024 * 1024
 
 android {
     namespace = "dev.notune.transcribe"
@@ -35,8 +34,6 @@ android {
         versionName = "0.36.1"
         testInstrumentationRunner = "dev.notune.transcribe.AutoStopDeviceInstrumentation"
         buildConfigField("boolean", "HAS_BUNDLED_MODEL", includeBundledModel.toString())
-        buildConfigField("boolean", "HAS_CLEANUP_PREVIEW", includeCleanupPreview.toString())
-        manifestPlaceholders["cleanupPreviewEnabled"] = includeCleanupPreview.toString()
         manifestPlaceholders["appLabel"] = "@string/app_name"
         ndk {
             abiFilters += "arm64-v8a"
@@ -66,9 +63,7 @@ android {
         debug {
             if (isolatedDebugPackage) {
                 applicationIdSuffix = ".validation"
-                if (includeCleanupPreview) {
-                    manifestPlaceholders["appLabel"] = "@string/cleanup_preview_app_name"
-                }
+                manifestPlaceholders["appLabel"] = "@string/cleanup_preview_app_name"
                 isMinifyEnabled = true
                 isShrinkResources = true
                 proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -285,9 +280,9 @@ val cargoNdkBuild by tasks.registering {
         }
         libcpp.copyTo(File(destDir, "libc++_shared.so"), overwrite = true)
         val strip = file("$ndkDir/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip")
-        if (!strip.isFile) throw GradleException("NDK debug-strip tool missing")
+        if (!strip.isFile) throw GradleException("NDK strip tool missing")
         destDir.listFiles { f -> f.name.endsWith(".so") }!!.forEach { lib ->
-            val code = ProcessBuilder(strip.absolutePath, "--strip-debug", lib.absolutePath)
+            val code = ProcessBuilder(strip.absolutePath, "--strip-unneeded", lib.absolutePath)
                 .inheritIO().start().waitFor()
             if (code != 0) throw GradleException("Native debug stripping failed: ${lib.name}")
         }
@@ -300,56 +295,43 @@ tasks.named("preBuild") {
     dependsOn(cargoNdkBuild)
 }
 
-// Build just one additional baseline ARM64 library, separately from both speech backends.
-if (includeCleanupPreview) {
-    val previewDir = layout.buildDirectory.dir("cleanup-preview")
-    val verifyCleanupAssets by tasks.registering {
-        doLast {
-            val folder = file(cleanupPreviewAssets.get()).resolve("cleanup-v3")
-            val pinned = mapOf(
-                "cleanup_tagger_v3.int8.onnx" to "432c7dcecd4e28af0f6a54af746636ba760f087ccdd08b239cd8485c68e927b7",
-                "runtime.json" to "257880bae3920c19d96a77b5e81ed3024762b5f26c0d88775b7bc529e80b4d3c",
-                "tokenizer.json" to "688b8465db1b50e35d32988347ece2923244b57f4f00db0dffde1b51940ffcbe"
-            )
-            val destination = previewDir.get().asFile.resolve("assets/cleanup-v3")
-            destination.mkdirs()
-            for ((name, expected) in pinned) {
-                val source = folder.resolve(name)
-                require(source.isFile) { "Missing exact preview model: $name" }
-                val digest = MessageDigest.getInstance("SHA-256")
-                source.inputStream().use { stream ->
-                    val bytes = ByteArray(32768)
-                    while (true) {
-                        val n = stream.read(bytes)
-                        if (n < 0) break
-                        digest.update(bytes, 0, n)
-                    }
+// Fail any release APK that bundles optional AI runtimes or model weights, or that
+// grows past the size budget. Those belong in pinned downloads, not the APK.
+val forbiddenApkEntries = listOf(
+    Regex("""^lib/[^/]+/libostt_cleanup_preview\.so$"""),
+    Regex("""^assets/cleanup-v\d+/.*"""),
+    Regex("""^assets/.*\.(onnx|gguf|bin|tflite|safetensors)$""", RegexOption.IGNORE_CASE),
+)
+val verifyApkContents by tasks.registering {
+    description = "Reject release APKs that bundle optional AI files or exceed the size budget"
+    group = "verification"
+    val apkDir = layout.buildDirectory.dir("outputs/apk/release")
+    doLast {
+        val apks = apkDir.get().asFile.listFiles { f -> f.name.endsWith(".apk") }.orEmpty()
+        if (apks.isEmpty()) throw GradleException("No release APK found to verify")
+        for (apk in apks) {
+            java.util.zip.ZipFile(apk).use { zip ->
+                val bad = zip.entries().asSequence().map { it.name }
+                    .filter { name -> forbiddenApkEntries.any { it.matches(name) } }.toList()
+                if (bad.isNotEmpty()) {
+                    throw GradleException("${apk.name} bundles optional AI files; ship them as a download: $bad")
                 }
-                require(digest.digest().joinToString("") { "%02x".format(it) } == expected) {
-                    "Preview model digest mismatch: $name"
-                }
-                source.copyTo(destination.resolve(name), overwrite = true)
             }
-            rootProject.file("cleanup-tagger/LICENSE-HEX").copyTo(destination.resolve("LICENSE-HEX"), overwrite = true)
-            rootProject.file("cleanup-preview-native/LICENSE-model-APACHE-2.0").copyTo(destination.resolve("LICENSE-model-APACHE-2.0"), overwrite = true)
-            rootProject.file("cleanup-preview-native/MODEL-NOTICE").copyTo(destination.resolve("MODEL-NOTICE"), overwrite = true)
+            if (apk.length() > releaseApkBudgetBytes) {
+                throw GradleException("${apk.name} is ${apk.length()} bytes, over the $releaseApkBudgetBytes byte budget")
+            }
         }
     }
-    val cargoCleanupPreview by tasks.registering(Exec::class) {
-        workingDir = rootProject.file("cleanup-preview-native")
-        environment("ANDROID_NDK_HOME", ndkDir)
-        environment("ANDROID_NDK_ROOT", ndkDir)
-        environment("ANDROID_NDK", ndkDir)
-        environment("CARGO_TARGET_DIR", previewDir.get().asFile.resolve("rust"))
-        environment("RUSTFLAGS", "-C link-arg=-Wl,-z,max-page-size=16384")
-        commandLine("cargo", "ndk", "-t", "arm64-v8a", "-o",
-            previewDir.get().asFile.resolve("jni").absolutePath, "build", "--release", "--locked")
-    }
-    android.sourceSets.getByName("main") {
-        assets.srcDir(previewDir.map { it.dir("assets") })
-        jniLibs.srcDir(previewDir.map { it.dir("jni") })
-    }
-    tasks.configureEach { if (name == "preBuild") dependsOn(verifyCleanupAssets, cargoCleanupPreview) }
+}
+tasks.configureEach {
+    if (name == "assembleRelease") finalizedBy(verifyApkContents)
+    if (name == "verifyApkContents") mustRunAfter("packageRelease")
+}
+
+// Device tests can install the AI cleanup pack offline: pass the folder holding
+// ostt-cleanup-pack-v1.zip. Only the test APK gets it; the app APK never does.
+providers.gradleProperty("cleanupPackForTest").orNull?.let { dir ->
+    android.sourceSets.getByName("androidTest").assets.srcDir(dir)
 }
 
 // ---------------------------------------------------------------------------

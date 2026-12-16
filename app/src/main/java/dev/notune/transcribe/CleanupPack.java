@@ -1,0 +1,212 @@
+package dev.notune.transcribe;
+
+import android.content.Context;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.util.Collections;
+import java.util.Enumeration;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+
+/**
+ * The optional AI cleanup runtime and model. It is never bundled in the APK: the user
+ * downloads one archive pinned here by SHA-256 (built by tools/cleanup-pack), and every
+ * file is checked again before the native library is loaded.
+ */
+final class CleanupPack {
+    static final String FILE_NAME = "ostt-cleanup-pack-v1.zip";
+    static final long BYTE_SIZE = 0L;
+    static final String SHA256 = "0000000000000000000000000000000000000000000000000000000000000000";
+    static final String LIBRARY = "libostt_cleanup_preview.so";
+    private static final String DIRECTORY = "cleanup-v1";
+    private static final String SOURCE_URL =
+            "https://github.com/anomalyco/hex/releases/tag/model-cleanup-tagger-3";
+
+    // Archive entries from tools/cleanup-pack/assemble.py; values match pack-manifest.json.
+    private static final String[] NAMES = {
+        LIBRARY,
+        "cleanup_tagger_v3.int8.onnx",
+        "runtime.json",
+        "tokenizer.json",
+        "LICENSE-HEX",
+        "LICENSE-model-APACHE-2.0",
+        "MODEL-NOTICE",
+    };
+    private static final long[] SIZES = {0L, 32565924L, 57391L, 3584171L, 0L, 0L, 0L};
+    private static final String[] SHA = {
+        "0000000000000000000000000000000000000000000000000000000000000000",
+        "432c7dcecd4e28af0f6a54af746636ba760f087ccdd08b239cd8485c68e927b7",
+        "257880bae3920c19d96a77b5e81ed3024762b5f26c0d88775b7bc529e80b4d3c",
+        "688b8465db1b50e35d32988347ece2923244b57f4f00db0dffde1b51940ffcbe",
+        "0000000000000000000000000000000000000000000000000000000000000000",
+        "0000000000000000000000000000000000000000000000000000000000000000",
+        "0000000000000000000000000000000000000000000000000000000000000000",
+    };
+
+    static final ModelDescriptor DESCRIPTOR = new ModelDescriptor(
+            "cleanup-pack-v1", "AI cleanup preview", "token-tagger", "tract-onnx",
+            FILE_NAME, BYTE_SIZE, SHA256, "https://blossom.primal.net/" + SHA256 + ".zip",
+            SOURCE_URL, "Apache-2.0", SOURCE_URL,
+            Collections.singleton("arm64-v8a"), false, false, Collections.singleton("en"),
+            ModelDescriptor.Capability.UNSUPPORTED, ModelDescriptor.Capability.UNSUPPORTED,
+            ModelDescriptor.Capability.UNSUPPORTED, ModelDescriptor.Capability.UNSUPPORTED,
+            0L, 4L * BYTE_SIZE, ModelDescriptor.Provenance.EXACT_PINNED, true);
+
+    private CleanupPack() { }
+
+    static File directory(File filesDir) {
+        return new File(new File(filesDir, ModelInstaller.AUXILIARY_DIRECTORY), DIRECTORY);
+    }
+
+    private static File archive(File filesDir) {
+        return new File(new File(filesDir, ModelInstaller.AUXILIARY_DIRECTORY), FILE_NAME);
+    }
+
+    /** Cheap presence check for the UI; {@link #verify} runs before every native load. */
+    static boolean isInstalled(File filesDir) {
+        File dir = directory(filesDir);
+        for (int i = 0; i < NAMES.length; i++) {
+            File file = new File(dir, NAMES[i]);
+            if (!file.isFile() || file.length() != SIZES[i]) return false;
+        }
+        return true;
+    }
+
+    /** Throws unless every installed file matches its pinned size and digest. */
+    static synchronized void verify(File filesDir) throws IOException {
+        File dir = directory(filesDir);
+        for (int i = 0; i < NAMES.length; i++) {
+            File file = new File(dir, NAMES[i]);
+            if (!file.isFile() || file.length() != SIZES[i]) {
+                throw new IOException("AI cleanup download is missing or incomplete");
+            }
+            try (InputStream in = Files.newInputStream(file.toPath())) {
+                if (!SHA[i].equals(copy(in, null, SIZES[i]))) {
+                    throw new IOException("AI cleanup download failed verification");
+                }
+            }
+        }
+    }
+
+    /**
+     * Unpacks the verified download into its own folder and deletes the archive.
+     * Runs on the download thread after {@link ModelInstaller} checked the archive digest.
+     */
+    static void installDownloaded(File filesDir) throws IOException {
+        File zip = archive(filesDir);
+        try {
+            installArchive(filesDir, zip);
+        } finally {
+            Files.deleteIfExists(zip.toPath());
+            VerifiedModelProvenance.forget(filesDir, FILE_NAME);
+        }
+    }
+
+    /** Checks the archive digest, then extracts only the pinned entries atomically. */
+    static synchronized void installArchive(File filesDir, File zip) throws IOException {
+        if (zip.length() != BYTE_SIZE) throw new IOException("AI cleanup download has the wrong size");
+        try (InputStream in = Files.newInputStream(zip.toPath())) {
+            if (!SHA256.equals(copy(in, null, BYTE_SIZE))) {
+                throw new IOException("AI cleanup download failed verification");
+            }
+        }
+        File parent = directory(filesDir).getParentFile();
+        if (!parent.isDirectory() && !parent.mkdirs()) throw new IOException("Private storage is unavailable");
+        File staging = Files.createTempDirectory(parent.toPath(), ".cleanup-").toFile();
+        try {
+            try (ZipFile archive = new ZipFile(zip)) {
+                Set<String> expected = new HashSet<>();
+                Collections.addAll(expected, NAMES);
+                Enumeration<? extends ZipEntry> entries = archive.entries();
+                int count = 0;
+                while (entries.hasMoreElements()) {
+                    ZipEntry entry = entries.nextElement();
+                    if (!expected.contains(entry.getName())) {
+                        throw new IOException("AI cleanup download has unexpected contents");
+                    }
+                    count++;
+                }
+                if (count != NAMES.length) throw new IOException("AI cleanup download is incomplete");
+                for (int i = 0; i < NAMES.length; i++) {
+                    File target = new File(staging, NAMES[i]);
+                    try (InputStream in = archive.getInputStream(archive.getEntry(NAMES[i]));
+                         FileOutputStream out = new FileOutputStream(target)) {
+                        if (!SHA[i].equals(copy(in, out, SIZES[i]))) {
+                            throw new IOException("AI cleanup download failed verification");
+                        }
+                        out.getFD().sync();
+                    }
+                    // Loaded code and weights stay read-only, as Android expects for loaded files.
+                    if (!target.setReadOnly()) throw new IOException("Private storage is unavailable");
+                }
+            }
+            File dir = directory(filesDir);
+            deleteTree(dir);
+            try {
+                Files.move(staging.toPath(), dir.toPath(), StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException unsupported) {
+                Files.move(staging.toPath(), dir.toPath());
+            }
+        } finally {
+            deleteTree(staging);
+        }
+    }
+
+    /** Deletes the download. A library already loaded stays mapped until the process ends. */
+    static synchronized void remove(Context context) throws IOException {
+        File filesDir = context.getFilesDir();
+        deleteTree(directory(filesDir));
+        Files.deleteIfExists(archive(filesDir).toPath());
+        VerifiedModelProvenance.forget(filesDir, FILE_NAME);
+        ModelDownloadTask.discardStagedDownload(filesDir, DESCRIPTOR);
+        deleteLegacyCache(context);
+    }
+
+    /** 0.31 to 0.36 unpacked bundled weights into the cache; nothing uses them now. */
+    static void deleteLegacyCache(Context context) {
+        try {
+            deleteTree(new File(context.getCacheDir(), "cleanup-preview-v3"));
+        } catch (IOException ignored) {
+            // The system clears the cache directory under storage pressure anyway.
+        }
+    }
+
+    private static void deleteTree(File file) throws IOException {
+        if (!file.exists()) return;
+        File[] children = file.isDirectory() ? file.listFiles() : null;
+        if (children != null) for (File child : children) deleteTree(child);
+        Files.deleteIfExists(file.toPath());
+    }
+
+    private static String copy(InputStream in, FileOutputStream out, long expected) throws IOException {
+        MessageDigest digest;
+        try {
+            digest = MessageDigest.getInstance("SHA-256");
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new IOException("SHA-256 is unavailable", impossible);
+        }
+        byte[] buffer = new byte[65536];
+        long count = 0;
+        for (int n; (n = in.read(buffer)) != -1; ) {
+            count += n;
+            if (count > expected) throw new IOException("AI cleanup download has the wrong size");
+            digest.update(buffer, 0, n);
+            if (out != null) out.write(buffer, 0, n);
+        }
+        if (count != expected) throw new IOException("AI cleanup download has the wrong size");
+        StringBuilder hex = new StringBuilder(64);
+        for (byte b : digest.digest()) {
+            hex.append(Character.forDigit((b >>> 4) & 15, 16)).append(Character.forDigit(b & 15, 16));
+        }
+        return hex.toString();
+    }
+}

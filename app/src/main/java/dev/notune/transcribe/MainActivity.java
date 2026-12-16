@@ -178,9 +178,7 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.nav_caption).setOnClickListener(v -> startSubsButton.performClick());
         findViewById(R.id.setup_settings).setOnClickListener(v -> showHomeDestination("settings"));
         findViewById(R.id.home_input_status).setOnClickListener(v -> openDetail("input"));
-        if (BuildConfig.HAS_CLEANUP_PREVIEW) {
-            ((HomeAction) findViewById(R.id.nav_advanced)).setDetail(getString(R.string.ostt_advanced_detail));
-        }
+        ((HomeAction) findViewById(R.id.nav_advanced)).setDetail(getString(R.string.ostt_advanced_detail));
 
         imeSettingsButton.setOnClickListener(v ->
                 startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)));
@@ -200,12 +198,8 @@ public class MainActivity extends AppCompatActivity {
 
         findViewById(R.id.btn_donate).setOnClickListener(v -> openDonationWallet());
 
-        View cleanupPreview = findViewById(R.id.btn_cleanup_preview);
-        if (BuildConfig.HAS_CLEANUP_PREVIEW) {
-            cleanupPreview.setVisibility(View.VISIBLE);
-            cleanupPreview.setOnClickListener(v ->
-                    startActivity(new Intent(this, CleanupPreviewActivity.class)));
-        }
+        findViewById(R.id.btn_cleanup_preview).setOnClickListener(v ->
+                startActivity(new Intent(this, CleanupPreviewActivity.class)));
 
         benchButton = findViewById(R.id.btn_benchmark);
         benchResultText = findViewById(R.id.text_bench_result);

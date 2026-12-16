@@ -90,6 +90,7 @@
     <string name="spoken_languages_retry">Riprova</string>
     <string name="spoken_languages_downloading">Download del rilevatore della lingua…</string>
     <string name="spoken_languages_download_failed">Download non riuscito. %1$s</string>
+    <string name="model_download_unpack_failed">I file scaricati non hanno superato la verifica.</string>
     <string name="models_translate">Traduci in inglese</string>
     <string name="models_translate_desc">I modelli compatibili traducono in inglese le lingue supportate, anche nei sottotitoli in tempo reale. Granite 4.1 2B può tradurre. Granite Speech 5 esegue solo la trascrizione.</string>
     <string name="btn_models">Gestisci modelli vocali</string>

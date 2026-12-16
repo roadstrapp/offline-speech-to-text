@@ -203,7 +203,7 @@
                 <TextView ns0:id="@+id/heading_benchmark" style="@style/OsttLabel" ns0:accessibilityHeading="true" ns0:text="@string/settings_advanced_test" />
                 <com.google.android.material.button.MaterialButton ns0:id="@+id/btn_benchmark" style="@style/Widget.Material3.Button.OutlinedButton" ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:text="@string/btn_benchmark" ns1:cornerRadius="12dp" ns0:minHeight="48dp" />
                 <TextView ns0:id="@+id/text_bench_result" ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:textAppearance="?attr/textAppearanceBodyLarge" ns0:layout_marginBottom="8dp" ns0:visibility="gone" />
-                <com.google.android.material.button.MaterialButton ns0:id="@+id/btn_cleanup_preview" style="@style/Widget.Material3.Button.OutlinedButton" ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:text="@string/cleanup_preview_title" ns1:cornerRadius="12dp" ns0:minHeight="48dp" ns0:visibility="gone" />
+                <com.google.android.material.button.MaterialButton ns0:id="@+id/btn_cleanup_preview" style="@style/Widget.Material3.Button.OutlinedButton" ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:text="@string/cleanup_preview_title" ns1:cornerRadius="12dp" ns0:minHeight="48dp" />
             </LinearLayout>
             <LinearLayout ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:orientation="vertical" ns0:id="@+id/page_about" ns0:visibility="gone">
                 <TextView ns0:id="@+id/heading_models" style="@style/OsttLabel" ns0:accessibilityHeading="true" ns0:text="@string/settings_more" />

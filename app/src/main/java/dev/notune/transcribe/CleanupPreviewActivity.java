@@ -9,6 +9,8 @@ import android.os.SystemClock;
 import android.speech.RecognizerIntent;
 import android.speech.RecognitionListener;
 import android.speech.SpeechRecognizer;
+import android.text.format.Formatter;
+import android.view.MenuItem;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
@@ -18,6 +20,7 @@ import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.google.android.material.appbar.MaterialToolbar;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.materialswitch.MaterialSwitch;
 
 import java.util.ArrayList;
@@ -25,7 +28,10 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** Explicit local experiment; never participates in recognition or keyboard insertion. */
+/**
+ * Explicit local experiment; never participates in recognition or keyboard insertion.
+ * The cleanup runtime and model are an optional download, never part of the APK.
+ */
 public final class CleanupPreviewActivity extends AppCompatActivity {
     private static final int MIC_PERMISSION = 1;
     static final int MAX_CHARS = 8192;
@@ -40,13 +46,23 @@ public final class CleanupPreviewActivity extends AppCompatActivity {
     private int generation;
     private boolean cleaning;
     private SpeechRecognizer recognizer;
+    private MenuItem removeDownload;
+    private boolean packInstalled;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        if (!BuildConfig.HAS_CLEANUP_PREVIEW) { finish(); return; }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         setContentView(R.layout.activity_cleanup_preview);
-        ((MaterialToolbar) findViewById(R.id.cleanup_toolbar)).setNavigationOnClickListener(v -> finish());
+        MaterialToolbar toolbar = findViewById(R.id.cleanup_toolbar);
+        toolbar.setNavigationOnClickListener(v -> finish());
+        removeDownload = toolbar.getMenu().add(R.string.cleanup_pack_remove);
+        removeDownload.setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+        toolbar.setOnMenuItemClickListener(item -> {
+            if (item != removeDownload) return false;
+            confirmRemove();
+            return true;
+        });
+        WORKER.execute(() -> CleanupPack.deleteLegacyCache(getApplicationContext()));
         input = findViewById(R.id.cleanup_input);
         status = findViewById(R.id.cleanup_status);
         result = findViewById(R.id.cleanup_result);
@@ -69,6 +85,76 @@ public final class CleanupPreviewActivity extends AppCompatActivity {
             @Override public void afterTextChanged(android.text.Editable s) { }
         });
         parakeet.setOnCheckedChangeListener((button, checked) -> clearResult());
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        refreshPackState();
+    }
+
+    private void refreshPackState() {
+        packInstalled = CleanupPack.isInstalled(getFilesDir());
+        removeDownload.setVisible(packInstalled);
+        if (packInstalled) {
+            run.setText(R.string.cleanup_preview_clean);
+        } else {
+            run.setText(getString(R.string.cleanup_pack_download_button,
+                    Formatter.formatShortFileSize(this, CleanupPack.BYTE_SIZE)));
+        }
+    }
+
+    private void offerDownload() {
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.cleanup_pack_title)
+                .setMessage(getString(R.string.cleanup_pack_body,
+                        Formatter.formatShortFileSize(this, CleanupPack.BYTE_SIZE)))
+                .setPositiveButton(R.string.spoken_languages_download, (dialog, which) ->
+                        ModelDownloadDialog.start(this, getFilesDir(), CleanupPack.DESCRIPTOR,
+                                getText(R.string.cleanup_pack_downloading),
+                                getText(R.string.cleanup_pack_title),
+                                installed -> CleanupPack.installDownloaded(getFilesDir()),
+                                this::refreshPackState))
+                .setNegativeButton(R.string.spoken_languages_later, (dialog, which) -> { })
+                .show();
+    }
+
+    private void confirmRemove() {
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.cleanup_pack_remove)
+                .setMessage(getString(R.string.cleanup_pack_remove_body,
+                        Formatter.formatShortFileSize(this, CleanupPack.BYTE_SIZE)))
+                .setPositiveButton(R.string.cleanup_pack_remove_confirm, (dialog, which) -> remove())
+                .setNegativeButton(android.R.string.cancel, (dialog, which) -> { })
+                .show();
+    }
+
+    private void remove() {
+        if (cleaning || !BUSY.compareAndSet(false, true)) {
+            status.setText(R.string.cleanup_preview_busy);
+            return;
+        }
+        clearResult();
+        setRunning(true);
+        android.content.Context app = getApplicationContext();
+        WORKER.execute(() -> {
+            boolean removed;
+            try {
+                CleanupPreviewModel.release();
+                CleanupPack.remove(app);
+                removed = true;
+            } catch (java.io.IOException | RuntimeException error) {
+                removed = false;
+            } finally {
+                BUSY.set(false);
+            }
+            final boolean done = removed;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                setRunning(false);
+                refreshPackState();
+                status.setText(done ? R.string.cleanup_pack_removed : R.string.cleanup_pack_remove_failed);
+            });
+        });
     }
 
     @Override protected void onStop() {
@@ -202,6 +288,10 @@ public final class CleanupPreviewActivity extends AppCompatActivity {
     }
 
     private void clean() {
+        if (!packInstalled) {
+            offerDownload();
+            return;
+        }
         final String text = input.getText().toString();
         if (text.trim().isEmpty()) { clearResult(); return; }
         if (text.length() > MAX_CHARS) {

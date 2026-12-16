@@ -90,6 +90,7 @@
     <string name="spoken_languages_retry">Повторить</string>
     <string name="spoken_languages_downloading">Загрузка определителя языка…</string>
     <string name="spoken_languages_download_failed">Не удалось скачать. %1$s</string>
+    <string name="model_download_unpack_failed">Загруженные файлы не прошли проверку.</string>
     <string name="models_translate">Переводить на английский</string>
     <string name="models_translate_desc">Совместимые модели переводят с поддерживаемых языков на английский, в том числе в субтитрах в реальном времени. Granite 4.1 2B поддерживает перевод. Granite Speech 5 только распознаёт речь.</string>
     <string name="btn_models">Управление речевыми моделями</string>

@@ -275,8 +275,10 @@ final class ModelDownloadTask {
 
     static void requireAllowedHttps(URL url) throws IOException {
         String host = url.getHost().toLowerCase(Locale.ROOT);
+        // Blossom serves content-addressed files (the AI cleanup pack) and redirects to r2a.
         boolean allowed = host.equals("huggingface.co") || host.endsWith(".huggingface.co")
-                || host.equals("hf.co") || host.endsWith(".hf.co");
+                || host.equals("hf.co") || host.endsWith(".hf.co")
+                || host.equals("blossom.primal.net") || host.equals("r2a.primal.net");
         if (!"https".equalsIgnoreCase(url.getProtocol()) || !allowed) {
             throw new IOException("Download host is not trusted.");
         }
