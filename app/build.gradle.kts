@@ -1,3 +1,4 @@
+import java.util.zip.ZipFile
 import java.io.FileInputStream
 import java.security.MessageDigest
 
@@ -310,7 +311,7 @@ val verifyApkContents by tasks.registering {
         val apks = apkDir.get().asFile.listFiles { f -> f.name.endsWith(".apk") }.orEmpty()
         if (apks.isEmpty()) throw GradleException("No release APK found to verify")
         for (apk in apks) {
-            java.util.zip.ZipFile(apk).use { zip ->
+            ZipFile(apk).use { zip ->
                 val bad = zip.entries().asSequence().map { it.name }
                     .filter { name -> forbiddenApkEntries.any { it.matches(name) } }.toList()
                 if (bad.isNotEmpty()) {
