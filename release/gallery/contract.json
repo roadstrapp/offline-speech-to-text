@@ -62,12 +62,14 @@
       "id": "cleanup-preview",
       "purpose": "Compare an original English transcript with a local AI cleanup suggestion.",
       "navigation": "Settings → Advanced → AI cleanup preview",
-      "state": "Original text and manually requested suggestion are separate; original is editable.",
-      "expected": "Copy suggestion is available after successful inference; automatic recognition remains unchanged.",
+      "state": "The first use offers a separate download. The original stays editable beside the suggestion.",
+      "expected": "People can cancel the download, retry it or remove the installed files. Copy suggestion is available after cleanup.",
       "capture_role": "Omitted from public gallery because the transcript screen is intentionally protected against screenshot capture.",
       "sources": [
         "app/src/main/java/dev/notune/transcribe/CleanupPreviewActivity.java",
         "app/src/main/res/layout/activity_cleanup_preview.xml",
+        "app/src/main/java/dev/notune/transcribe/CleanupPack.java",
+        "app/src/main/java/dev/notune/transcribe/ModelDownloadDialog.java",
         "app/src/main/java/dev/notune/transcribe/CleanupPreviewModel.java"
       ]
     },
@@ -262,7 +264,7 @@
       "purpose": "Browse model families.",
       "navigation": "Models → All families and versions",
       "state": "A family index with download choices.",
-      "expected": "Granite, Parakeet, Whisper and Canary each explain their use.",
+      "expected": "The family list includes Cohere alongside Granite, Parakeet, Whisper and Canary.",
       "capture_role": "Support",
       "sources": [
         "app/src/main/java/dev/notune/transcribe/ModelsActivity.java",

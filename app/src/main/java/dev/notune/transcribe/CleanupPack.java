@@ -22,8 +22,8 @@ import java.util.zip.ZipFile;
  */
 final class CleanupPack {
     static final String FILE_NAME = "ostt-cleanup-pack-v1.zip";
-    static final long BYTE_SIZE = 0L;
-    static final String SHA256 = "0000000000000000000000000000000000000000000000000000000000000000";
+    static final long BYTE_SIZE = 34782599L;
+    static final String SHA256 = "4178ceaa9a9583784a24f70c3514ca28722af25c3c2bf2200b531258a526fac5";
     static final String LIBRARY = "libostt_cleanup_preview.so";
     private static final String DIRECTORY = "cleanup-v1";
     private static final String SOURCE_URL =
@@ -39,15 +39,15 @@ final class CleanupPack {
         "LICENSE-model-APACHE-2.0",
         "MODEL-NOTICE",
     };
-    private static final long[] SIZES = {0L, 32565924L, 57391L, 3584171L, 0L, 0L, 0L};
+    private static final long[] SIZES = {28236416L, 32565924L, 57391L, 3584171L, 1076L, 11358L, 430L};
     private static final String[] SHA = {
-        "0000000000000000000000000000000000000000000000000000000000000000",
+        "0d0099386e656976dd440f48adad3dd41d51c8890a5b4bb1c724171390dff2f7",
         "432c7dcecd4e28af0f6a54af746636ba760f087ccdd08b239cd8485c68e927b7",
         "257880bae3920c19d96a77b5e81ed3024762b5f26c0d88775b7bc529e80b4d3c",
         "688b8465db1b50e35d32988347ece2923244b57f4f00db0dffde1b51940ffcbe",
-        "0000000000000000000000000000000000000000000000000000000000000000",
-        "0000000000000000000000000000000000000000000000000000000000000000",
-        "0000000000000000000000000000000000000000000000000000000000000000",
+        "0c267f186f600c6f4d9d229d1792861361f2c433cfb23054fece61f227006344",
+        "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+        "f8d0697515f8e9413953968391f5a1dc7fbba236d1c91cf5749194d695eb821b",
     };
 
     static final ModelDescriptor DESCRIPTOR = new ModelDescriptor(
