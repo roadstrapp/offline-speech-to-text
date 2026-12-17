@@ -49,6 +49,7 @@ public final class CleanupPreviewActivity extends AppCompatActivity {
     private SpeechRecognizer recognizer;
     private MenuItem removeDownload;
     private boolean packInstalled;
+    private boolean packStateKnown;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -57,6 +58,7 @@ public final class CleanupPreviewActivity extends AppCompatActivity {
         MaterialToolbar toolbar = findViewById(R.id.cleanup_toolbar);
         toolbar.setNavigationOnClickListener(v -> finish());
         removeDownload = toolbar.getMenu().add(R.string.cleanup_pack_remove);
+        removeDownload.setVisible(false);
         removeDownload.setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         toolbar.setOnMenuItemClickListener(item -> {
             if (item != removeDownload) return false;
@@ -95,7 +97,21 @@ public final class CleanupPreviewActivity extends AppCompatActivity {
     }
 
     private void refreshPackState() {
-        packInstalled = CleanupPack.isInstalled(getFilesDir());
+        packStateKnown = false;
+        run.setEnabled(false);
+        File filesDir = getFilesDir();
+        WORKER.execute(() -> {
+            boolean installed = CleanupPack.isInstalled(filesDir);
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) showPackState(installed);
+            });
+        });
+    }
+
+    private void showPackState(boolean installed) {
+        packStateKnown = true;
+        packInstalled = installed;
+        run.setEnabled(input.isEnabled());
         removeDownload.setVisible(packInstalled);
         if (packInstalled) {
             run.setText(R.string.cleanup_preview_clean);
@@ -286,7 +302,7 @@ public final class CleanupPreviewActivity extends AppCompatActivity {
     private void setRunning(boolean running) {
         input.setEnabled(!running);
         record.setEnabled(!running);
-        run.setEnabled(!running);
+        run.setEnabled(!running && packStateKnown);
         parakeet.setEnabled(!running);
     }
 

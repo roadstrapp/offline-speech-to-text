@@ -70,8 +70,8 @@ final class CleanupPack {
         return new File(new File(filesDir, ModelInstaller.AUXILIARY_DIRECTORY), FILE_NAME);
     }
 
-    /** Cheap presence check for the UI; {@link #verify} runs before every native load. */
-    static boolean isInstalled(File filesDir) {
+    /** Read on a worker so a recreated preview waits for any ongoing install or removal. */
+    static synchronized boolean isInstalled(File filesDir) {
         File dir = directory(filesDir);
         for (int i = 0; i < NAMES.length; i++) {
             File file = new File(dir, NAMES[i]);
