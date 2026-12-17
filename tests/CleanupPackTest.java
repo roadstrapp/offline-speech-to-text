@@ -19,6 +19,7 @@ public final class CleanupPackTest {
     public static void main(String[] args) throws Exception {
         unpacksExactlyThePinnedFilesReadOnly();
         rejectedArchivesLeaveTheInstalledPackUntouched();
+        cancellationDiscardsStagingAndAllowsRetry();
         descriptorIsAPinnedAuxiliaryArchive();
     }
 
@@ -58,6 +59,35 @@ public final class CleanupPackTest {
         assertTrue(Files.readString(dir.toPath().resolve("model.onnx")).equals("model weights"),
                 "rejected archives keep the installed pack");
         assertTrue(leftovers(dir.getParentFile()) == 0, "no staging folder survives failure");
+    }
+
+    private static void cancellationDiscardsStagingAndAllowsRetry() throws Exception {
+        Path root = Files.createTempDirectory("ostt-cleanup-pack-cancel");
+        File zip = zip(root, NAMES, new byte[][] {LIB, MODEL});
+        File dir = root.resolve("aux-models/cleanup-v1").toFile();
+        for (boolean replacing : new boolean[] {false, true}) {
+            if (replacing) {
+                Files.createDirectories(dir.toPath());
+                Files.writeString(dir.toPath().resolve("lib.so"), "old");
+            }
+            try {
+                CleanupPack.unpack(zip, dir, NAMES, sizes(), digests(), () -> {
+                    File[] stages = dir.getParentFile().listFiles((d, n) -> n.startsWith(".cleanup-"));
+                    if (stages == null || stages.length != 1) return false;
+                    // Cancel during extraction, then at the last check before replacement.
+                    return replacing ? new File(stages[0], "model.onnx").length() == MODEL.length
+                            : new File(stages[0], "lib.so").length() == LIB.length;
+                });
+                throw new AssertionError("cancelled install succeeded");
+            } catch (IOException expected) {
+                assertTrue(expected.getMessage().contains("cancelled"), "cancel stopped the install");
+            }
+            assertTrue(leftovers(dir.getParentFile()) == 0, "cancel removes staged files");
+            assertTrue(replacing ? Files.readString(dir.toPath().resolve("lib.so")).equals("old")
+                    : !dir.exists(), "cancel preserves previous state");
+        }
+        CleanupPack.unpack(zip, dir, NAMES, sizes(), digests());
+        assertTrue(new File(dir, "model.onnx").length() == MODEL.length, "retry succeeds");
     }
 
     private static void descriptorIsAPinnedAuxiliaryArchive() throws Exception {

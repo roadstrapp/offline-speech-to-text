@@ -114,7 +114,7 @@ public final class CleanupPreviewActivity extends AppCompatActivity {
                         ModelDownloadDialog.start(this, getFilesDir(), CleanupPack.DESCRIPTOR,
                                 getText(R.string.cleanup_pack_downloading),
                                 getText(R.string.cleanup_pack_title),
-                                installed -> CleanupPack.installDownloaded(getFilesDir()),
+                                cancelled -> CleanupPack.installDownloaded(getFilesDir(), cancelled),
                                 this::refreshPackState))
                 .setNegativeButton(R.string.spoken_languages_later, (dialog, which) -> { })
                 .show();

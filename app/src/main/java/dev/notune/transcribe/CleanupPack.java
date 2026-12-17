@@ -12,6 +12,7 @@ import java.util.Collections;
 import java.util.Enumeration;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -88,7 +89,7 @@ final class CleanupPack {
                 throw new IOException("AI cleanup download is missing or incomplete");
             }
             try (InputStream in = Files.newInputStream(file.toPath())) {
-                if (!SHA[i].equals(copy(in, null, SIZES[i]))) {
+                if (!SHA[i].equals(copy(in, null, SIZES[i], () -> false))) {
                     throw new IOException("AI cleanup download failed verification");
                 }
             }
@@ -100,9 +101,13 @@ final class CleanupPack {
      * Runs on the download thread after {@link ModelInstaller} checked the archive digest.
      */
     static void installDownloaded(File filesDir) throws IOException {
+        installDownloaded(filesDir, () -> false);
+    }
+
+    static void installDownloaded(File filesDir, BooleanSupplier cancelled) throws IOException {
         File zip = archive(filesDir);
         try {
-            installArchive(filesDir, zip);
+            installArchive(filesDir, zip, cancelled);
         } finally {
             Files.deleteIfExists(zip.toPath());
             VerifiedModelProvenance.forget(filesDir, FILE_NAME);
@@ -110,14 +115,15 @@ final class CleanupPack {
     }
 
     /** Checks the archive digest, then extracts only the pinned entries atomically. */
-    static synchronized void installArchive(File filesDir, File zip) throws IOException {
+    private static synchronized void installArchive(File filesDir, File zip,
+                                                     BooleanSupplier cancelled) throws IOException {
         if (zip.length() != BYTE_SIZE) throw new IOException("AI cleanup download has the wrong size");
         try (InputStream in = Files.newInputStream(zip.toPath())) {
-            if (!SHA256.equals(copy(in, null, BYTE_SIZE))) {
+            if (!SHA256.equals(copy(in, null, BYTE_SIZE, cancelled))) {
                 throw new IOException("AI cleanup download failed verification");
             }
         }
-        unpack(zip, directory(filesDir), NAMES, SIZES, SHA);
+        unpack(zip, directory(filesDir), NAMES, SIZES, SHA, cancelled);
     }
 
     /**
@@ -126,6 +132,11 @@ final class CleanupPack {
      */
     static void unpack(File zip, File dir, String[] names, long[] sizes, String[] sha)
             throws IOException {
+        unpack(zip, dir, names, sizes, sha, () -> false);
+    }
+
+    static void unpack(File zip, File dir, String[] names, long[] sizes, String[] sha,
+                       BooleanSupplier cancelled) throws IOException {
         File parent = dir.getParentFile();
         if (!parent.isDirectory() && !parent.mkdirs()) throw new IOException("Private storage is unavailable");
         File[] stale = parent.listFiles((d, name) -> name.startsWith(".cleanup-"));
@@ -148,7 +159,7 @@ final class CleanupPack {
                     File target = new File(staging, names[i]);
                     try (InputStream in = archive.getInputStream(archive.getEntry(names[i]));
                          FileOutputStream out = new FileOutputStream(target)) {
-                        if (!sha[i].equals(copy(in, out, sizes[i]))) {
+                        if (!sha[i].equals(copy(in, out, sizes[i], cancelled))) {
                             throw new IOException("AI cleanup download failed verification");
                         }
                         out.getFD().sync();
@@ -157,6 +168,8 @@ final class CleanupPack {
                     if (!target.setReadOnly()) throw new IOException("Private storage is unavailable");
                 }
             }
+            // Once replacement starts, finish it even if the dialog closes.
+            checkCancelled(cancelled);
             deleteTree(dir);
             try {
                 Files.move(staging.toPath(), dir.toPath(), StandardCopyOption.ATOMIC_MOVE);
@@ -193,7 +206,12 @@ final class CleanupPack {
         Files.deleteIfExists(file.toPath());
     }
 
-    private static String copy(InputStream in, FileOutputStream out, long expected) throws IOException {
+    private static void checkCancelled(BooleanSupplier cancelled) throws IOException {
+        if (cancelled.getAsBoolean()) throw new IOException("AI cleanup download cancelled");
+    }
+
+    private static String copy(InputStream in, FileOutputStream out, long expected,
+                               BooleanSupplier cancelled) throws IOException {
         MessageDigest digest;
         try {
             digest = MessageDigest.getInstance("SHA-256");
@@ -203,6 +221,7 @@ final class CleanupPack {
         byte[] buffer = new byte[65536];
         long count = 0;
         for (int n; (n = in.read(buffer)) != -1; ) {
+            checkCancelled(cancelled);
             count += n;
             if (count > expected) throw new IOException("AI cleanup download has the wrong size");
             digest.update(buffer, 0, n);

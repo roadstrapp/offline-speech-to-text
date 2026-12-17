@@ -11,12 +11,13 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import java.io.File;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 
 /** Progress, cancel and retry dialogs for one explicit auxiliary download. */
 final class ModelDownloadDialog {
     /** Runs on the download thread after the verified install; throw to report a failure. */
     interface AfterInstall {
-        void run(String installedName) throws Exception;
+        void run(BooleanSupplier cancelled) throws Exception;
     }
 
     private ModelDownloadDialog() {}
@@ -69,7 +70,7 @@ final class ModelDownloadDialog {
             @Override public void onComplete(String installedName) {
                 if (afterInstall != null) {
                     try {
-                        afterInstall.run(installedName);
+                        afterInstall.run(cancelled::get);
                     } catch (Exception error) {
                         onFailure(activity.getString(R.string.model_download_unpack_failed));
                         return;
@@ -77,7 +78,10 @@ final class ModelDownloadDialog {
                 }
                 activity.runOnUiThread(() -> {
                     owner.getLifecycle().removeObserver(observer);
-                    if (activity.isDestroyed() || activity.isFinishing() || cancelled.get()) return;
+                    if (activity.isDestroyed() || activity.isFinishing()) return;
+                    // If unpacking committed before Cancel, show the installed pack.
+                    // A cancelled language download must not reopen its picker.
+                    if (cancelled.get() && afterInstall == null) return;
                     progress.dismiss();
                     onDone.run();
                 });
