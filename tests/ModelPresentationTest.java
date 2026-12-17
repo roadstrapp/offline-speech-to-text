@@ -75,5 +75,24 @@ public final class ModelPresentationTest {
         assert ModelGuidance.speed(parakeet) == ModelGuidance.Speed.X3;
         assert ModelGuidance.speed(turbo) == ModelGuidance.Speed.BELOW_REALTIME;
         assert ModelGuidance.speed(english) == ModelGuidance.Speed.UNKNOWN;
+        ModelDescriptor nano = ModelCatalog.findByFileName(ModelCatalog.COHERE_2_NANO_FILE);
+        ModelDescriptor gigaam = ModelCatalog.findByFileName(ModelCatalog.GIGAAM_V4_FILE);
+        ModelDescriptor gigaamMultilingual = ModelCatalog.findByFileName(ModelCatalog.GIGAAM_MULTILINGUAL_FILE);
+        assert "Cohere Transcribe 2 Nano".equals(ModelPresentation.nameForFile(nano.fileName));
+        assert "GigaAM v4".equals(ModelPresentation.nameForFile(gigaam.fileName));
+        assert "GigaAM Multilingual v2".equals(ModelPresentation.nameForFile(gigaamMultilingual.fileName));
+        for (ModelDescriptor model : new ModelDescriptor[]{nano, gigaam, gigaamMultilingual}) {
+            assert ModelGuidance.preferredWords(model) == ModelGuidance.PreferredWords.TEXT_ONLY;
+            assert ModelGuidance.translation(model) == ModelDescriptor.Capability.UNSUPPORTED;
+        }
+        assert ModelGuidance.speed(nano) == ModelGuidance.Speed.X6;
+        assert ModelGuidance.languageLock(nano) == ModelDescriptor.Capability.SUPPORTED;
+        assert ModelGuidance.detection(nano) == ModelDescriptor.Capability.SUPPORTED;
+        assert ModelGuidance.speed(gigaam) == ModelGuidance.Speed.X10;
+        assert ModelGuidance.speed(gigaamMultilingual) == ModelGuidance.Speed.X3;
+        ModelDescriptor nemotron = ModelCatalog.findByFileName(ModelCatalog.NEMOTRON_UNIFIED_FILE);
+        assert "Nemotron Unified".equals(ModelPresentation.nameForFile(nemotron.fileName));
+        assert ModelGuidance.preferredWords(nemotron) == ModelGuidance.PreferredWords.WORD_BOOST;
+        assert ModelGuidance.speed(nemotron) == ModelGuidance.Speed.X3;
     }
 }

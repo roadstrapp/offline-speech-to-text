@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="guidance_speed_3" translatable="false">≈3×</string>
+    <string name="guidance_speed_6" translatable="false">≈6×</string>
     <string name="guidance_speed_5" translatable="false">≈5×</string>
     <string name="guidance_speed_10" translatable="false">≈10×</string>
     <string name="guidance_speed_8" translatable="false">≈8×</string>
@@ -17,6 +18,9 @@
     <string name="guidance_german">Tuned for German</string>
     <string name="guidance_turbo">Uses a 30-second window even for short messages</string>
     <string name="guidance_parakeet">Detects 25 European languages</string>
+    <string name="guidance_cohere_2">Detects 14 languages</string>
+    <string name="guidance_russian_english">Russian and English</string>
+    <string name="guidance_gigaam_multilingual">21 languages, including Russian and Central Asian languages</string>
     <string name="guidance_translation">Translates speech to English</string>
     <string name="guidance_english">English only</string>
 </resources>

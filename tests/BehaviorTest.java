@@ -51,6 +51,48 @@ public final class BehaviorTest {
         diagnosticLoggingIsFailClosedAndBounded();
     }
 
+    private static void checkTranscribeCpp060Models() {
+        ModelDescriptor nano = ModelCatalog.findByFileName(ModelCatalog.COHERE_2_NANO_FILE);
+        assertEquals(true, nano != null && nano.isVerifiedDownload() && nano.byteSize == 527797280L
+                        && nano.languages.size() == 14
+                        && nano.fileName.equals("cohere-transcribe-2.0-nano-Q8_0.gguf")
+                        && nano.downloadUrl.endsWith("/" + nano.fileName + "?download=true")
+                        && nano.sha256.equals("2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89")
+                        && nano.downloadUrl.contains("/e964315c3683c5c767418452ccce0819f455ac11/")
+                        && "Apache-2.0".equals(nano.licenseId)
+                        && nano.supportsLanguage("") && nano.supportsLanguage("ja")
+                        && nano.supportsLanguage("ar") && !nano.supportsLanguage("ru")
+                        && nano.languageChoice == ModelDescriptor.Capability.SUPPORTED
+                        && nano.translation == ModelDescriptor.Capability.UNSUPPORTED,
+                "Cohere Transcribe 2 Nano is pinned with its 14 languages and license");
+        ModelDescriptor gigaam = ModelCatalog.findByFileName(ModelCatalog.GIGAAM_V4_FILE);
+        assertEquals(true, gigaam.byteSize == 255076352L && "MIT".equals(gigaam.licenseId)
+                        && gigaam.supportsLanguage("ru") && gigaam.supportsLanguage("en")
+                        && !gigaam.supportsLanguage("de")
+                        && gigaam.languageChoice == ModelDescriptor.Capability.UNKNOWN,
+                "GigaAM v4 lists Russian and English and does not claim a language switch");
+        ModelDescriptor multilingual = ModelCatalog.findByFileName(ModelCatalog.GIGAAM_MULTILINGUAL_FILE);
+        assertEquals(true, multilingual.byteSize == 827548800L && multilingual.languages.size() == 21
+                        && multilingual.supportsLanguage("kk") && multilingual.supportsLanguage("")
+                        && "MIT".equals(multilingual.licenseId),
+                "GigaAM Multilingual v2 lists its 21 languages");
+        ModelDescriptor unified = ModelCatalog.findByFileName(ModelCatalog.NEMOTRON_UNIFIED_FILE);
+        assertEquals(true, unified.byteSize == 485229440L && unified.languages.size() == 25
+                        && unified.supportsLanguage("uk") && unified.supportsLanguage("")
+                        && "OpenMDW-1.1".equals(unified.licenseId)
+                        && unified.licenseUrl.startsWith("https://github.com/OpenMDW/"),
+                "Nemotron unified is pinned with the Parakeet v3 languages and its OpenMDW license");
+        ModelDescriptor full = ModelCatalog.findByFileName("cohere-transcribe-2.0-Q4_K_M.gguf");
+        assertEquals(true, full.byteSize == 1404711296L && full.languages.equals(nano.languages),
+                "the full Cohere Transcribe 2 shares the Nano language list");
+        assertEquals(true, ModelCatalog.curatedDownloads().containsAll(
+                        java.util.Arrays.asList(nano, gigaam, multilingual, unified))
+                        && !ModelCatalog.curatedDownloads().contains(full)
+                        && ModelCatalog.curatedDownloads().stream()
+                                .filter(m -> "Cohere".equals(m.architecture)).count() == 1,
+                "the picker offers the phone-sized new models, not the full Cohere Transcribe 2");
+    }
+
     private static void themeDefaultsToDarkButPreservesExplicitChoices() {
         assertEquals(2, StoredThemeMode.resolve(null), "missing theme defaults to dark");
         assertEquals(2, StoredThemeMode.resolve(""), "empty theme defaults to dark");
@@ -137,7 +179,7 @@ public final class BehaviorTest {
         assertEquals(true, model.abis.contains("arm64-v8a")
                         && !model.requiresDotProduct && !model.requiresFp16,
                 "the baseline backend keeps every arm64 model installable");
-        assertEquals(16, ModelCatalog.curatedDownloads().size(), "picker only offers qualified choices");
+        assertEquals(20, ModelCatalog.curatedDownloads().size(), "picker only offers qualified choices");
         ModelDescriptor v2 = ModelCatalog.findByFileName("parakeet-tdt-0.6b-v2-Q4_K_M.gguf");
         assertEquals(true, ModelCatalog.curatedDownloads().contains(v2)
                         && v2.isVerifiedDownload() && v2.byteSize == 475491840L
@@ -192,8 +234,9 @@ public final class BehaviorTest {
                 }
             }
         }
-        assertEquals(56, ModelCatalog.verifiedDownloads().size(),
+        assertEquals(62, ModelCatalog.verifiedDownloads().size(),
                 "every model variant supported by the pinned runtime is downloadable");
+        checkTranscribeCpp060Models();
         assertEquals(true, ModelCatalog.verifiedDownloads().stream().allMatch(
                         ModelDescriptor::isVerifiedDownload),
                 "every catalog download has an exact size, digest, and HTTPS source");
@@ -235,7 +278,7 @@ public final class BehaviorTest {
                 "primeLine downloads use the reviewed immutable model revision");
         assertEquals(true, primeLine.supportsLanguage("de-DE"),
                 "primeLine advertises its retained Parakeet v3 language coverage");
-        assertEquals("transcribe.cpp 0.5.2", primeLine.backend,
+        assertEquals("transcribe.cpp 0.6.0", primeLine.backend,
                 "new catalog entries name the active runtime version");
         assertEquals(true, ModelCatalog.localePreferredBalanced("fr-FR") == null,
                 "a language-tuned model does not override the general default elsewhere");
@@ -380,6 +423,29 @@ public final class BehaviorTest {
                         "zh-CN", false, ModelRecommendation.Goal.MULTILINGUAL));
         assertEquals("whisper-small-Q4_K_M.gguf", multilingual.model.fileName,
                 "broad-language choice falls back to a phone-sized multilingual model");
+        ModelRecommendation.Goal broad = ModelRecommendation.Goal.MULTILINGUAL;
+        List<String> covered = List.of("de-DE", "ja-JP", "en");
+        ModelRecommendation.Request requested = ModelRecommendation.Request.forLanguages(
+                "ru", covered, false, broad);
+        assertEquals(ModelCatalog.COHERE_2_NANO_FILE,
+                ModelRecommendation.recommend(capable, requested).model.fileName,
+                "explicit multilingual choice suggests Nano for a supported saved list");
+        assertEquals(ModelCatalog.GRANITE_5_FILE, ModelRecommendation.recommend(capable,
+                ModelRecommendation.Request.forLanguages("", covered, false, balanced)).model.fileName,
+                "the same saved list keeps Granite for normal setup");
+        for (ModelRecommendation.Request other : List.of(
+                ModelRecommendation.Request.forLanguages("", List.of("en", "ru"), false, broad),
+                ModelRecommendation.Request.forLanguages("", covered, true, broad),
+                new ModelRecommendation.Request("", false, broad))) {
+            assertEquals("whisper-small-Q4_K_M.gguf",
+                    ModelRecommendation.recommend(capable, other).model.fileName,
+                    "keep broad coverage for unsupported lists, translation and unrestricted Auto");
+        }
+        ModelRecommendation.DeviceProfile lowSpace = new ModelRecommendation.DeviceProfile(
+                true, true, true, 4L << 30, 400L << 20, null);
+        assertEquals("whisper-small-Q4_K_M.gguf",
+                ModelRecommendation.recommend(lowSpace, requested).model.fileName,
+                "a smaller model is suggested when Nano does not fit");
         ModelRecommendation.Result cantonese = ModelRecommendation.recommend(
                 new ModelRecommendation.DeviceProfile(
                         true, true, true, 8L << 30, 4L << 30, null),

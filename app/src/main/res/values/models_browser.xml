@@ -20,6 +20,9 @@
     <string name="models_parakeet_intro">TDT v2 supports English only. v3 detects 25 European languages. primeLine is tuned for German. None of these versions translates speech.</string>
     <string name="models_whisper_intro">Multilingual versions detect the language and translate to English, except Turbo, which only transcribes. Tiny.en is for English.</string>
     <string name="models_canary_intro">Select your spoken language before recording. Check each version for supported languages.</string>
+    <string name="models_cohere_summary">Transcribe 2 covers 14 languages, including Chinese, Japanese and Arabic. It does not translate.</string>
+    <string name="models_gigaam_summary">v4 transcribes Russian and English. Multilingual v2 adds 19 more languages, including Kazakh, Uzbek and German.</string>
+    <string name="models_nemotron_summary">Unified ASR covers the same 25 European languages as Parakeet v3. It does not translate.</string>
     <string name="models_import_link">Import a model</string>
     <string name="models_import_intro">Choose a GGUF file for transcribe.cpp. The app copies it to private storage and selects it for dictation.</string>
     <string name="models_compare_download">Download</string>

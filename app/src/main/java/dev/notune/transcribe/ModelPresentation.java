@@ -27,6 +27,10 @@ public final class ModelPresentation {
             case "whisper-medium-Q4_K_M.gguf": return "Whisper Medium";
             case ModelCatalog.WHISPER_TURBO_FILE: return "Whisper Large v3 Turbo";
             case "whisper-large-v3-Q4_K_M.gguf": return "Whisper Large v3";
+            case ModelCatalog.COHERE_2_NANO_FILE: return "Cohere Transcribe 2 Nano";
+            case ModelCatalog.GIGAAM_V4_FILE: return "GigaAM v4";
+            case ModelCatalog.GIGAAM_MULTILINGUAL_FILE: return "GigaAM Multilingual v2";
+            case ModelCatalog.NEMOTRON_UNIFIED_FILE: return "Nemotron Unified";
         }
         String label = descriptor.displayName.replaceAll("\\s*·\\s*Q[0-9][A-Za-z0-9_]*$", "");
         return label.trim();

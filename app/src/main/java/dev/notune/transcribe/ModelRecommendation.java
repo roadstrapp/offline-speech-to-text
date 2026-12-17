@@ -138,6 +138,14 @@ public final class ModelRecommendation {
                         ? "whisper-tiny.en-Q4_K_M.gguf" : "whisper-tiny-Q4_K_M.gguf";
                 break;
             case MULTILINGUAL:
+                // A saved list defines the coverage the user needs. With no list,
+                // keep the broadest language choice, even on a supported locale.
+                if (!request.spokenLanguages.isEmpty()) {
+                    ModelDescriptor nano = ModelCatalog.findByFileName(ModelCatalog.COHERE_2_NANO_FILE);
+                    if (hardCompatible(nano, device) && languageCompatible(nano, request)) return nano;
+                }
+                preferredFile = "whisper-small-Q4_K_M.gguf";
+                break;
             case TRANSLATE:
                 preferredFile = "whisper-small-Q4_K_M.gguf";
                 break;

@@ -467,6 +467,7 @@ public class ModelsActivity extends AppCompatActivity {
     private int familyIcon(String family) {
         switch (family) {
             case "Granite": return R.drawable.models_granite;
+            case "Cohere":
             case "Parakeet": return R.drawable.ostt_globe;
             case "Whisper": return R.drawable.models_feather;
             case "Canary": return R.drawable.models_translate;
@@ -480,6 +481,9 @@ public class ModelsActivity extends AppCompatActivity {
             case "Parakeet": return getString(full ? R.string.models_parakeet_intro : R.string.models_parakeet_summary);
             case "Whisper": return getString(full ? R.string.models_whisper_intro : R.string.models_whisper_summary);
             case "Canary": return getString(full ? R.string.models_canary_intro : R.string.models_canary_summary);
+            case "Cohere": return getString(R.string.models_cohere_summary);
+            case "GigaAM": return getString(R.string.models_gigaam_summary);
+            case "Nemotron": return getString(R.string.models_nemotron_summary);
             default: return getString(R.string.models_family_specialist);
         }
     }
@@ -520,7 +524,8 @@ public class ModelsActivity extends AppCompatActivity {
             }
         }
         ui.section(downloadCatalog, R.string.models_other_models, false);
-        for (String file : Arrays.asList(ModelCatalog.GRANITE_5_FILE, "whisper-base-Q4_K_M.gguf",
+        for (String file : Arrays.asList(ModelCatalog.GRANITE_5_FILE, ModelCatalog.COHERE_2_NANO_FILE,
+                "whisper-base-Q4_K_M.gguf",
                 DefaultModelContract.FILE_NAME, ModelCatalog.PARAKEET_V2_FILE, "canary-1b-v2-Q4_K_M.gguf")) {
             ModelDescriptor model = ModelCatalog.findByFileName(file);
             if (model == null || catalogModel(model.id) == null || isInstalled(model)

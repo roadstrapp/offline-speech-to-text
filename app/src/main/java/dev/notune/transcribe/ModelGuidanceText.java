@@ -8,6 +8,7 @@ final class ModelGuidanceText {
         switch (ModelGuidance.speed(model)) {
             case X8: return R.string.guidance_speed_8;
             case X10: return R.string.guidance_speed_10;
+            case X6: return R.string.guidance_speed_6;
             case X5: return R.string.guidance_speed_5;
             case X3: return R.string.guidance_speed_3;
             case BELOW_REALTIME: return R.string.guidance_speed_below_one;
@@ -33,8 +34,12 @@ final class ModelGuidanceText {
             case "canary-1b-v2-Q4_K_M.gguf": return R.string.guidance_choose_language;
             case "parakeet-primeline-Q4_K_M.gguf": return R.string.guidance_german;
             case ModelCatalog.WHISPER_TURBO_FILE: return R.string.guidance_turbo;
+            case ModelCatalog.GIGAAM_V4_FILE: return R.string.guidance_russian_english;
+            case ModelCatalog.GIGAAM_MULTILINGUAL_FILE: return R.string.guidance_gigaam_multilingual;
         }
-        if ("Parakeet".equals(model.architecture) && model.languages.size() == 25) {
+        if (model.fileName.startsWith("cohere-transcribe-2.0")) return R.string.guidance_cohere_2;
+        if (("Parakeet".equals(model.architecture) || "Nemotron".equals(model.architecture))
+                && model.languages.size() == 25) {
             return R.string.guidance_parakeet;
         }
         if (ModelGuidance.translation(model) == ModelDescriptor.Capability.SUPPORTED) {

@@ -1104,6 +1104,11 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                 back.onBackPressed();
                 check(current.findViewById(R.id.models_right).isShown(), "back lost comparison");
                 back.onBackPressed();
+                ModelDescriptor nano = ModelCatalog.findByFileName(ModelCatalog.COHERE_2_NANO_FILE);
+                View nanoRow = current.findViewById(R.id.download_catalog).findViewWithTag(nano.id);
+                check(nanoRow != null && nanoRow.performClick(), "Cohere Nano missing from quick picker");
+                check(current.findViewById(R.id.models_details).isShown(), "Cohere model details missing");
+                back.onBackPressed();
                 check(current.findViewById(R.id.btn_models_browse).performClick(), "families link missing");
                 android.view.ViewGroup catalog = current.findViewById(R.id.download_catalog);
                 java.util.Set<String> expected = new java.util.HashSet<>();
@@ -1112,7 +1117,8 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                     expected.add(model.id);
                     families.add(model.architecture);
                 }
-                check(families.size() == 4, "expected four model families");
+                check(families.containsAll(java.util.Arrays.asList("Granite", "Parakeet", "Whisper", "Canary", "Cohere")),
+                        "missing a quick-picker family");
                 for (String family : families) {
                     check(catalog.findViewWithTag(family).performClick(), "missing family " + family);
                     for (int i = 0; i < catalog.getChildCount(); i++) {

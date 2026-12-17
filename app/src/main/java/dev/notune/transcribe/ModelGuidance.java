@@ -7,7 +7,7 @@ final class ModelGuidance {
     enum DeviceFit { GOOD, DEMANDING, UNSUPPORTED, NOT_ENOUGH_RAM, NOT_ENOUGH_STORAGE }
 
     enum PreferredWords { AUDIO_CHECK, TEXT_HINTS, WORD_BOOST, TEXT_ONLY, UNKNOWN }
-    enum Speed { BELOW_REALTIME, X3, X5, X8, X10, UNKNOWN }
+    enum Speed { BELOW_REALTIME, X3, X5, X6, X8, X10, UNKNOWN }
 
     private ModelGuidance() {}
 
@@ -52,10 +52,16 @@ final class ModelGuidance {
             case ModelCatalog.PARAKEET_V2_FILE:
             case "parakeet-primeline-Q4_K_M.gguf":
             case "parakeet-ultra-Q4_K_M.gguf":
+            case ModelCatalog.NEMOTRON_UNIFIED_FILE:
                 return PreferredWords.WORD_BOOST;
             case ModelCatalog.GRANITE_4_1_2B_FILE:
             case ModelCatalog.CANARY_FLASH_FILE:
             case "canary-1b-v2-Q4_K_M.gguf":
+            case ModelCatalog.COHERE_2_NANO_FILE:
+            case "cohere-transcribe-2.0-nano-Q4_K_M.gguf":
+            case "cohere-transcribe-2.0-Q4_K_M.gguf":
+            case ModelCatalog.GIGAAM_V4_FILE:
+            case ModelCatalog.GIGAAM_MULTILINGUAL_FILE:
                 return PreferredWords.TEXT_ONLY;
             default:
                 return PreferredWords.UNKNOWN;
@@ -71,6 +77,11 @@ final class ModelGuidance {
      * had medians of 1.03 s (Granite 5) and 2.37 s (Whisper Base). Turbo
      * took over 25 s on warm 10–11 s clips. In the app, already-loaded
      * Granite 4.1 took over 23 s for the same 11 s English recording.
+     * On 0.6.0, warm repeats of the supported clips among five English and five
+     * German FLEURS clips and four Russian LibriSpeech clips gave decode / audio
+     * ratios of 0.21 (Cohere 2 Nano Q4), 0.10 (GigaAM v4 Q8), 0.34 (GigaAM
+     * Multilingual v2 Q8) and 0.30 (Nemotron Unified).
+     * Nano Q8 took 17.35 s for 112.8 s of English speech in 23 short clips.
      * Leave untested versions unrated even when a sibling has similar size.
      */
     static Speed speed(ModelDescriptor model) {
@@ -78,11 +89,17 @@ final class ModelGuidance {
             case ModelCatalog.CANARY_FLASH_FILE:
                 return Speed.X8;
             case ModelCatalog.GRANITE_5_FILE:
+            case ModelCatalog.GIGAAM_V4_FILE:
                 return Speed.X10;
             case "whisper-base-Q4_K_M.gguf":
             case "parakeet-tdt-0.6b-v3-Q8_0.gguf":
+            case "cohere-transcribe-2.0-nano-Q4_K_M.gguf":
                 return Speed.X5;
+            case ModelCatalog.COHERE_2_NANO_FILE:
+                return Speed.X6;
             case DefaultModelContract.FILE_NAME:
+            case ModelCatalog.GIGAAM_MULTILINGUAL_FILE:
+            case ModelCatalog.NEMOTRON_UNIFIED_FILE:
             case "parakeet-ultra-Q4_K_M.gguf":
                 return Speed.X3;
             case ModelCatalog.GRANITE_4_1_2B_FILE:

@@ -15,9 +15,9 @@ archive=${5:--}
 script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 app=$(cd -- "$script_dir/../.." && pwd)
 patch_file="$script_dir/observer.patch"
-version=0.5.2
+version=0.6.0
 name="transcribe-cpp-sys-$version"
-expected_checksum=b6d94c272d5610ec0cc79ada0ad4c18ec7d265196eedd8f811781bb101e8dc7b
+expected_checksum=7f20aca77f01e07a7080ee850286b03518e65514b7478348287d2c7a7c69473e
 patches=("$patch_file")
 
 case "$variant" in

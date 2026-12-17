@@ -90,10 +90,15 @@ public final class DiagnosticRegressionTest {
         DiagnosticLog.troubleshootingEvent(root.toFile(), "session", file);
         DiagnosticLog.troubleshootingEvent(root.toFile(), "session", replaced);
         DiagnosticLog.troubleshootingEvent(root.toFile(), "pipeline", pipeline);
+        String cohere = pipeline.replace("moonshine", "cohere");
+        DiagnosticLog.troubleshootingEvent(root.toFile(), "pipeline", cohere);
+        DiagnosticLog.troubleshootingEvent(root.toFile(), "pipeline", pipeline.replace("moonshine", "private_name"));
         assert DiagnosticLog.awaitIdleForTest(5000);
         String records = new String(DiagnosticLog.snapshot(root.toFile()), StandardCharsets.UTF_8);
         assert records.contains(" session " + file + "\n") : "File recognition must have session events";
         assert records.contains(" session " + replaced + "\n") : "Replacement must end the previous session";
+        assert records.contains(" pipeline " + cohere + "\n") : "Cohere timing must survive export";
+        assert !records.contains("private_name") : "Reject arbitrary model names";
         assert records.contains(" pipeline " + pipeline + "\n") : "Full pipeline metrics must fit";
     }
 

@@ -95,6 +95,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cohere_uses_hints_and_checks_the_entire_saved_list() {
+        use ModelLanguagePolicy::*;
+        let languages = ["en", "de", "ja"].map(String::from);
+        let policy = |tags: &str| model_policy("cohere_v2", Some(&languages), &parse_allowed(tags));
+        assert_eq!(policy(""), Ok(SingleHint));
+        assert_eq!(policy("de"), Ok(SingleHint));
+        assert_eq!(policy("en,de,ja"), Ok(Detect));
+        assert!(policy("en,ru").is_err());
+    }
+
+    #[test]
     fn model_switch_policy_preserves_language_restrictions() {
         use ModelLanguagePolicy::*;
         let chosen = parse_allowed("en,sk");

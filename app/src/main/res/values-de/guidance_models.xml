@@ -12,6 +12,9 @@
     <string name="guidance_german">Für Deutsch optimiert</string>
     <string name="guidance_turbo">Verarbeitet auch kurze Nachrichten in 30-Sekunden-Fenstern</string>
     <string name="guidance_parakeet">Erkennt 25 europäische Sprachen</string>
+    <string name="guidance_cohere_2">Erkennt 14 Sprachen</string>
+    <string name="guidance_russian_english">Russisch und Englisch</string>
+    <string name="guidance_gigaam_multilingual">21 Sprachen, darunter Russisch und zentralasiatische Sprachen</string>
     <string name="guidance_translation">Übersetzt Sprache ins Englische</string>
     <string name="guidance_english">Nur Englisch</string>
 </resources>

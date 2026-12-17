@@ -61,7 +61,7 @@ final class TroubleshootingSession {
 
     void pipeline(long prepareMs, long decodeMs, long postprocessMs, long stopWaitMs, int windows, int family, int warm) {
         if (ended) return;
-        String[] families = {"unknown", "whisper", "parakeet", "moonshine", "gigaam", "medasr", "granite"};
+        String[] families = {"unknown", "whisper", "parakeet", "moonshine", "gigaam", "medasr", "granite", "cohere"};
         DiagnosticLog.troubleshootingEvent(filesDir, "pipeline", prefix()
                 + ",prepare_ms=" + Math.max(0, prepareMs)
                 + ",decode_ms=" + Math.max(0, decodeMs)

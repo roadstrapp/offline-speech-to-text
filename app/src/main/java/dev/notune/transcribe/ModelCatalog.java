@@ -8,15 +8,19 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Offline catalog for exact model artifacts supported by transcribe.cpp 0.5.2.
+ * Offline catalog for exact model artifacts supported by transcribe.cpp 0.6.0.
  */
 public final class ModelCatalog {
     static final String PARAKEET_V2_FILE = "parakeet-tdt-0.6b-v2-Q4_K_M.gguf";
     static final String CANARY_FLASH_FILE = "canary-180m-flash-Q4_K_M.gguf";
     private static final long MIB = 1024L * 1024L;
-    private static final String RUNTIME = "transcribe.cpp 0.5.2";
+    private static final String RUNTIME = "transcribe.cpp 0.6.0";
     static final String WHISPER_TURBO_FILE = "whisper-large-v3-turbo-Q4_K_M.gguf";
     static final String GRANITE_5_FILE = "granite-speech-5.0-470m-turboctc-Q8_0.gguf";
+    static final String COHERE_2_NANO_FILE = "cohere-transcribe-2.0-nano-Q8_0.gguf";
+    static final String GIGAAM_V4_FILE = "gigaam-v4-e2e-rnnt-Q8_0.gguf";
+    static final String GIGAAM_MULTILINGUAL_FILE = "gigaam-multilingual-v2-e2e-rnnt-Q8_0.gguf";
+    static final String NEMOTRON_UNIFIED_FILE = "nemotron-labs-unified-asr-0.6b-Q4_K_M.gguf";
     /** Filename of the pinned Granite Speech 4.1 2B download. */
     static final String GRANITE_4_1_2B_FILE = "granite-speech-4.1-2b-Q4_K_M.gguf";
     private static final LinkedHashSet<String> PARAKEET_V3_LANGUAGES =
@@ -24,6 +28,12 @@ public final class ModelCatalog {
                     "bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de",
                     "el", "hu", "it", "lv", "lt", "mt", "pl", "pt", "ro", "sk",
                     "sl", "es", "sv", "ru", "uk"));
+    private static final LinkedHashSet<String> COHERE_2_LANGUAGES = new LinkedHashSet<>(
+            Arrays.asList("en", "fr", "de", "it", "es", "pt", "el", "nl", "pl", "zh",
+                    "ja", "ko", "vi", "ar"));
+    private static final LinkedHashSet<String> GIGAAM_MULTILINGUAL_LANGUAGES = new LinkedHashSet<>(
+            Arrays.asList("ru", "en", "kk", "ky", "uz", "be", "fr", "es", "ba", "ka",
+                    "hy", "ro", "tk", "az", "tg", "de", "it", "nl", "pl", "pt", "tt"));
     private static final LinkedHashSet<String> WHISPER_LANGUAGES = new LinkedHashSet<>(
             Arrays.asList("en", "zh", "de", "es", "ru", "ko", "fr", "ja", "pt", "tr",
                     "pl", "ca", "nl", "ar", "sv", "it", "id", "hi", "fi", "vi",
@@ -186,12 +196,17 @@ public final class ModelCatalog {
         add(models, "Canary", "canary-1b-v2-gguf", "692af661b140183b60e44f55ad03c59e1e77d078", "canary-1b-v2-Q4_K_M.gguf", 735476448L, "49e0a67e219bec95a254c2348460b6350e75a7ac6f93a131e48244b4c7cb53b9");
         add(models, "Canary", "canary-qwen-2.5b-gguf", "a4480da236b7d99d7a12186868de021ef4ff5ced", "canary-qwen-2.5b-Q4_K_M.gguf", 1737575808L, "db5162229d6fa22597d06a613bd9b543eddb3ee02e6afc5e759120fde02bebf7");
         add(models, "Cohere", "cohere-transcribe-03-2026-gguf", "7353b6040bdc1be9e5a3823d99d5fe12afe88264", "cohere-transcribe-03-2026-Q4_K_M.gguf", 1558162944L, "0ea56826d8bd5d74b7143a4a04e022dc1bb75452cfae49d98b6acb0c1d16a1fb");
+        add(models, "Cohere", "cohere-transcribe-2.0-nano-gguf", "e964315c3683c5c767418452ccce0819f455ac11", COHERE_2_NANO_FILE, 527797280L, "2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89");
+        add(models, "Cohere", "cohere-transcribe-2.0-nano-gguf", "e964315c3683c5c767418452ccce0819f455ac11", "cohere-transcribe-2.0-nano-Q4_K_M.gguf", 334728224L, "96685bb54510d43e6cd7c729d02931a232466721cc4de3cec5d5d4f3438bcf81");
+        add(models, "Cohere", "cohere-transcribe-2.0-gguf", "c5ee570b152bafdede71a08da15a10526d889209", "cohere-transcribe-2.0-Q4_K_M.gguf", 1404711296L, "27ce7f9d9a69bf00353e8d69a17a4a79f070fad993a3e836ab76514589da8890");
         add(models, "Fun-ASR", "Fun-ASR-MLT-Nano-2512-gguf", "5db7c5bcebbc70d6c372e825399c3019f6089af7", "Fun-ASR-MLT-Nano-2512-Q4_K_M.gguf", 556975168L, "9232584a27a7dcbcaf13640de8f9c2e7375178ea11e587f90a5328ecf06d58a1");
         add(models, "Fun-ASR", "Fun-ASR-Nano-2512-gguf", "b0637e253b8805ce23e7e815a6673bed7ed6914b", "Fun-ASR-Nano-2512-Q4_K_M.gguf", 556974848L, "444885fb7a16211a721e265dfe08c31b31e81fb9e2c4f21ab1079210cd038408");
         add(models, "GigaAM", "gigaam-v3-ctc-gguf", "53ac479633748119e11b049cf28bc801f0440f10", "gigaam-v3-ctc-Q4_K_M.gguf", 182150080L, "16b329fed3eaa197f2191506ac3cad72f46502297ed6a0f915c79d2ac08c404e");
         add(models, "GigaAM", "gigaam-v3-e2e-ctc-gguf", "59717de63d50dd9dd93b3249da6ad3f2f1c4ad6b", "gigaam-v3-e2e-ctc-Q4_K_M.gguf", 182497888L, "35581e11e048eef785657cff07e5fced794bba6d9c75143257f6452c8aeea655");
         add(models, "GigaAM", "gigaam-v3-e2e-rnnt-gguf", "3efd5b39882ceadca5570a8fb9fa1a2c801d6d6d", "gigaam-v3-e2e-rnnt-Q4_K_M.gguf", 183948704L, "7d69952fb431a8d7800ed9910dc61fea37d8406bfe96d10bf24c8bd4b7c68623");
         add(models, "GigaAM", "gigaam-v3-rnnt-gguf", "93cba3cdf21d66ca7a746718c849419c2946d6bb", "gigaam-v3-rnnt-Q4_K_M.gguf", 183246752L, "33b09558330ccfdc5c156e6d6b57c89759a0ac3b653bcdfcd5f1e13f20fc1e76");
+        add(models, "GigaAM", "gigaam-v4-e2e-rnnt-gguf", "442d9ac7b0e71f6db48ad8021600a51bf48509c8", GIGAAM_V4_FILE, 255076352L, "debd6179b9948beba5c60c0944285e577f732610dd50dee1233884e4b46e3e29");
+        add(models, "GigaAM", "gigaam-multilingual-v2-e2e-rnnt-gguf", "900498822f139362454a97a487a9e9778ca57b01", GIGAAM_MULTILINGUAL_FILE, 827548800L, "7918692c4479aef98a73df426df7d0487919676880f5ce667d8c484413cfaf03");
         models.add(GRANITE_5);
         add(models, "Granite", "granite-4.0-1b-speech-gguf", "9f243e662e448e8bcc64c3b1195413e106002334", "granite-4.0-1b-speech-Q4_K_M.gguf", 1602904800L, "eacd9bc06063a3fdb6bf904a2a82c2646d504922c6e4e5eb1988d61e780884d1");
         models.add(GRANITE_4_1_2B);
@@ -205,6 +220,7 @@ public final class ModelCatalog {
         add(models, "Moonshine", "moonshine-tiny-gguf", "c71a93b8f1cb2b7f7336f31bb54bc96960c16f41", "moonshine-tiny-Q8_0.gguf", 35466912L, "2fd348d7b38f97d309cc3ec6848f3f57f537b80244950f07d2637e463f95a3a1");
         add(models, "Nemotron", "nemotron-3.5-asr-streaming-0.6b-gguf", "53ce288f69326b415aeef030cfcb02a08a8096dd", "nemotron-3.5-asr-streaming-0.6b-Q4_K_M.gguf", 495831520L, "41c99fa5fb6f3d35f68e79adc3e755eca2232a8d921178bd647b71194792b8fd");
         add(models, "Nemotron", "nemotron-speech-streaming-en-0.6b-gguf", "7df420cc3fb915a3b334560dac712af44fc41ef5", "nemotron-speech-streaming-en-0.6b-Q4_K_M.gguf", 475436032L, "dc959ca31499b114e395c44eb4f0778968f20e5cfb03305a08a39925b2da8e1e");
+        add(models, "Nemotron", "nemotron-labs-unified-asr-0.6b-gguf", "b4e9896606dea32ab54d35ad8751e54864fb1af2", NEMOTRON_UNIFIED_FILE, 485229440L, "60135c7fea8cfcce6df60da3edfc2de7cd372238b6dc32f8308d1e1b78eb3e21");
         add(models, "Parakeet", "parakeet-ctc-0.6b-gguf", "437fa3bded0ca9bb67cae801964396c913256c16", "parakeet-ctc-0.6b-Q4_K_M.gguf", 469302464L, "2a0dc545d06184b30cd3441a38811f09867a1d6b7b89f008f16bd75c1030ccdb");
         add(models, "Parakeet", "parakeet-ctc-1.1b-gguf", "93c267c7c5c97dddc7ce98648b086422419e948b", "parakeet-ctc-1.1b-Q4_K_M.gguf", 818156576L, "9e4c104086067ee3afefbf7d41929024261682926cf0a57cc5a1f557fc5b69e5");
         add(models, "Parakeet", "parakeet-rnnt-0.6b-gguf", "3373d1aeee5a5257c94c2fa6c4b12302ce7be2aa", "parakeet-rnnt-0.6b-Q4_K_M.gguf", 476390816L, "70b32229e2b576a3be66176ebc484476f3d715d911c11a4e17167790ce378cf7");
@@ -264,7 +280,8 @@ public final class ModelCatalog {
                 "whisper-tiny.en-Q4_K_M.gguf",
                 "whisper-tiny-Q4_K_M.gguf", "whisper-base-Q4_K_M.gguf",
                 "whisper-small-Q4_K_M.gguf", "whisper-medium-Q4_K_M.gguf",
-                WHISPER_TURBO_FILE, "whisper-large-v3-Q4_K_M.gguf"));
+                WHISPER_TURBO_FILE, "whisper-large-v3-Q4_K_M.gguf",
+                COHERE_2_NANO_FILE, GIGAAM_V4_FILE, GIGAAM_MULTILINGUAL_FILE, NEMOTRON_UNIFIED_FILE));
         List<ModelDescriptor> result = new ArrayList<>();
         for (ModelDescriptor model : DOWNLOADS) {
             if (choices.contains(model.fileName)) result.add(model);
@@ -307,6 +324,8 @@ public final class ModelCatalog {
         ModelDescriptor.Capability detection = ModelDescriptor.Capability.UNKNOWN;
         ModelDescriptor.Capability translation = ModelDescriptor.Capability.UNKNOWN;
         ModelDescriptor.Capability streaming = ModelDescriptor.Capability.UNKNOWN;
+        String licenseId = "See source";
+        String licenseUrl = source;
         ModelDescriptor.Capability prompt = "Whisper".equals(family)
                 ? ModelDescriptor.Capability.SUPPORTED
                 : ModelDescriptor.Capability.UNSUPPORTED;
@@ -353,6 +372,38 @@ public final class ModelCatalog {
                     ? ModelDescriptor.Capability.SUPPORTED
                     : ModelDescriptor.Capability.UNSUPPORTED;
             translation = ModelDescriptor.Capability.UNSUPPORTED;
+        } else if (fileName.startsWith("cohere-transcribe-2.0")) {
+            // Without a hint it runs in auto mode but does not report the language.
+            languages.addAll(COHERE_2_LANGUAGES);
+            detection = ModelDescriptor.Capability.SUPPORTED;
+            translation = ModelDescriptor.Capability.UNSUPPORTED;
+            streaming = ModelDescriptor.Capability.UNSUPPORTED;
+            licenseId = "Apache-2.0";
+            licenseUrl = "https://www.apache.org/licenses/LICENSE-2.0";
+        } else if (GIGAAM_V4_FILE.equals(fileName)) {
+            // Russian and English without language conditioning: a hint is accepted and ignored.
+            languages.addAll(Arrays.asList("ru", "en"));
+            detection = ModelDescriptor.Capability.SUPPORTED;
+            translation = ModelDescriptor.Capability.UNSUPPORTED;
+            streaming = ModelDescriptor.Capability.UNSUPPORTED;
+            licenseId = "MIT";
+            licenseUrl = "https://opensource.org/license/mit";
+        } else if (GIGAAM_MULTILINGUAL_FILE.equals(fileName)) {
+            // Conditioned on a language embedding; the hint is optional.
+            languages.addAll(GIGAAM_MULTILINGUAL_LANGUAGES);
+            detection = ModelDescriptor.Capability.SUPPORTED;
+            translation = ModelDescriptor.Capability.UNSUPPORTED;
+            streaming = ModelDescriptor.Capability.UNSUPPORTED;
+            licenseId = "MIT";
+            licenseUrl = "https://opensource.org/license/mit";
+        } else if (NEMOTRON_UNIFIED_FILE.equals(fileName)) {
+            // Parakeet v3's 25 languages with a language prompt; no hint selects its auto prompt.
+            languages.addAll(PARAKEET_V3_LANGUAGES);
+            detection = ModelDescriptor.Capability.SUPPORTED;
+            translation = ModelDescriptor.Capability.UNSUPPORTED;
+            streaming = ModelDescriptor.Capability.SUPPORTED;
+            licenseId = "OpenMDW-1.1";
+            licenseUrl = "https://github.com/OpenMDW/OpenMDW/blob/main/1.1/LICENSE.OpenMDW-1.1";
         } else if ("GigaAM".equals(family)) {
             languages.add("ru");
             translation = ModelDescriptor.Capability.UNSUPPORTED;
@@ -366,6 +417,9 @@ public final class ModelCatalog {
                 WHISPER_MULTILINGUAL_FILES.contains(fileName)
                         || ("Canary".equals(family) && !fileName.contains("qwen"))
                         || fileName.startsWith("nemotron-3.5")
+                        || fileName.startsWith("cohere-transcribe-2.0")
+                        || GIGAAM_MULTILINGUAL_FILE.equals(fileName)
+                        || NEMOTRON_UNIFIED_FILE.equals(fileName)
                 ? ModelDescriptor.Capability.SUPPORTED
                 : (languages.size() == 1 || "parakeet-ultra-Q4_K_M.gguf".equals(fileName))
                 ? ModelDescriptor.Capability.UNSUPPORTED
@@ -373,7 +427,7 @@ public final class ModelCatalog {
         return new ModelDescriptor(
                 id, display, family, RUNTIME, fileName, bytes, sha256,
                 source + "/resolve/" + revision + "/" + fileName + "?download=true", source,
-                "See source", source, Collections.singleton("arm64-v8a"), false, false,
+                licenseId, licenseUrl, Collections.singleton("arm64-v8a"), false, false,
                 languages, detection, translation, streaming,
                 prompt,
                 Math.max(1024L * MIB, bytes * 2L + 512L * MIB), bytes + 64L * MIB,

@@ -6,7 +6,7 @@
 set -euo pipefail
 
 here=$(cd -- "$(dirname -- "$0")" && pwd)
-name=transcribe-cpp-sys-0.5.2
+name=transcribe-cpp-sys-0.6.0
 cache=${CARGO_HOME:-$HOME/.cargo}/registry/cache
 archive=( "$cache"/*/"$name.crate" )
 expected=$(sed -n 's/^expected_checksum=//p' "$here/native-archive.sh")

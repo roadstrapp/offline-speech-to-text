@@ -514,6 +514,7 @@ impl Engine {
                 "moonshine" => 3,
                 "gigaam" => 4,
                 "medasr" => 5,
+                "cohere_asr" | "cohere_v2" => 7,
                 "granite_speech5_ctc" | "granite_speech" | "granite_speech_nar" => GRANITE_FAMILY,
                 _ => 0,
             },
