@@ -23,6 +23,6 @@
     "settings": "Dictation controls appear above Appearance, Diagnostics, Advanced and About OSTT.",
     "diagnostics": "Log activity and Transcript text are off. Export report and Clear logs appear below them."
   },
-  "provenance": "Native screenshots from the 0.37.0 release qualification on a Pixel 6a.",
+  "provenance": "Native screenshots from the 0.37.1 release qualification on a Pixel 6a.",
   "capture_relationship": "The Android validation build shows the model picker, grouped corrections, Settings and Diagnostics. The correction examples use fictional names."
 }
