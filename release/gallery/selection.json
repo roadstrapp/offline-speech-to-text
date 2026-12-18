@@ -1,35 +1,35 @@
 {
-  "release": "0.36.1",
+  "release": "0.37.0",
   "images": [
     {
       "screen": "home-ready",
       "image": "images/granite-home.png",
       "caption": "Tap the microphone to dictate on your device.",
-      "sha256": "e9c0c801c27f9cb94e27143143afb945ab55506768fcbc66e77456b02f7b797e"
+      "sha256": "ff8727210b20f2d9aa49bc636d6b57da76c406cf4b5e60aeb0a02a4013bd82f7"
     },
     {
       "screen": "installed-models",
       "image": "images/granite-installed-models.png",
-      "caption": "See which model is active and compare alternatives.",
-      "sha256": "9b89ab538ec091a655c159f9d1edf4c54dfbdad934a778f4db9aa81b4697e49a"
+      "caption": "Compare speech models before downloading.",
+      "sha256": "cba492c3fba6d676dd5c125207d70d1361e0adfaca60ecc52befdd5b4e4cbcc4"
     },
     {
       "screen": "personal-corrections",
       "image": "images/corrections-list.png",
-      "caption": "Save several ways a name gets misheard under one correction.",
-      "sha256": "00df62697a5633786220ba6f57df53f632ce21cee2b185789a1b95c2e933eb35"
+      "caption": "Save several mishearings under one correction.",
+      "sha256": "f575c0885ebc0c91a8dcd9c0d82c6100156fd4ab36f5a1e7bf68cab0d9c845d2"
     },
     {
       "screen": "settings",
       "image": "images/settings.png",
       "caption": "Find dictation tools and app settings in separate groups.",
-      "sha256": "da91250c100d5912c8f3528be1dd92fe93dd9db4886ac77740222fcaffce8e2d"
+      "sha256": "0cc455dd4a193b347476dc9584ba55808007dbb1c0b448d954032a179c96ed51"
     },
     {
       "screen": "diagnostics",
       "image": "images/diagnostics.png",
       "caption": "Export one report with or without captured transcript text.",
-      "sha256": "863e5c8ee0dd5830555e066d758fd0a2af1e88b1d5836fbe8676737ca39cd379"
+      "sha256": "5f56954d6bea54c9cd2fa83a3584662b72030e77a83b36642c42df8d3ba4e136"
     }
   ]
 }

@@ -23,7 +23,7 @@
       "id": "home-ready",
       "purpose": "Start a private dictation.",
       "navigation": "Launch after setup.",
-      "state": "Granite Speech 5 and Auto appear above the voice keyboard, file transcription and live subtitles.",
+      "state": "Granite Speech 5 and Auto appear above Voice keyboard, Transcribe a file and Live subtitles.",
       "expected": "Home offers the microphone, file transcription and subtitle actions.",
       "capture_role": "Hero candidate",
       "sources": [
@@ -47,7 +47,7 @@
       "id": "settings",
       "purpose": "Choose a group of settings.",
       "navigation": "Bottom Settings tab",
-      "state": "Voice input, keyboard, recording, languages and subtitles appear above Appearance, Diagnostics, Advanced and About OSTT.",
+      "state": "Dictation controls appear above Appearance, Diagnostics, Advanced and About OSTT.",
       "expected": "Open Diagnostics from the Settings tab.",
       "capture_role": "Support",
       "sources": [
@@ -133,7 +133,7 @@
       "id": "diagnostics",
       "purpose": "Manage local logs and export a troubleshooting report.",
       "navigation": "Settings → Diagnostics",
-      "state": "Log activity and Transcript text are off. Export report and Clear logs appear below the two switches.",
+      "state": "Log activity and Transcript text are off. Export report and Clear logs appear below them.",
       "expected": "Choose Export report to review the available contents.",
       "capture_role": "Support",
       "sources": [
@@ -247,7 +247,7 @@
       "id": "installed-models",
       "purpose": "Check installed models and alternatives.",
       "navigation": "Open Models.",
-      "state": "Granite Speech 5 is active. Parakeet v3 Q8 is installed. Parakeet TDT v2 is marked English only.",
+      "state": "Granite Speech 5 is active and Parakeet v3 Q8 is installed. Cohere Transcribe 2 Nano detects 14 languages and takes 528 MB to download.",
       "expected": "Choose Parakeet TDT 0.6B v2 for English or compare the available speech models.",
       "capture_role": "Hero candidate",
       "sources": [
@@ -326,7 +326,7 @@
       "id": "personal-corrections",
       "purpose": "Group misheard phrases by the spelling they should become.",
       "navigation": "Open Dictionary and select Corrections.",
-      "state": "The Corrections tab shows three heard forms for Cobalt Field and a separate capitalization rule for IPF.",
+      "state": "Corrections shows three heard forms for Cobalt Field and a rule that changes ipf to IPF.",
       "expected": "The list shows each replacement and its number of heard forms.",
       "capture_role": "Support",
       "sources": [
