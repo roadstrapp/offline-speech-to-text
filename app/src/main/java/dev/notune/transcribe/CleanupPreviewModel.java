@@ -5,12 +5,8 @@ import android.content.Context;
 import java.io.File;
 import java.io.IOException;
 
-/**
- * Runs the downloaded cleanup pack. The runtime library and weights come only from
- * {@link CleanupPack}; nothing here is bundled in the APK or touches the network.
- */
+/** Runs the signed app library with verified, locally installed model data. */
 final class CleanupPreviewModel {
-    private static boolean libraryLoaded;
     private static boolean loaded;
     private static File folder;
 
@@ -19,14 +15,9 @@ final class CleanupPreviewModel {
     static synchronized String clean(Context context, String text, boolean parakeet) throws Exception {
         if (!loaded) {
             File filesDir = context.getFilesDir();
-            // Check every file, including the library, before the process maps any of it.
             CleanupPack.verify(filesDir);
-            File dir = CleanupPack.directory(filesDir);
-            if (!libraryLoaded) {
-                System.load(new File(dir, CleanupPack.LIBRARY).getAbsolutePath());
-                libraryLoaded = true;
-            }
-            folder = dir;
+            System.loadLibrary("ostt_cleanup_preview");
+            folder = CleanupPack.directory(filesDir);
             loaded = true;
         }
         return cleanNative(folder.getAbsolutePath(), text, parakeet, loadProtectedTerms(context));

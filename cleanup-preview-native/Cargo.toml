@@ -12,7 +12,7 @@ crate-type = ["cdylib"]
 cleanup_tagger = { path = "../cleanup-tagger" }
 jni = "0.21"
 
-# The library ships only inside the optional cleanup download, so favor size.
+# Keep the signed runtime small. Model data is downloaded separately.
 # Keep unwinding: the JNI entry points contain panics with catch_unwind.
 [profile.release]
 lto = "thin"

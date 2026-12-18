@@ -1,6 +1,6 @@
 """Assemble the cleanup download archive deterministically and print its pins.
 
-Usage: assemble.py LIBRARY MODEL_DIR NATIVE_CRATE TAGGER_CRATE OUTPUT_DIR
+Usage: assemble.py MODEL_DIR NATIVE_CRATE TAGGER_CRATE OUTPUT_DIR
 """
 import hashlib
 import json
@@ -21,8 +21,8 @@ def sha256(data):
 
 
 def main():
-    library, model, native, tagger, output = map(Path, sys.argv[1:6])
-    entries = [('libostt_cleanup_preview.so', library.read_bytes())]
+    model, native, tagger, output = map(Path, sys.argv[1:])
+    entries = []
     for name, expected in MODEL_PINS.items():
         data = (model / name).read_bytes()
         if sha256(data) != expected:

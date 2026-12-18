@@ -16,23 +16,17 @@ import java.util.function.BooleanSupplier;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
-/**
- * The optional AI cleanup runtime and model. It is never bundled in the APK: the user
- * downloads one archive pinned here by SHA-256 (built by tools/cleanup-pack), and every
- * file is checked again before the native library is loaded.
- */
+/** Data-only download. Verify the archive and each file before using the model. */
 final class CleanupPack {
     static final String FILE_NAME = "ostt-cleanup-pack-v1.zip";
-    static final long BYTE_SIZE = 34782599L;
-    static final String SHA256 = "4178ceaa9a9583784a24f70c3514ca28722af25c3c2bf2200b531258a526fac5";
-    static final String LIBRARY = "libostt_cleanup_preview.so";
+    static final long BYTE_SIZE = 26995838L;
+    static final String SHA256 = "d0200eebc61a54317e2ec301da47319bfb98b273f3d8c357da32ac24a3b5feec";
     private static final String DIRECTORY = "cleanup-v1";
     private static final String SOURCE_URL =
             "https://github.com/anomalyco/hex/releases/tag/model-cleanup-tagger-3";
 
     // Archive entries from tools/cleanup-pack/assemble.py; values match pack-manifest.json.
     private static final String[] NAMES = {
-        LIBRARY,
         "cleanup_tagger_v3.int8.onnx",
         "runtime.json",
         "tokenizer.json",
@@ -40,9 +34,8 @@ final class CleanupPack {
         "LICENSE-model-APACHE-2.0",
         "MODEL-NOTICE",
     };
-    private static final long[] SIZES = {28236416L, 32565924L, 57391L, 3584171L, 1076L, 11358L, 430L};
+    private static final long[] SIZES = {32565924L, 57391L, 3584171L, 1076L, 11358L, 430L};
     private static final String[] SHA = {
-        "0d0099386e656976dd440f48adad3dd41d51c8890a5b4bb1c724171390dff2f7",
         "432c7dcecd4e28af0f6a54af746636ba760f087ccdd08b239cd8485c68e927b7",
         "257880bae3920c19d96a77b5e81ed3024762b5f26c0d88775b7bc529e80b4d3c",
         "688b8465db1b50e35d32988347ece2923244b57f4f00db0dffde1b51940ffcbe",
@@ -128,7 +121,7 @@ final class CleanupPack {
 
     /**
      * Replaces {@code dir} with exactly the named entries of {@code zip}, each checked
-     * against its size and digest, or leaves {@code dir} untouched on any failure.
+     * against its size and digest, and leaves {@code dir} untouched if verification fails or cancellation wins.
      */
     static void unpack(File zip, File dir, String[] names, long[] sizes, String[] sha)
             throws IOException {
@@ -164,7 +157,7 @@ final class CleanupPack {
                         }
                         out.getFD().sync();
                     }
-                    // Loaded code and weights stay read-only, as Android expects for loaded files.
+                    // Keep the verified model files read-only.
                     if (!target.setReadOnly()) throw new IOException("Private storage is unavailable");
                 }
             }
@@ -181,7 +174,7 @@ final class CleanupPack {
         }
     }
 
-    /** Deletes the download. A library already loaded stays mapped until the process ends. */
+    /** Deletes the model, any partial download and old cached weights. */
     static synchronized void remove(File filesDir, File cacheDir) throws IOException {
         deleteTree(directory(filesDir));
         Files.deleteIfExists(archive(filesDir).toPath());

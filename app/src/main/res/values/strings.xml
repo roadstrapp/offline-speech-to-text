@@ -416,7 +416,7 @@
     <string name="cleanup_preview_add_correction">Add correction to Dictionary</string>
     <string name="cleanup_preview_copied">Suggestion copied</string>
     <string name="cleanup_pack_title">Download AI cleanup?</string>
-    <string name="cleanup_pack_body">The cleanup preview needs a one-time %1$s download with its model and runtime. After that it runs offline on this phone. You can remove it from this screen at any time.</string>
+    <string name="cleanup_pack_body">Download the %1$s model to preview edits offline. You can remove it from this screen.</string>
     <string name="cleanup_pack_download_button">Download cleanup (%1$s)</string>
     <string name="cleanup_pack_downloading">Downloading AI cleanup…</string>
     <string name="cleanup_pack_remove">Remove AI cleanup download</string>

@@ -31,7 +31,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Explicit local experiment; never participates in recognition or keyboard insertion.
- * The cleanup runtime and model are an optional download, never part of the APK.
+ * The model is an optional download. The runtime ships with the app.
  */
 public final class CleanupPreviewActivity extends AppCompatActivity {
     private static final int MIC_PERMISSION = 1;

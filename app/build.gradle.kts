@@ -16,9 +16,7 @@ val includeBundledModel = providers.gradleProperty("includeBundledModel")
 val isolatedDebugPackage = providers.gradleProperty("isolatedDebugPackage")
     .orNull?.toBooleanStrictOrNull() ?: false
 
-// Optional AI features and their runtimes never ship inside the APK. They are
-// user-initiated downloads pinned by SHA-256 in the app (see CleanupPack.java and
-// tools/cleanup-pack). verifyApkContents enforces this for every release APK.
+// Keep model weights outside the app. Android loads executable code from the signed APK.
 val releaseApkBudgetBytes = 30L * 1024 * 1024
 
 android {
@@ -105,7 +103,7 @@ android {
 
     packaging {
         jniLibs {
-            useLegacyPackaging = false          // extractNativeLibs=false (16KB safe)
+            useLegacyPackaging = true // Compress libraries for download and let Android extract them.
             keepDebugSymbols += "**/*.so"
         }
     }
@@ -296,15 +294,40 @@ tasks.named("preBuild") {
     dependsOn(cargoNdkBuild)
 }
 
-// Fail any release APK that bundles optional AI runtimes or model weights, or that
-// grows past the size budget. Those belong in pinned downloads, not the APK.
+// A downloaded shared library cannot be loaded on devices that restrict executable
+// mappings from app data. Package only the runtime and its license, never the weights.
+val cleanupOutput = layout.buildDirectory.dir("cleanup-preview")
+val cargoCleanupPreview by tasks.registering(Exec::class) {
+    workingDir = rootProject.file("cleanup-preview-native")
+    environment("ANDROID_NDK_HOME", ndkDir)
+    environment("ANDROID_NDK_ROOT", ndkDir)
+    environment("ANDROID_NDK", ndkDir)
+    environment("CARGO_TARGET_DIR", cleanupOutput.get().dir("rust").asFile.absolutePath)
+    val cargoHome = System.getenv("CARGO_HOME") ?: System.getProperty("user.home") + "/.cargo"
+    environment("RUSTFLAGS", "-C link-arg=-Wl,-z,max-page-size=16384 " +
+        "--remap-path-prefix=${rootProject.projectDir}=/ostt --remap-path-prefix=$cargoHome=/cargo")
+    commandLine("cargo", "ndk", "-t", "arm64-v8a", "-P", "26", "-o",
+        cleanupOutput.get().dir("jni").asFile.absolutePath, "build", "--release", "--locked")
+}
+val cleanupLicense by tasks.registering(Copy::class) {
+    from(rootProject.file("cleanup-tagger/LICENSE-HEX"))
+    into(cleanupOutput.map { it.dir("assets/licenses") })
+}
+android.sourceSets.getByName("main") {
+    jniLibs.srcDir(cleanupOutput.map { it.dir("jni") })
+    assets.srcDir(cleanupOutput.map { it.dir("assets") })
+}
+tasks.named("preBuild") {
+    dependsOn(cargoCleanupPreview, cleanupLicense)
+}
+
 val forbiddenApkEntries = listOf(
-    Regex("""^lib/[^/]+/libostt_cleanup_preview\.so$"""),
+    Regex("""^assets/ostt-cleanup-pack-.*\.zip$"""),
     Regex("""^assets/cleanup-v\d+/.*"""),
     Regex("""^assets/.*\.(onnx|gguf|bin|tflite|safetensors)$""", RegexOption.IGNORE_CASE),
 )
 val verifyApkContents by tasks.registering {
-    description = "Reject release APKs that bundle optional AI files or exceed the size budget"
+    description = "Verify the cleanup runtime and reject bundled model data or oversized APKs"
     group = "verification"
     val apkDir = layout.buildDirectory.dir("outputs/apk/release")
     doLast {
@@ -312,10 +335,13 @@ val verifyApkContents by tasks.registering {
         if (apks.isEmpty()) throw GradleException("No release APK found to verify")
         for (apk in apks) {
             ZipFile(apk).use { zip ->
+                require(zip.getEntry("lib/arm64-v8a/libostt_cleanup_preview.so") != null) {
+                    "Missing cleanup runtime in ${apk.name}"
+                }
                 val bad = zip.entries().asSequence().map { it.name }
                     .filter { name -> forbiddenApkEntries.any { it.matches(name) } }.toList()
                 if (bad.isNotEmpty()) {
-                    throw GradleException("${apk.name} bundles optional AI files; ship them as a download: $bad")
+                    throw GradleException("${apk.name} bundles model files: $bad")
                 }
             }
             if (apk.length() > releaseApkBudgetBytes) {
