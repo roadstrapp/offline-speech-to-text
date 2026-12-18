@@ -1,0 +1,1 @@
+The app download is smaller. If you use English AI cleanup preview, download its 27 MB model in Settings → Advanced. Models adds optional Cohere Transcribe 2 Nano (528 MB). It detects 14 languages or uses your chosen language. Granite Speech 5 remains the default on compatible phones. Existing model choices stay in place.
