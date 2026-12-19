@@ -2,18 +2,124 @@ package dev.notune.transcribe;
 
 import java.util.List;
 
-/** Pure labels for coarse model fit. These are guidance, never benchmark promises. */
+/** Version-specific behavior exposed by the app and conservative device guidance. */
 final class ModelGuidance {
     enum DeviceFit { GOOD, DEMANDING, UNSUPPORTED, NOT_ENOUGH_RAM, NOT_ENOUGH_STORAGE }
 
+    enum PreferredWords { AUDIO_CHECK, TEXT_HINTS, WORD_BOOST, TEXT_ONLY, UNKNOWN }
+    enum Speed { BELOW_REALTIME, X3, X5, X6, X8, X10, UNKNOWN }
+
     private ModelGuidance() {}
+
+    static boolean isEnglishOnly(ModelDescriptor model) {
+        return model.languages.size() == 1 && model.languages.contains("en");
+    }
+
+    // Match language_selection::model_policy. A saved list restricts the languages
+    // a single-language model may use, even when it cannot switch between them.
+    static boolean excludesEnglish(ModelDescriptor model, List<String> spoken) {
+        return isEnglishOnly(model) && spoken.size() >= 2 && !spoken.contains("en");
+    }
+
+    static boolean isAutomaticGranite(ModelDescriptor model) {
+        return ModelCatalog.GRANITE_5_FILE.equals(model.fileName)
+                || ModelCatalog.GRANITE_4_1_2B_FILE.equals(model.fileName);
+    }
+
+    static ModelDescriptor.Capability detection(ModelDescriptor model) {
+        return model.languageDetection;
+    }
+
+    static ModelDescriptor.Capability languageLock(ModelDescriptor model) {
+        // Both Granite versions can accept a supported list, yet model_policy in
+        // language_selection.rs deliberately drops a fixed hint for either one.
+        return isAutomaticGranite(model) ? ModelDescriptor.Capability.UNSUPPORTED
+                : model.languageChoice;
+    }
+
+    static ModelDescriptor.Capability translation(ModelDescriptor model) {
+        return model.translation;
+    }
+
+    /** Personal corrections apply to every final transcript, independent of these preferences. */
+    static PreferredWords preferredWords(ModelDescriptor model) {
+        if (model.prompt == ModelDescriptor.Capability.SUPPORTED) return PreferredWords.TEXT_HINTS;
+        switch (model.fileName) {
+            case ModelCatalog.GRANITE_5_FILE:
+                return PreferredWords.AUDIO_CHECK;
+            case DefaultModelContract.FILE_NAME:
+            case "parakeet-tdt-0.6b-v3-Q8_0.gguf":
+            case ModelCatalog.PARAKEET_V2_FILE:
+            case "parakeet-primeline-Q4_K_M.gguf":
+            case "parakeet-ultra-Q4_K_M.gguf":
+            case ModelCatalog.NEMOTRON_UNIFIED_FILE:
+                return PreferredWords.WORD_BOOST;
+            case ModelCatalog.GRANITE_4_1_2B_FILE:
+            case ModelCatalog.CANARY_FLASH_FILE:
+            case "canary-1b-v2-Q4_K_M.gguf":
+            case ModelCatalog.COHERE_2_NANO_FILE:
+            case "cohere-transcribe-2.0-nano-Q4_K_M.gguf":
+            case "cohere-transcribe-2.0-Q4_K_M.gguf":
+            case ModelCatalog.GIGAAM_V4_FILE:
+            case ModelCatalog.GIGAAM_MULTILINGUAL_FILE:
+                return PreferredWords.TEXT_ONLY;
+            default:
+                return PreferredWords.UNKNOWN;
+        }
+    }
+
+    /**
+     * Rough speech seconds per processing second for individual pinned files.
+     * Pixel 6a, two CPU threads. Three repeats of the same six short English/German
+     * FLEURS clips after warmup gave median decode / audio ratios of 0.12
+     * (Flash), 0.21 (v3 Q8) and 0.28–0.30 (Ultra and v3 Q4).
+     * On 0.33 CPU kernels, four warm runs of the 11 s English benchmark
+     * had medians of 1.03 s (Granite 5) and 2.37 s (Whisper Base). Turbo
+     * took over 25 s on warm 10–11 s clips. In the app, already-loaded
+     * Granite 4.1 took over 23 s for the same 11 s English recording.
+     * On 0.6.0, warm repeats of the supported clips among five English and five
+     * German FLEURS clips and four Russian LibriSpeech clips gave decode / audio
+     * ratios of 0.21 (Cohere 2 Nano Q4), 0.10 (GigaAM v4 Q8), 0.34 (GigaAM
+     * Multilingual v2 Q8) and 0.30 (Nemotron Unified).
+     * Nano Q8 took 17.35 s for 112.8 s of English speech in 23 short clips.
+     * Leave untested versions unrated even when a sibling has similar size.
+     */
+    static Speed speed(ModelDescriptor model) {
+        switch (model.fileName) {
+            case ModelCatalog.CANARY_FLASH_FILE:
+                return Speed.X8;
+            case ModelCatalog.GRANITE_5_FILE:
+            case ModelCatalog.GIGAAM_V4_FILE:
+                return Speed.X10;
+            case "whisper-base-Q4_K_M.gguf":
+            case "parakeet-tdt-0.6b-v3-Q8_0.gguf":
+            case "cohere-transcribe-2.0-nano-Q4_K_M.gguf":
+                return Speed.X5;
+            case ModelCatalog.COHERE_2_NANO_FILE:
+                return Speed.X6;
+            case DefaultModelContract.FILE_NAME:
+            case ModelCatalog.GIGAAM_MULTILINGUAL_FILE:
+            case ModelCatalog.NEMOTRON_UNIFIED_FILE:
+            case "parakeet-ultra-Q4_K_M.gguf":
+                return Speed.X3;
+            case ModelCatalog.GRANITE_4_1_2B_FILE:
+            case ModelCatalog.WHISPER_TURBO_FILE:
+                return Speed.BELOW_REALTIME;
+            default:
+                return Speed.UNKNOWN;
+        }
+    }
 
     static DeviceFit fit(ModelDescriptor model, ModelRecommendation.DeviceProfile device) {
         if (!device.arm64 || (model.requiresDotProduct && !device.dotProduct)
                 || (model.requiresFp16 && !device.fp16)) return DeviceFit.UNSUPPORTED;
         if (device.totalRamBytes < model.minimumRamBytes) return DeviceFit.NOT_ENOUGH_RAM;
         if (device.freeStorageBytes < model.minimumFreeBytes) return DeviceFit.NOT_ENOUGH_STORAGE;
-        if (model.sizeTier() == ModelDescriptor.SizeTier.VERY_LARGE
+        // Download size understates the work for short recordings. Even a
+        // brief Turbo request goes through the full 30-second encoder.
+        if (ModelCatalog.WHISPER_TURBO_FILE.equals(model.fileName)
+                || ModelCatalog.GRANITE_4_1_2B_FILE.equals(model.fileName)
+                || model.sizeTier() == ModelDescriptor.SizeTier.VERY_LARGE
                 || (model.sizeTier() == ModelDescriptor.SizeTier.LARGE
                         && device.totalRamBytes < (8L << 30))
                 || model.minimumRamBytes > device.totalRamBytes / 100L * 55L) {

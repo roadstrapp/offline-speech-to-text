@@ -95,7 +95,12 @@ public class RecognizeActivity extends AppCompatActivity {
             return;
         }
 
-        initNative(this);
+        if (!initNative(this)) {
+            android.widget.Toast.makeText(this, R.string.ostt_dictation_busy, android.widget.Toast.LENGTH_SHORT).show();
+            setResult(Activity.RESULT_CANCELED);
+            finish();
+            return;
+        }
         isRecording = true;
         status.setText(R.string.voice_listening);
         if (isPauseAudioEnabled()) {
@@ -277,7 +282,7 @@ public class RecognizeActivity extends AppCompatActivity {
     }
 
     // Native methods
-    private native void initNative(RecognizeActivity activity);
+    private native boolean initNative(RecognizeActivity activity);
     private native void cleanupNative();
     private native void startRecording(boolean autoStop, int trailingPauseMillis);
     private native void stopRecording();

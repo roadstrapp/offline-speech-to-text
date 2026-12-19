@@ -24,11 +24,11 @@
     <color name="colorTertiaryContainer">#5C3A00</color>
     <color name="colorOnTertiaryContainer">#FFDEAC</color>
     <color name="colorSurface">#000000</color>
-    <color name="colorOnSurface">#ECECEC</color>
+    <color name="colorOnSurface">#FAF7F1</color>
     <color name="colorSurfaceInverse">#F5EDE2</color>
     <color name="colorOnSurfaceInverse">#282015</color>
     <color name="colorSurfaceVariant">#000000</color>
-    <color name="colorOnSurfaceVariant">#D7C5AE</color>
+    <color name="colorOnSurfaceVariant">#C0BBB3</color>
     <color name="colorSurfaceContainerLowest">#000000</color>
     <color name="colorSurfaceContainerLow">#000000</color>
     <color name="colorSurfaceContainer">#000000</color>
@@ -36,4 +36,5 @@
     <color name="colorSurfaceContainerHighest">#000000</color>
     <color name="colorOutline">#A89985</color>
     <color name="colorOutlineVariant">#514536</color>
+    <color name="ostt_divider">#302D29</color>
 </resources>

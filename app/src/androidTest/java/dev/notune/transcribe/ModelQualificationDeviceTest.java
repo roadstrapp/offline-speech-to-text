@@ -98,6 +98,10 @@ final class ModelQualificationDeviceTest {
             fixture.download(model);
             fixture.select(name);
             fixture.report.put("transcription", fixture.transcribe());
+            if (ModelCatalog.GRANITE_4_1_2B_FILE.equals(name)) {
+                fixture.keywordRun();
+                fixture.granite2bLanguageAndTranslateRun(name);
+            }
             if (bilingual) fixture.bilingual(name);
             String referenceName = REFERENCE.equals(name) ? DefaultModelContract.FILE_NAME : REFERENCE;
             ModelDescriptor reference = ModelCatalog.findByFileName(referenceName);
@@ -117,6 +121,66 @@ final class ModelQualificationDeviceTest {
         }
         result.putString("model_qualification", fixture.report.toString());
         test.finish(code, result);
+    }
+
+    /** The 2B model hears preferred words as a keyword prompt and takes punctuation from a plain decode. */
+    private void keywordRun() throws Exception {
+        File terms = new File(directory, CustomTerms.FILE_NAME);
+        byte[] original = terms.isFile() ? Files.readAllBytes(terms.toPath()) : null;
+        try {
+            CustomTerms.write(directory, "Americans\nKennedy\nMarmot\nZapstore\nAmber");
+            JSONObject run = transcribe();
+            String text = run.getString("text");
+            check(run.getDouble("word_error_rate") <= 0.15, "2B keyword run accuracy");
+            check(text.matches("(?s).*[.?!].*"), "2B keyword run lost sentence punctuation");
+            check(Character.isUpperCase(text.trim().charAt(0)), "2B keyword run lost the sentence capital");
+            report.put("transcription_with_terms", run);
+        } finally {
+            if (original == null) Files.deleteIfExists(terms.toPath());
+            else Files.write(terms.toPath(), original);
+        }
+    }
+
+    /** Granite 4.1 2B accepts a multi-language list without a detector and works with Translate on. */
+    private void granite2bLanguageAndTranslateRun(String name) throws Exception {
+        File langFile = new File(directory, "model_language");
+        File translateFile = new File(directory, "model_translate");
+        File spokenFile = new File(directory, SpokenLanguages.LIST_FILE);
+        byte[] origLang = langFile.isFile() ? Files.readAllBytes(langFile.toPath()) : null;
+        byte[] origTranslate = translateFile.isFile() ? Files.readAllBytes(translateFile.toPath()) : null;
+        byte[] origSpoken = spokenFile.isFile() ? Files.readAllBytes(spokenFile.toPath()) : null;
+        try {
+            SpokenLanguages.write(directory, java.util.Arrays.asList("en", "de"));
+            select(name);
+            JSONObject multi = transcribe();
+            check(multi.getDouble("word_error_rate") <= 0.15, "2B multilingual list accuracy");
+            report.put("transcription_multilingual_list", multi);
+
+            Files.deleteIfExists(spokenFile.toPath());
+            Files.write(langFile.toPath(), "en".getBytes(StandardCharsets.UTF_8));
+            Files.write(translateFile.toPath(), "1".getBytes(StandardCharsets.UTF_8));
+            select(name);
+            String[] translateStatus = new String[1];
+            test.runOnMainSync(() -> translateStatus[0] =
+                    ((TextView) models.findViewById(R.id.txt_model_status)).getText().toString());
+            String translateConfig = loadedConfiguration();
+            check("Ready".equals(translateStatus[0]),
+                    "2B translate fell back to transcription: " + translateStatus[0]);
+            check(translateConfig != null && translateConfig.contains(";task=translate;target=en;"),
+                    "2B translate configuration missing task=translate;target=en: " + translateConfig);
+            JSONObject translated = transcribe();
+            String translatedText = translated.getString("text").trim();
+            check(!translatedText.isEmpty(), "2B translate run empty");
+            check(translated.getDouble("word_error_rate") <= 0.25, "2B translate run accuracy");
+            report.put("transcription_translate_en", translated);
+        } finally {
+            if (origLang == null) Files.deleteIfExists(langFile.toPath());
+            else Files.write(langFile.toPath(), origLang);
+            if (origTranslate == null) Files.deleteIfExists(translateFile.toPath());
+            else Files.write(translateFile.toPath(), origTranslate);
+            if (origSpoken == null) Files.deleteIfExists(spokenFile.toPath());
+            else Files.write(spokenFile.toPath(), origSpoken);
+        }
     }
 
     private void bilingual(String name) throws Exception {
@@ -245,15 +309,60 @@ final class ModelQualificationDeviceTest {
         });
         check(lifecycle.snapshot().state == ModelDownloadLifecycle.State.RUNNING
                 && model.id.equals(lifecycle.snapshot().modelId), "download did not start for requested model; check network/busy UI");
+        // Exercise a real pinned transfer without retaining the initiating Activity.
+        // The instrumentation process stays alive but the target UI is gone and HOME
+        // backgrounds the app, just as it would during an ordinary user download.
+        test.runOnMainSync(models::finish);
+        test.getUiAutomation().performGlobalAction(
+                android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME);
+        test.waitForIdleSync();
+        long destroyDeadline = SystemClock.elapsedRealtime() + 5000;
+        while (!models.isDestroyed() && SystemClock.elapsedRealtime() < destroyDeadline) {
+            test.waitForIdleSync();
+            SystemClock.sleep(50);
+        }
+        check(models.isDestroyed(), "initiating model picker was not destroyed");
+        long backgroundStartBytes = lifecycle.snapshot().downloaded;
+        check(lifecycle.isRunning(), "transfer ended before background scenario could be exercised");
+        android.app.ActivityManager activities = test.getTargetContext().getSystemService(android.app.ActivityManager.class);
+        long foregroundDeadline = SystemClock.elapsedRealtime() + 10000;
+        boolean foreground = false;
+        while (!foreground && SystemClock.elapsedRealtime() < foregroundDeadline) {
+            for (android.app.ActivityManager.RunningServiceInfo info : activities.getRunningServices(30)) {
+                if (info.foreground && info.service.getClassName().equals(ModelDownloadService.class.getName())) {
+                    foreground = true;
+                    break;
+                }
+            }
+            if (!foreground) SystemClock.sleep(100);
+        }
+        check(foreground, "model transfer is not a foreground service after activity destruction");
+        report.put("download_background_foreground_service_" + model.id, true);
+        report.put("download_background_start_bytes_" + model.id, backgroundStartBytes);
+        long backgroundMaxBytes = backgroundStartBytes;
         long lastProgress = 0;
         while (SystemClock.elapsedRealtime() - started < 1200000) {
             ModelDownloadLifecycle.Snapshot snapshot = lifecycle.snapshot();
+            backgroundMaxBytes = Math.max(backgroundMaxBytes, snapshot.downloaded);
             if (snapshot.state == ModelDownloadLifecycle.State.FAILED) throw new AssertionError("download: " + snapshot.failure);
             if (!lifecycle.isRunning() && VerifiedModelProvenance.isVerified(directory, file, model)) {
                 stage("hash " + model.fileName);
                 check(hash(file).equals(model.sha256), "downloaded bytes do not match pinned digest");
                 report.put("download_ms_" + model.id, SystemClock.elapsedRealtime() - started);
                 report.put("download_bytes_" + model.id, file.length());
+                check(backgroundMaxBytes > backgroundStartBytes || file.length() > backgroundStartBytes,
+                        "no download progress observed after picker destruction");
+                report.put("download_background_completed_" + model.id, true);
+                report.put("download_background_max_bytes_" + model.id, backgroundMaxBytes);
+                stage("load downloaded in background " + model.fileName);
+                long loadDeadline = SystemClock.elapsedRealtime() + 300000;
+                while (!file.getAbsolutePath().equals(loadedPath())
+                        && SystemClock.elapsedRealtime() < loadDeadline) SystemClock.sleep(100);
+                check(file.getAbsolutePath().equals(loadedPath()),
+                        "background installation did not update native engine");
+                report.put("download_background_native_loaded_" + model.id, true);
+                models = test.startActivitySync(new Intent(test.getTargetContext(), ModelsActivity.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                 stage("select downloaded " + model.fileName);
                 awaitLoaded(model.fileName);
                 return;

@@ -9,6 +9,8 @@ import android.content.pm.ResolveInfo;
 import android.content.res.ColorStateList;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.speech.RecognizerIntent;
 import android.util.Log;
@@ -28,13 +30,13 @@ import android.widget.RadioGroup;
 import android.widget.Spinner;
 import android.widget.TextView;
 
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.activity.OnBackPressedCallback;
 import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.bottomnavigation.BottomNavigationView;
 import androidx.appcompat.app.AppCompatDelegate;
 import androidx.core.content.ContextCompat;
-import androidx.core.content.FileProvider;
 import androidx.core.view.ViewCompat;
 import androidx.core.widget.ImageViewCompat;
 
@@ -42,7 +44,6 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.snackbar.Snackbar;
 
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.util.ArrayList;
@@ -58,7 +59,7 @@ public class MainActivity extends AppCompatActivity {
     private static final int REQ_VOICE_TEST = 202;
     private static final int REQ_SAVE_DIAGNOSTICS = 203;
     private static final int MIN_TOUCH_TARGET_DP = 48;
-    private static final int MAX_SHARED_DIAGNOSTIC_FILES = 8;
+    private static final long TRANSCRIPT_DIAGNOSTICS_REFRESH_MS = 15_000L;
 
     static {
         NativeLibraries.load();
@@ -79,11 +80,64 @@ public class MainActivity extends AppCompatActivity {
     private Button imeRecoveryButton;
     private Button startSubsButton;
     private Button benchButton;
+    private ModelDownloadService.Activation benchmarkModel;
+    private boolean benchmarkRunning;
     private TextView benchResultText;
     private volatile boolean micRequestedThisSession;
-    private boolean modelSetupPromptChecked;
-    private boolean nativeInitRequested;
+    private static final int REQ_DICTATE = 205;
+    private static final int REQ_AUDIO = 206;
+    private boolean dictateAfterPermission;
+    private boolean homeAvailable;
+    private boolean returnToHome;
+    private HomeSetup homeSetup;
+    private DictationResult result;
+    // Keep consent tied to one snapshot across rotation. Never put speech in saved instance state.
+    public static final class PendingReport extends androidx.lifecycle.ViewModel {
+        private byte[] bytes;
+    }
+    private PendingReport pendingReport;
+    private Button exportReport;
+    private boolean bindingLogSwitch;
+    private AlertDialog resultDialog;
+
+    // Keep an on-screen result through configuration changes, never in saved state or on disk.
+    public static final class DictationResult extends androidx.lifecycle.ViewModel {
+        String text;
+    }
+
+    private final ModelDownloadLifecycle.Observer homeDownload = snapshot -> {
+        if (snapshot.state == ModelDownloadLifecycle.State.RUNNING) return;
+        if (snapshot.state == ModelDownloadLifecycle.State.COMPLETE
+                || snapshot.state == ModelDownloadLifecycle.State.FAILED) {
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed() || !getLifecycle().getCurrentState()
+                        .isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return;
+                updateHomeModelSummary();
+                maybeStartNativeModelLoad();
+                updateVoiceInputStatus();
+            });
+        }
+    };
+    private final java.util.function.Consumer<String> homeActivation = this::onStatusUpdate;
     private TroubleshootingControls troubleshootingControls;
+    private TextView transcriptDiagnosticsBanner;
+    private TextView transcriptDiagnosticsStatus;
+    private CompoundButton transcriptSwitch;
+    private boolean bindingTranscriptSwitch;
+    private AlertDialog transcriptDiagnosticsDialog;
+    private boolean transcriptRefreshAllowed;
+    private boolean transcriptChangeInFlight;
+    private boolean transcriptStateReady;
+    private boolean diagnosticUiDestroyed;
+    private final Handler transcriptRefreshHandler = new Handler(Looper.getMainLooper());
+    private final Runnable transcriptRefreshTick = this::refreshTranscriptDiagnosticsUi;
+    // One ordered control queue for all activity instances, including recreation.
+    private static final ExecutorService transcriptDiagnosticsIo =
+            Executors.newSingleThreadExecutor(runnable -> {
+                Thread thread = new Thread(runnable, "transcript-diagnostics");
+                thread.setDaemon(true);
+                return thread;
+            });
     private final ExecutorService diagnosticIo = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "diagnostic-export");
         thread.setDaemon(true);
@@ -93,9 +147,14 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        modelSetupPromptChecked = savedInstanceState != null;
+        dictateAfterPermission = savedInstanceState != null
+                && savedInstanceState.getBoolean("dictate_after_permission");
+        returnToHome = savedInstanceState != null && savedInstanceState.getBoolean("from_home");
         setContentView(R.layout.activity_main);
 
+        pendingReport = new androidx.lifecycle.ViewModelProvider(this).get(PendingReport.class);
+        result = new androidx.lifecycle.ViewModelProvider(this).get(DictationResult.class);
+        homeSetup = new HomeSetup(this);
         statusText = findViewById(R.id.text_status);
         voiceStatusText = findViewById(R.id.text_voice_status);
         voiceStatusIcon = findViewById(R.id.img_voice_status);
@@ -112,6 +171,14 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btn_foreground_record).setOnClickListener(v ->
                 startActivity(new Intent(this, ForegroundRecordingActivity.class)));
         voiceHelpButton.setOnClickListener(v -> showHelpDialog());
+        findViewById(R.id.input_help).setOnClickListener(v -> showHelpDialog());
+        findViewById(R.id.home_mic).setOnClickListener(v -> dictate());
+        findViewById(R.id.home_mic_label).setOnClickListener(v -> dictate());
+        findViewById(R.id.nav_file).setOnClickListener(v -> pickAudio());
+        findViewById(R.id.nav_caption).setOnClickListener(v -> startSubsButton.performClick());
+        findViewById(R.id.setup_settings).setOnClickListener(v -> showHomeDestination("settings"));
+        findViewById(R.id.home_input_status).setOnClickListener(v -> openDetail("input"));
+        ((HomeAction) findViewById(R.id.nav_advanced)).setDetail(getString(R.string.ostt_advanced_detail));
 
         imeSettingsButton.setOnClickListener(v ->
                 startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)));
@@ -130,6 +197,9 @@ public class MainActivity extends AppCompatActivity {
                 startActivity(new Intent(this, ModelsActivity.class)));
 
         findViewById(R.id.btn_donate).setOnClickListener(v -> openDonationWallet());
+
+        findViewById(R.id.btn_cleanup_preview).setOnClickListener(v ->
+                startActivity(new Intent(this, CleanupPreviewActivity.class)));
 
         benchButton = findViewById(R.id.btn_benchmark);
         benchResultText = findViewById(R.id.text_bench_result);
@@ -161,30 +231,38 @@ public class MainActivity extends AppCompatActivity {
         CompoundButton diagnosticSwitch = findViewById(R.id.switch_diagnostic_logging);
         diagnosticSwitch.setChecked(DiagnosticLog.isEnabled(getFilesDir()));
         diagnosticSwitch.setOnCheckedChangeListener((buttonView, enabled) -> {
+            if (bindingLogSwitch) return;
             try {
                 DiagnosticLog.setEnabled(getFilesDir(), enabled);
                 if (enabled) {
                     DiagnosticLog.event(getFilesDir(), "app_start",
                             "process=app,version_code=" + BuildConfig.VERSION_CODE);
                 }
-            } catch (IOException e) {
+            } catch (IOException | RuntimeException e) {
+                bindingLogSwitch = true;
+                diagnosticSwitch.setChecked(DiagnosticLog.isEnabled(getFilesDir()));
+                bindingLogSwitch = false;
                 snackbar(getString(R.string.diagnostic_log_error));
             }
             if (troubleshootingControls != null) troubleshootingControls.resume();
         });
         troubleshootingControls = new TroubleshootingControls(this);
-        findViewById(R.id.btn_clear_diagnostic_log).setOnClickListener(v -> {
-            try {
-                DiagnosticLog.clear(getFilesDir());
-                snackbar(getString(R.string.diagnostic_log_cleared));
-            } catch (IOException e) {
-                snackbar(getString(R.string.diagnostic_log_error));
-            }
+        findViewById(R.id.btn_clear_diagnostic_log).setOnClickListener(v -> confirmClearDiagnostics());
+        exportReport = findViewById(R.id.btn_save_diagnostic_log);
+        exportReport.setEnabled(pendingReport.bytes == null);
+        exportReport.setOnClickListener(v -> confirmDiagnosticExport());
+        transcriptDiagnosticsBanner = findViewById(R.id.transcript_diagnostics_banner);
+        transcriptDiagnosticsStatus = findViewById(R.id.text_transcript_diagnostics_status);
+        transcriptDiagnosticsBanner.setOnClickListener(v -> showHomeDestination("privacy"));
+        transcriptSwitch = findViewById(R.id.switch_transcript_diagnostics);
+        transcriptSwitch.setEnabled(false);
+        transcriptSwitch.setOnCheckedChangeListener((button, checked) -> {
+            if (bindingTranscriptSwitch) return;
+            // Keep the last confirmed state through consent and the ordered disk write.
+            bindTranscriptSwitch(!checked);
+            if (checked) confirmEnableTranscriptDiagnostics();
+            else setTranscriptCapture(false);
         });
-        findViewById(R.id.btn_save_diagnostic_log).setOnClickListener(v ->
-                chooseDiagnosticExportDestination());
-        findViewById(R.id.btn_share_diagnostic_log).setOnClickListener(v ->
-                shareDiagnosticLog());
         findViewById(R.id.btn_source).setOnClickListener(v -> openLink(
                 "https://gitworkshop.dev/npub1jg2qmt3rxjksq65v3nk7dq6yaz2c4uf3qt9epdhxwms2xwd47j2s38a228/relay.ngit.dev/offline-speech-to-text"));
         findViewById(R.id.btn_license).setOnClickListener(v -> openLink(
@@ -232,32 +310,34 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        // Initial check
-        updateVoiceInputStatus();
-        updateImeStatus();
-        updateImeRecoveryStatus();
-
         configureAccessibility();
         setupNavigation(savedInstanceState);
+    }
 
-        // Compact builds intentionally ship without a model. Do not start the
-        // native loader until either an imported or retained built-in model is
-        // actually present; the model manager reloads native state after a
-        // verified download or import completes.
-        maybeStartNativeModelLoad();
-        // The home setup steps replace the old unsolicited model-choice dialog.
-        updateHomeModelSummary();
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        showHomeDestination(OsttNavigation.SETTINGS.equals(intent.getAction()) ? "settings" : "home");
+    }
+
+    private void goBack() {
+        showHomeDestination(returnToHome ? "home" : HomeNavigation.parent(homeDestination));
+    }
+
+    private void openDetail(String destination) {
+        returnToHome = "home".equals(homeDestination);
+        showHomeDestination(destination);
     }
 
     private void setupNavigation(Bundle saved) {
         BottomNavigationView navigation = findViewById(R.id.main_navigation);
         navigationBack = new OnBackPressedCallback(false) {
             @Override public void handleOnBackPressed() {
-                showHomeDestination(HomeNavigation.parent(homeDestination));
+                goBack();
             }
         };
         getOnBackPressedDispatcher().addCallback(this, navigationBack);
-        navigation.setItemActiveIndicatorEnabled(false);
+        OsttNavigation.style(navigation);
         navigation.setOnItemReselectedListener(item -> {
             if (updatingNavigation) return;
             if (item.getItemId() == R.id.navigation_settings) showHomeDestination("settings");
@@ -265,26 +345,28 @@ public class MainActivity extends AppCompatActivity {
         });
         navigation.setOnItemSelectedListener(item -> {
             if (updatingNavigation) return true;
-            if (item.getItemId() == R.id.navigation_dictionary) {
-                startActivity(new Intent(this, CustomTermsActivity.class));
+            if (item.getItemId() == R.id.navigation_dictionary
+                    || item.getItemId() == R.id.navigation_models) {
+                OsttNavigation.open(this, item.getItemId());
                 return false;
             }
             showHomeDestination(item.getItemId() == R.id.navigation_home ? "home" : "settings");
             return true;
         });
         ((MaterialToolbar) findViewById(R.id.toolbar)).setNavigationOnClickListener(
-                view -> showHomeDestination(HomeNavigation.parent(homeDestination)));
+                view -> goBack());
         int[] buttons = {R.id.nav_keyboard, R.id.nav_keyboard_settings, R.id.nav_recording,
-                R.id.nav_subtitles, R.id.nav_appearance, R.id.nav_privacy,
+                R.id.nav_input, R.id.nav_subtitles, R.id.nav_appearance, R.id.nav_privacy,
                 R.id.nav_advanced, R.id.nav_about};
-        String[] pages = {"keyboard", "keyboard", "recording", "subtitles", "appearance",
+        String[] pages = {"keyboard", "keyboard", "recording", "input", "subtitles", "appearance",
                 "privacy", "advanced", "about"};
         for (int index = 0; index < buttons.length; index++) {
             final String page = pages[index];
-            findViewById(buttons[index]).setOnClickListener(view -> showHomeDestination(page));
+            findViewById(buttons[index]).setOnClickListener(view -> openDetail(page));
         }
-        findViewById(R.id.nav_models).setOnClickListener(
-                view -> startActivity(new Intent(this, ModelsActivity.class)));
+        findViewById(R.id.nav_model_preferences).setOnClickListener(v ->
+                startActivity(new Intent(this, ModelsActivity.class)
+                        .putExtra(ModelsActivity.EXTRA_PAGE, ModelsActivity.PAGE_PREFERENCES)));
         findViewById(R.id.btn_privacy_info).setOnClickListener(view ->
                 new MaterialAlertDialogBuilder(this).setTitle(R.string.home_diagnostics_info)
                         .setMessage(R.string.setting_diagnostic_logging_desc)
@@ -293,18 +375,19 @@ public class MainActivity extends AppCompatActivity {
                 new MaterialAlertDialogBuilder(this).setTitle(R.string.home_predecode_info)
                         .setMessage(R.string.background_predecode_description)
                         .setPositiveButton(android.R.string.ok, null).show());
-        showHomeDestination(saved == null ? "home" : saved.getString("home_destination"));
+        String initial = OsttNavigation.SETTINGS.equals(getIntent().getAction()) ? "settings" : "home";
+        showHomeDestination(saved == null ? initial : saved.getString("home_destination"));
     }
 
     private void showHomeDestination(String requested) {
         homeDestination = HomeNavigation.restore(requested);
         int[] ids = {R.id.page_home, R.id.page_settings, R.id.page_keyboard,
                 R.id.page_recording, R.id.page_subtitles, R.id.page_appearance,
-                R.id.page_privacy, R.id.page_advanced, R.id.page_about};
+                R.id.page_privacy, R.id.page_advanced, R.id.page_about, R.id.page_input};
         int[] titles = {R.string.app_name, R.string.home_settings_title, R.string.section_ime,
                 R.string.home_recording_title, R.string.section_subs,
                 R.string.section_appearance, R.string.home_privacy_title,
-                R.string.home_advanced_title, R.string.home_about_title};
+                R.string.home_advanced_title, R.string.home_about_title, R.string.ostt_input};
         MaterialToolbar toolbar = findViewById(R.id.toolbar);
         for (int index = 0; index < ids.length; index++) {
             View page = findViewById(ids[index]);
@@ -313,6 +396,8 @@ public class MainActivity extends AppCompatActivity {
             if (selected) toolbar.setTitle(titles[index]);
         }
         boolean nested = !"home".equals(homeDestination) && !"settings".equals(homeDestination);
+        if (!nested) returnToHome = false;
+        findViewById(R.id.home_appbar).setVisibility(nested ? View.VISIBLE : View.GONE);
         if (nested) toolbar.setNavigationIcon(R.drawable.ic_arrow_back);
         else toolbar.setNavigationIcon((android.graphics.drawable.Drawable) null);
         androidx.core.view.ViewCompat.setAccessibilityHeading(toolbar, true);
@@ -323,32 +408,21 @@ public class MainActivity extends AppCompatActivity {
         navigation.setSelectedItemId("home".equals(homeDestination)
                 ? R.id.navigation_home : R.id.navigation_settings);
         updatingNavigation = false;
+        navigation.setVisibility(homeAvailable || !"home".equals(homeDestination) ? View.VISIBLE : View.GONE);
+        navigation.invalidate();
         ((android.widget.ScrollView) findViewById(R.id.main_scroll)).scrollTo(0, 0);
     }
 
     private void updateHomeModelSummary() {
-        String label = getString(R.string.home_choose_model);
-        if (hasUsableSpeechModel()) {
-            String selected = "";
-            File marker = new File(getFilesDir(), "active_model");
-            try {
-                if (marker.isFile() && marker.length() <= 512) {
-                    selected = new String(java.nio.file.Files.readAllBytes(marker.toPath()),
-                            java.nio.charset.StandardCharsets.UTF_8).trim();
-                }
-            } catch (IOException ignored) { }
-            label = getString(R.string.home_on_device_model, ModelPresentation.nameForFile(selected));
-        }
-        TextView modelSummary = findViewById(R.id.text_home_model);
-        modelSummary.setText(label);
-        modelSummary.setVisibility(hasUsableSpeechModel() ? View.VISIBLE : View.GONE);
-        ((Button) findViewById(R.id.btn_models)).setText(hasUsableSpeechModel()
-                ? R.string.home_model_change : R.string.home_model_get);
+        homeAvailable = hasUsableSpeechModel();
+        homeSetup.render(homeAvailable, "home".equals(homeDestination));
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putString("home_destination", homeDestination);
+        state.putBoolean("from_home", returnToHome);
+        state.putBoolean("dictate_after_permission", dictateAfterPermission);
     }
 
     private void setupAutoStopDelay() {
@@ -404,7 +478,6 @@ public class MainActivity extends AppCompatActivity {
                 R.id.heading_appearance,
                 R.id.heading_settings,
                 R.id.heading_benchmark,
-                R.id.heading_privacy,
                 R.id.heading_page_settings,
                 R.id.heading_page_keyboard
         };
@@ -421,8 +494,8 @@ public class MainActivity extends AppCompatActivity {
 
     private static void applyMinimumTouchTarget(View view, int minimumPixels) {
         if (view.isClickable() || view instanceof Checkable) {
-            view.setMinimumWidth(minimumPixels);
-            view.setMinimumHeight(minimumPixels);
+            view.setMinimumWidth(Math.max(minimumPixels, view.getMinimumWidth()));
+            view.setMinimumHeight(Math.max(minimumPixels, view.getMinimumHeight()));
         }
         if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
@@ -435,36 +508,46 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        transcriptRefreshAllowed = true;
+        transcriptStateReady = false;
+        transcriptSwitch.setEnabled(false);
+        refreshTranscriptDiagnosticsUi();
         if (troubleshootingControls != null) troubleshootingControls.resume();
-        // Re-check on return from the keyboard chooser, settings, or a test run.
-        updateVoiceInputStatus();
         updateImeStatus();
         updateImeRecoveryStatus();
         updateHomeModelSummary();
-        if (nativeLoadStatus != null && nativeLoadStatus.startsWith("Error"))
-            nativeInitRequested = false;
-        // Returning from model management may make the first usable model
-        // available without recreating this Activity.
         maybeStartNativeModelLoad();
+        updateVoiceInputStatus();
+        if (ModelDownloadService.OWNER.isRunning()) ModelDownloadService.OWNER.attach(homeDownload);
+        if (result.text != null) displayResult();
     }
 
     @Override
     protected void onPause() {
+        transcriptRefreshAllowed = false;
+        ModelDownloadService.OWNER.detach(homeDownload);
+        ModelDownloadService.detachActivation(homeActivation);
+        stopTranscriptDiagnosticsRefresh();
+        dismissTranscriptDiagnosticsDialog();
         if (troubleshootingControls != null) troubleshootingControls.pause();
         super.onPause();
     }
 
     private void maybeStartNativeModelLoad() {
-        if (!hasUsableSpeechModel()) {
+        if (!homeAvailable) {
+            ModelDownloadService.clearActivation();
+            benchResultText.setVisibility(View.GONE);
+            nativeLoadStatus = "Waiting";
             statusText.setText(R.string.status_model_required);
             startSubsButton.setEnabled(false);
             benchButton.setEnabled(false);
             return;
         }
-        benchButton.setEnabled(nativeLoadStatus.startsWith("Ready"));
-        if (!nativeInitRequested) {
-            nativeInitRequested = true;
-            initNative(this);
+        // A switch in Models or in the background owns its own load. Observe that exact
+        // request even when this activity last saw a different model report Ready.
+        ModelDownloadService.observeActivation(homeActivation);
+        if (!ModelDownloadService.hasCurrentActivation()) {
+            initNative(ModelDownloadService.beginActivation(this, ""));
         }
     }
 
@@ -489,11 +572,27 @@ public class MainActivity extends AppCompatActivity {
                 micGranted, requestedBefore,
                 shouldShowRequestPermissionRationale(android.Manifest.permission.RECORD_AUDIO));
 
+        boolean ready = nativeLoadStatus.startsWith("Ready");
+        boolean failed = nativeLoadStatus.startsWith("Error");
+        int prompt = failed ? R.string.ostt_retry_model : !ready ? R.string.home_model_loading
+                : state == SetupState.Microphone.DENIED_PERMANENTLY ? R.string.ostt_mic_settings
+                : state == SetupState.Microphone.GRANTED ? R.string.ostt_dictate
+                : R.string.ostt_permission_hint;
+        View mic = findViewById(R.id.home_mic);
+        mic.setContentDescription(getString(prompt));
+        mic.setEnabled(ready || failed);
+        mic.setAlpha(ready || failed ? 1f : .45f);
+        TextView micLabel = findViewById(R.id.home_mic_label);
+        micLabel.setText(prompt);
+        micLabel.setEnabled(ready || failed);
+        View captions = findViewById(R.id.nav_caption);
+        captions.setEnabled(ready);
+        captions.setAlpha(ready ? 1f : .55f);
         voiceTryButton.setEnabled(state == SetupState.Microphone.GRANTED);
         voiceTryButton.setVisibility(state == SetupState.Microphone.GRANTED
-                && hasUsableSpeechModel() && nativeLoadStatus.startsWith("Ready")
+                && homeAvailable && ready
                 ? View.VISIBLE : View.GONE);
-        if (state == SetupState.Microphone.GRANTED && !hasUsableSpeechModel()) {
+        if (state == SetupState.Microphone.GRANTED && !homeAvailable) {
             setVoiceStatus(true, getString(R.string.home_microphone_allowed));
             voiceTryButton.setEnabled(false);
             voiceGrantButton.setVisibility(View.GONE);
@@ -572,18 +671,6 @@ public class MainActivity extends AppCompatActivity {
                 PendingImeTranscriptStore.hasRecordFast(this) ? View.VISIBLE : View.GONE);
     }
 
-    private void showInitialModelSetupIfNeeded() {
-        if (modelSetupPromptChecked || hasUsableSpeechModel()) return;
-        modelSetupPromptChecked = true;
-        new MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.model_setup_title)
-                .setMessage(R.string.model_setup_body)
-                .setPositiveButton(R.string.model_setup_action, (dialog, which) ->
-                        startActivity(new Intent(this, ModelsActivity.class)))
-                .setNegativeButton(R.string.model_setup_later, null)
-                .show();
-    }
-
     private boolean hasUsableSpeechModel() {
         return SpeechModelInventory.hasUsableModel(
                 getFilesDir(), BuildConfig.HAS_BUNDLED_MODEL);
@@ -621,11 +708,60 @@ public class MainActivity extends AppCompatActivity {
 
     private void setVoiceStatus(boolean ready, String message) {
         voiceStatusText.setText(message);
-        voiceStatusIcon.setImageResource(ready ? R.drawable.ic_check_circle : R.drawable.ic_error);
-        int tint = ready
-                ? ContextCompat.getColor(this, R.color.status_ok)
-                : themeColor(com.google.android.material.R.attr.colorError);
-        ImageViewCompat.setImageTintList(voiceStatusIcon, ColorStateList.valueOf(tint));
+        ((TextView) findViewById(R.id.input_status)).setText(message);
+        voiceStatusIcon.setImageResource(ready ? R.drawable.ostt_circle : R.drawable.ostt_info);
+        int color = ContextCompat.getColor(this, ready ? R.color.colorOnSurfaceVariant : R.color.colorPrimary);
+        ImageViewCompat.setImageTintList(voiceStatusIcon, ColorStateList.valueOf(color));
+    }
+
+    private void dictate() {
+        if (nativeLoadStatus.startsWith("Error")) {
+            startActivity(new Intent(this, ModelsActivity.class));
+        } else if (homeAvailable && nativeLoadStatus.startsWith("Ready")) {
+            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                handleMicrophoneAction(true);
+                return;
+            }
+            startActivityForResult(new Intent(this, HomeDictationActivity.class), REQ_DICTATE);
+        }
+    }
+
+    private void pickAudio() {
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*");
+        try {
+            startActivityForResult(picker, REQ_AUDIO);
+        } catch (ActivityNotFoundException e) {
+            snackbar(getString(R.string.ostt_picker_unavailable));
+        }
+    }
+
+    private void displayResult() {
+        if (resultDialog != null || result.text == null) return;
+        resultDialog = new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.ostt_dictated)
+                .setMessage(result.text)
+                .setNegativeButton(R.string.ostt_done, null)
+                .setPositiveButton(R.string.file_copy, null)
+                .create();
+        resultDialog.setOnDismissListener(dialog -> {
+            if (!isChangingConfigurations()) result.text = null;
+            resultDialog = null;
+        });
+        resultDialog.show();
+        resultDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            try {
+                android.content.ClipboardManager clipboard = getSystemService(android.content.ClipboardManager.class);
+                if (clipboard == null) throw new IllegalStateException("No clipboard");
+                clipboard.setPrimaryClip(ClipData.newPlainText(getString(R.string.ostt_dictated), result.text));
+                resultDialog.dismiss();
+            } catch (RuntimeException unavailable) {
+                // A restricted or oversized clipboard must not take the only copy of the result.
+                android.widget.Toast.makeText(this, R.string.ostt_copy_failed, android.widget.Toast.LENGTH_LONG).show();
+            }
+        });
+        TextView message = resultDialog.findViewById(android.R.id.message);
+        if (message != null) message.setTextIsSelectable(true);
     }
 
     private int themeColor(int attrRes) {
@@ -655,10 +791,33 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQ_SAVE_DIAGNOSTICS) {
-            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
-                writeDiagnosticExport(data.getData());
+        if (requestCode == REQ_AUDIO) {
+            Uri uri = resultCode == RESULT_OK && data != null ? data.getData() : null;
+            if (uri != null && "content".equals(uri.getScheme())) {
+                startActivity(new Intent(this, TranscribeFileActivity.class).setAction(Intent.ACTION_VIEW)
+                        .setDataAndType(uri, "audio/*").putExtra(TranscribeFileActivity.FROM_HOME, true)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
             }
+            return;
+        }
+        if (requestCode == REQ_DICTATE) {
+            if (resultCode == RESULT_OK && data != null) {
+                ArrayList<String> texts = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+                if (texts != null && !texts.isEmpty()) result.text = texts.get(0);
+            }
+            return;
+        }
+        if (requestCode == REQ_SAVE_DIAGNOSTICS) {
+            byte[] snapshot = pendingReport.bytes;
+            pendingReport.bytes = null;
+            exportReport.setEnabled(true);
+            if (resultCode != RESULT_OK) return;
+            Uri destination = data == null ? null : data.getData();
+            if (snapshot == null || destination == null || !"content".equals(destination.getScheme())) {
+                snackbar(getString(R.string.diagnostic_log_export_error));
+                return;
+            }
+            writeDiagnosticExport(destination, snapshot);
             return;
         }
         if (requestCode == REQ_VOICE_TEST && resultCode == RESULT_OK && data != null) {
@@ -673,109 +832,247 @@ public class MainActivity extends AppCompatActivity {
         updateVoiceInputStatus();
     }
 
-    private void chooseDiagnosticExportDestination() {
-        diagnosticIo.execute(() -> {
+    private void confirmEnableTranscriptDiagnostics() {
+        if (!canPresentActiveDiagnosticUi() || !transcriptStateReady || transcriptChangeInFlight) return;
+        dismissTranscriptDiagnosticsDialog();
+        transcriptDiagnosticsDialog = new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.transcript_diagnostics_enable_title)
+                .setMessage(R.string.transcript_diagnostics_enable_message)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.transcript_diagnostics_enable_confirm,
+                        (dialog, which) -> setTranscriptCapture(true))
+                .show();
+    }
+
+    private void bindTranscriptSwitch(boolean active) {
+        bindingTranscriptSwitch = true;
+        transcriptSwitch.setChecked(active);
+        bindingTranscriptSwitch = false;
+    }
+
+    private void setTranscriptCapture(boolean enabled) {
+        if (!canPresentActiveDiagnosticUi() || !transcriptStateReady || transcriptChangeInFlight) return;
+        transcriptChangeInFlight = true;
+        transcriptSwitch.setEnabled(false);
+        final File filesDir = getFilesDir();
+        if (!executeTranscriptControl(() -> {
             try {
-                if (DiagnosticLog.snapshot(getFilesDir()).length == 0) {
-                    postDiagnosticMessage(R.string.diagnostic_log_empty);
-                    return;
-                }
+                if (enabled) TranscriptDiagnostics.enable(filesDir);
+                else TranscriptDiagnostics.stop(filesDir);
+                boolean active = TranscriptDiagnostics.captureToken(filesDir) != null;
                 runOnUiThread(() -> {
-                    if (!canPresentDiagnosticUi()) return;
-                    try {
-                        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
-                                .addCategory(Intent.CATEGORY_OPENABLE)
-                                .setType("text/plain")
-                                .putExtra(Intent.EXTRA_TITLE, diagnosticExportFileName());
-                        startActivityForResult(intent, REQ_SAVE_DIAGNOSTICS);
-                    } catch (ActivityNotFoundException exception) {
-                        snackbar(getString(R.string.diagnostic_log_export_error));
+                    transcriptChangeInFlight = false;
+                    applyTranscriptDiagnosticsState(active);
+                    if (canUpdateTranscriptUi()) {
+                        int message = active ? R.string.transcript_diagnostics_enabled
+                                : R.string.transcript_diagnostics_stopped;
+                        snackbar(getString(active == enabled ? message : R.string.transcript_diagnostics_error));
                     }
                 });
             } catch (IOException | RuntimeException exception) {
-                postDiagnosticMessage(R.string.diagnostic_log_export_error);
+                Log.w(TAG, "Could not update transcript diagnostics: "
+                        + exception.getClass().getSimpleName());
+                runOnUiThread(() -> transcriptChangeInFlight = false);
+                refreshTranscriptDiagnosticsAfterError(R.string.transcript_diagnostics_error);
+            }
+        })) {
+            transcriptChangeInFlight = false;
+            transcriptSwitch.setEnabled(true);
+            snackbar(getString(R.string.transcript_diagnostics_error));
+        }
+    }
+
+    private void confirmClearDiagnostics() {
+        if (!canPresentActiveDiagnosticUi()) return;
+        dismissTranscriptDiagnosticsDialog();
+        transcriptDiagnosticsDialog = new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.diagnostic_log_clear_title)
+                .setMessage(R.string.diagnostic_log_clear_desc)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.diagnostic_log_clear, (dialog, which) -> clearDiagnostics())
+                .show();
+    }
+
+    private void clearDiagnostics() {
+        final File filesDir = getFilesDir();
+        executeTranscriptControl(() -> {
+            try {
+                TranscriptDiagnostics.clear(filesDir);
+                DiagnosticLog.clear(filesDir);
+                boolean active = TranscriptDiagnostics.captureToken(filesDir) != null;
+                runOnUiThread(() -> {
+                    applyTranscriptDiagnosticsState(active);
+                    if (canUpdateTranscriptUi()) {
+                        snackbar(getString(R.string.diagnostic_log_cleared));
+                    }
+                });
+            } catch (IOException | RuntimeException exception) {
+                Log.w(TAG, "Could not clear diagnostics: " + exception.getClass().getSimpleName());
+                refreshTranscriptDiagnosticsAfterError(R.string.diagnostic_log_error);
             }
         });
     }
 
-    private void writeDiagnosticExport(Uri destination) {
+    private void refreshTranscriptDiagnosticsUi() {
+        if (!canUpdateTranscriptUi()) return;
+        final File filesDir = getFilesDir();
+        executeTranscriptControl(() -> {
+            boolean active = false;
+            try {
+                active = TranscriptDiagnostics.captureToken(filesDir) != null;
+            } catch (RuntimeException exception) {
+                Log.w(TAG, "Could not check transcript diagnostic state: "
+                        + exception.getClass().getSimpleName());
+            }
+            final boolean isActive = active;
+            runOnUiThread(() -> applyTranscriptDiagnosticsState(isActive));
+        });
+    }
+
+    private void refreshTranscriptDiagnosticsAfterError(int messageRes) {
+        final File filesDir = getFilesDir();
+        boolean active = false;
+        try {
+            active = TranscriptDiagnostics.captureToken(filesDir) != null;
+        } catch (RuntimeException ignored) {
+            // Fall back to inactive visual state if lease cannot be read.
+        }
+        final boolean isActive = active;
+        runOnUiThread(() -> {
+            applyTranscriptDiagnosticsState(isActive);
+            if (canUpdateTranscriptUi()) snackbar(getString(messageRes));
+        });
+    }
+
+    private void applyTranscriptDiagnosticsState(boolean active) {
+        if (!canUpdateTranscriptUi()) return;
+        transcriptStateReady = true;
+        transcriptDiagnosticsBanner.setVisibility(active ? View.VISIBLE : View.GONE);
+        transcriptDiagnosticsStatus.setText(active
+                ? R.string.transcript_diagnostics_status_active
+                : DiagnosticReport.hasTranscripts(getFilesDir())
+                    ? R.string.transcript_diagnostics_retained
+                    : R.string.transcript_diagnostics_status_inactive);
+        transcriptDiagnosticsStatus.setTextColor(active
+                ? themeColor(com.google.android.material.R.attr.colorError)
+                : themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant));
+        bindTranscriptSwitch(active);
+        transcriptSwitch.setEnabled(!transcriptChangeInFlight);
+        stopTranscriptDiagnosticsRefresh();
+        if (transcriptRefreshAllowed) {
+            transcriptRefreshHandler.postDelayed(
+                    transcriptRefreshTick, TRANSCRIPT_DIAGNOSTICS_REFRESH_MS);
+        }
+    }
+
+    private void stopTranscriptDiagnosticsRefresh() {
+        transcriptRefreshHandler.removeCallbacks(transcriptRefreshTick);
+    }
+
+    private void dismissTranscriptDiagnosticsDialog() {
+        if (transcriptDiagnosticsDialog != null) {
+            if (transcriptDiagnosticsDialog.isShowing()) {
+                transcriptDiagnosticsDialog.dismiss();
+            }
+            transcriptDiagnosticsDialog = null;
+        }
+    }
+
+    private boolean canUpdateTranscriptUi() {
+        return !diagnosticUiDestroyed && canPresentDiagnosticUi();
+    }
+
+    private boolean canPresentActiveDiagnosticUi() {
+        return canUpdateTranscriptUi()
+                && transcriptRefreshAllowed
+                && getLifecycle().getCurrentState()
+                        .isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED);
+    }
+
+    private boolean executeTranscriptControl(Runnable task) {
+        if (diagnosticUiDestroyed) return false;
+        try {
+            transcriptDiagnosticsIo.execute(task);
+            return true;
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            return false;
+        }
+    }
+
+    private void confirmDiagnosticExport() {
+        if (!canPresentActiveDiagnosticUi() || pendingReport.bytes != null) return;
+        dismissTranscriptDiagnosticsDialog();
+        MaterialAlertDialogBuilder dialog = new MaterialAlertDialogBuilder(this);
+        View options = android.view.LayoutInflater.from(dialog.getContext())
+                .inflate(R.layout.dialog_diagnostic_export, null);
+        CompoundButton includeText = options.findViewById(R.id.include_transcript_text);
+        boolean available = DiagnosticReport.hasTranscripts(getFilesDir());
+        includeText.setChecked(false);
+        includeText.setEnabled(available);
+        TextView hint = options.findViewById(R.id.export_text_hint);
+        hint.setText(available ? R.string.diagnostic_text_warning : R.string.diagnostic_text_missing);
+        transcriptDiagnosticsDialog = dialog.setTitle(R.string.diagnostic_log_save)
+                .setView(options)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.diagnostic_save_as, (ignored, which) ->
+                        prepareDiagnosticReport(available && includeText.isChecked()))
+                .show();
+    }
+
+    private void prepareDiagnosticReport(boolean includeText) {
+        if (!canPresentActiveDiagnosticUi() || !exportReport.isEnabled()) return;
+        exportReport.setEnabled(false);
+        if (!executeTranscriptControl(() -> {
+            try {
+                byte[] snapshot = DiagnosticReport.snapshot(getFilesDir(), BuildConfig.VERSION_NAME,
+                        BuildConfig.VERSION_CODE, android.os.Build.VERSION.SDK_INT,
+                        BuildConfig.HAS_BUNDLED_MODEL, includeText);
+                runOnUiThread(() -> chooseReportLocation(snapshot, includeText));
+            } catch (IOException | RuntimeException failure) {
+                runOnUiThread(this::reportPreparationFailed);
+            }
+        })) reportPreparationFailed();
+    }
+
+    private void reportPreparationFailed() {
+        if (!canUpdateTranscriptUi()) return;
+        pendingReport.bytes = null;
+        exportReport.setEnabled(true);
+        snackbar(getString(R.string.diagnostic_log_export_error));
+    }
+
+    private void chooseReportLocation(byte[] snapshot, boolean includeText) {
+        if (!canUpdateTranscriptUi()) return;
+        if (!canPresentActiveDiagnosticUi() || !"privacy".equals(homeDestination)) {
+            exportReport.setEnabled(true);
+            return;
+        }
+        String timestamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date());
+        String prefix = includeText ? "ostt-report-with-text-" : "ostt-report-";
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("text/plain")
+                .putExtra(Intent.EXTRA_TITLE, prefix + timestamp + ".txt");
+        pendingReport.bytes = snapshot;
+        try {
+            startActivityForResult(intent, REQ_SAVE_DIAGNOSTICS);
+        } catch (RuntimeException failure) {
+            reportPreparationFailed();
+        }
+    }
+
+    private void writeDiagnosticExport(Uri destination, byte[] snapshot) {
         diagnosticIo.execute(() -> {
             try {
-                byte[] snapshot = DiagnosticLog.snapshot(getFilesDir());
-                if (snapshot.length == 0) {
-                    postDiagnosticMessage(R.string.diagnostic_log_empty);
-                    return;
-                }
-                try (OutputStream output = getContentResolver()
-                        .openOutputStream(destination, "wt")) {
-                    if (output == null) throw new IOException("No output stream");
+                try (OutputStream output = getContentResolver().openOutputStream(destination, "wt")) {
+                    if (output == null) throw new IOException("Cannot open report destination");
                     output.write(snapshot);
                 }
                 postDiagnosticMessage(R.string.diagnostic_log_saved);
-            } catch (IOException | RuntimeException exception) {
+            } catch (IOException | RuntimeException failure) {
                 postDiagnosticMessage(R.string.diagnostic_log_export_error);
             }
         });
-    }
-
-    private void shareDiagnosticLog() {
-        diagnosticIo.execute(() -> {
-            try {
-                byte[] snapshot = DiagnosticLog.snapshot(getFilesDir());
-                if (snapshot.length == 0) {
-                    postDiagnosticMessage(R.string.diagnostic_log_empty);
-                    return;
-                }
-                File directory = new File(getCacheDir(), "diagnostics");
-                if (!directory.isDirectory() && !directory.mkdirs()) {
-                    throw new IOException("Could not create diagnostics cache");
-                }
-                pruneSharedDiagnosticFiles(directory);
-                // A unique immutable snapshot prevents a later share from
-                // changing the bytes behind an earlier recipient's grant.
-                File export = new File(directory,
-                        "ostt-diagnostics-share-" + System.currentTimeMillis() + "-"
-                                + System.nanoTime() + ".txt");
-                try (OutputStream output = new FileOutputStream(export, false)) {
-                    output.write(snapshot);
-                }
-                if (!export.setReadOnly()) {
-                    throw new IOException("Could not protect diagnostics snapshot");
-                }
-                Uri uri = FileProvider.getUriForFile(
-                        this, getPackageName() + ".fileprovider", export);
-                Intent send = new Intent(Intent.ACTION_SEND)
-                        .setType("text/plain")
-                        .putExtra(Intent.EXTRA_STREAM, uri);
-                send.setClipData(ClipData.newUri(getContentResolver(), export.getName(), uri));
-                send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                runOnUiThread(() -> {
-                    if (!canPresentDiagnosticUi()) return;
-                    try {
-                        startActivity(Intent.createChooser(send,
-                                getString(R.string.diagnostic_log_share_chooser)));
-                    } catch (ActivityNotFoundException exception) {
-                        snackbar(getString(R.string.diagnostic_log_export_error));
-                    }
-                });
-            } catch (IOException | RuntimeException exception) {
-                postDiagnosticMessage(R.string.diagnostic_log_export_error);
-            }
-        });
-    }
-
-    private static void pruneSharedDiagnosticFiles(File directory) {
-        File[] files = directory.listFiles((parent, name) ->
-                name.startsWith("ostt-diagnostics-share-") && name.endsWith(".txt"));
-        if (files == null || files.length < MAX_SHARED_DIAGNOSTIC_FILES) return;
-        java.util.Arrays.sort(files,
-                java.util.Comparator.comparingLong(File::lastModified));
-        int remove = files.length - MAX_SHARED_DIAGNOSTIC_FILES + 1;
-        for (int index = 0; index < remove; index++) {
-            // Cache cleanup is best effort; a failed delete cannot expose data
-            // or prevent the fresh explicit share.
-            files[index].delete();
-        }
     }
 
     private boolean canPresentDiagnosticUi() {
@@ -786,12 +1083,6 @@ public class MainActivity extends AppCompatActivity {
         runOnUiThread(() -> {
             if (canPresentDiagnosticUi()) snackbar(getString(message));
         });
-    }
-
-    private static String diagnosticExportFileName() {
-        String timestamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
-                .format(new Date());
-        return "ostt-diagnostics-" + timestamp + ".txt";
     }
 
     /**
@@ -892,7 +1183,9 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
-    private void handleMicrophoneAction() {
+    private void handleMicrophoneAction() { handleMicrophoneAction(false); }
+
+    private void handleMicrophoneAction(boolean startWhenGranted) {
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
                 == PackageManager.PERMISSION_GRANTED) return;
         File requested = new File(getFilesDir(), "mic_permission_requested");
@@ -904,6 +1197,7 @@ public class MainActivity extends AppCompatActivity {
             startActivity(settings);
             return;
         }
+        dictateAfterPermission = startWhenGranted;
         micRequestedThisSession = true;
         persistMicrophoneRequested();
         requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, PERM_REQ_CODE);
@@ -925,7 +1219,11 @@ public class MainActivity extends AppCompatActivity {
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == PERM_REQ_CODE) {
+            boolean requested = dictateAfterPermission;
+            dictateAfterPermission = false;
             updateVoiceInputStatus();
+            if (requested && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED
+                    && "home".equals(homeDestination)) dictate();
         }
     }
 
@@ -938,6 +1236,9 @@ public class MainActivity extends AppCompatActivity {
      * current model settings (language hint, translate).
      */
     private void runBenchmark() {
+        if (benchmarkRunning || !modelReady()) return;
+        benchmarkModel = ModelDownloadService.currentActivation();
+        benchmarkRunning = true;
         benchButton.setEnabled(false);
         benchResultText.setVisibility(View.VISIBLE);
         benchResultText.setText(R.string.bench_running);
@@ -948,20 +1249,29 @@ public class MainActivity extends AppCompatActivity {
                 samples = BenchmarkClip.read(this);
             } catch (IOException e) {
                 Log.e(TAG, "Failed to read benchmark clip", e);
-                runOnUiThread(() -> {
-                    benchResultText.setText(getString(R.string.bench_error, e.getMessage()));
-                    benchButton.setEnabled(true);
-                });
+                onBenchmarkResult(0, 0, e.toString());
                 return;
             }
             benchmarkNative(this, samples, samples.length);
         }, "benchmark-load").start();
     }
 
+    private boolean modelReady() {
+        ModelDownloadService.Activation active = ModelDownloadService.currentActivation();
+        return homeAvailable && active != null && active.status != null && active.status.startsWith("Ready")
+                && nativeLoadStatus.startsWith("Ready");
+    }
+
     // Called from Rust when the benchmark run finishes.
     public void onBenchmarkResult(float audioSecs, float computeSecs, String error) {
         runOnUiThread(() -> {
-            benchButton.setEnabled(true);
+            if (isFinishing() || isDestroyed()) return;
+            benchmarkRunning = false;
+            benchButton.setEnabled(modelReady());
+            if (!modelReady() || benchmarkModel != ModelDownloadService.currentActivation()) {
+                benchResultText.setVisibility(View.GONE);
+                return;
+            }
             benchResultText.setVisibility(View.VISIBLE);
             if (error != null && !error.isEmpty()) {
                 benchResultText.setText(getString(R.string.bench_error, error));
@@ -978,26 +1288,38 @@ public class MainActivity extends AppCompatActivity {
     // Called from Rust
     public void onStatusUpdate(String status) {
         runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
             nativeLoadStatus = status == null ? "" : status;
             statusText.setText(nativeLoadStatus);
-            updateHomeModelSummary();
             updateVoiceInputStatus();
             // "Ready" may carry a suffix, e.g. "Ready (this model can't translate)".
-            if (nativeLoadStatus.startsWith("Ready")) {
-                startSubsButton.setEnabled(true);
-                benchButton.setEnabled(true);
+            boolean ready = modelReady();
+            if (!ready || benchmarkModel != ModelDownloadService.currentActivation()) {
+                benchResultText.setVisibility(View.GONE);
             }
+            startSubsButton.setEnabled(ready);
+            benchButton.setEnabled(ready && !benchmarkRunning);
         });
     }
 
     @Override
     protected void onDestroy() {
+        if (resultDialog != null) {
+            resultDialog.setOnDismissListener(null);
+            resultDialog.dismiss();
+            resultDialog = null;
+        }
+        diagnosticUiDestroyed = true;
+        transcriptRefreshAllowed = false;
+        transcriptChangeInFlight = false;
+        stopTranscriptDiagnosticsRefresh();
+        dismissTranscriptDiagnosticsDialog();
         if (troubleshootingControls != null) troubleshootingControls.destroy();
         diagnosticIo.shutdown();
         super.onDestroy();
     }
 
-    private native void initNative(MainActivity activity);
+    private native void initNative(ModelDownloadService.Activation activation);
 
     private native void benchmarkNative(MainActivity activity, float[] samples, int length);
 

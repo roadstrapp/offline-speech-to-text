@@ -166,3 +166,18 @@ fn vocabulary_lists_own_words_then_new_request_words() {
     let thousand: Vec<String> = (0..1000).map(|index| format!("name{index}")).collect();
     assert_eq!(custom_terms::compile_vocabulary(Some(&own), &thousand).len(), 1002);
 }
+
+#[test]
+fn granite_vocabulary_keeps_own_words_and_small_requests_but_skips_bulk_caller_lists() {
+    let own = vec!["White Noise".to_string(), "Marmot".to_string()];
+    assert_eq!(
+        custom_terms::compile_granite_vocabulary(Some(&own), &request(&["Zapstore", "marmot", "Amber"])),
+        ["White Noise", "Marmot", "Zapstore", "Amber"]
+    );
+    let bulk: Vec<String> = (0..200).map(|index| format!("callerword{index}")).collect();
+    assert_eq!(
+        custom_terms::compile_granite_vocabulary(Some(&own), &bulk),
+        ["White Noise", "Marmot"]
+    );
+    assert!(custom_terms::compile_granite_vocabulary(None, &bulk).is_empty());
+}

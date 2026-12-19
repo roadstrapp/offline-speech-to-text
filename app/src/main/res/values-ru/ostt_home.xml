@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ostt_models">Модели</string>
+    <string name="ostt_private">На устройстве</string>
+    <string name="ostt_title">Настройка диктовки</string>
+    <string name="ostt_intro">Скачайте модель распознавания речи один раз. Ваш голос останется на устройстве.</string>
+    <string name="ostt_suggestion">Рекомендуемая модель · %1$s</string>
+    <string name="ostt_generic">Рекомендуется для этого телефона</string>
+    <string name="ostt_no_match">Выберите совместимую модель</string>
+    <string name="ostt_no_match_body">Проверьте свободное место, языки и настройки перевода или импортируйте модель.</string>
+    <string name="ostt_granite">Подходит для коротких сообщений. Сверяет сохранённые фразы с аудио в автоматическом режиме или при выборе английского.</string>
+    <string name="ostt_download_size">Скачать · %1$s</string>
+    <string name="ostt_compare">Сравнить модели</string>
+    <string name="ostt_more">Все модели и импорт</string>
+    <string name="ostt_language_options">Выбрать язык</string>
+    <plurals name="ostt_language_count">
+        <item quantity="one">%d язык</item>
+        <item quantity="few">%d языка</item>
+        <item quantity="many">%d языков</item>
+        <item quantity="other">%d языка</item>
+    </plurals>
+    <string name="ostt_dictate">Нажмите для диктовки</string>
+    <string name="ostt_dictated">Результат распознавания</string>
+    <string name="ostt_done">Готово</string>
+    <string name="ostt_active_model">%1$s · %2$s</string>
+    <string name="ostt_auto">Авто</string>
+    <string name="ostt_tools">Инструменты</string>
+    <string name="ostt_keyboard_detail">Диктовка в других приложениях</string>
+    <string name="ostt_file">Расшифровать файл</string>
+    <string name="ostt_file_detail">Аудиозаписи и голосовые заметки</string>
+    <string name="ostt_subtitle_detail">Субтитры для звука с телефона</string>
+    <string name="ostt_dictation">Диктовка</string>
+    <string name="ostt_input">Голосовой ввод</string>
+    <string name="ostt_input_help">Выберите OSTT в Android</string>
+    <string name="ostt_keyboard_settings">Раскладка и вставка текста</string>
+    <string name="ostt_recording_detail">Микрофон и распознавание пауз</string>
+    <string name="ostt_language">Языки</string>
+    <string name="ostt_app">Приложение</string>
+    <string name="ostt_advanced_detail">Тесты скорости и просмотр исправлений</string>
+    <string name="ostt_advanced_basic">Тесты скорости и ранняя обработка</string>
+    <string name="ostt_about">О приложении OSTT</string>
+    <string name="ostt_subtitle_settings">Настройки субтитров</string>
+    <string name="ostt_permission_hint">Нажмите, чтобы разрешить доступ к микрофону</string>
+    <string name="ostt_mic_settings">Открыть настройки микрофона</string>
+    <string name="ostt_picker_unavailable">Нет приложения для выбора аудиофайлов</string>
+    <string name="ostt_show_download">Показать загрузку</string>
+    <string name="ostt_retry_model">Проверить модель</string>
+    <string name="ostt_change_language">Изменить язык</string>
+    <string name="ostt_copy_failed">Не удалось скопировать. Выделите часть текста и попробуйте ещё раз.</string>
+    <string name="ostt_dictation_busy">Сначала завершите текущую диктовку.</string>
+</resources>

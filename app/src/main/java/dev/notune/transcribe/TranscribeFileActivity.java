@@ -31,6 +31,7 @@ import java.util.ArrayList;
  */
 public class TranscribeFileActivity extends AppCompatActivity {
 
+    static final String FROM_HOME = "dev.notune.transcribe.FROM_HOME";
     private static final String TAG = "OfflineVoiceInput";
 
     static {
@@ -83,8 +84,7 @@ public class TranscribeFileActivity extends AppCompatActivity {
         findViewById(R.id.btn_copy).setOnClickListener(v -> {
             String text = resultText.getText().toString();
             if (!text.isEmpty()) {
-                copyToClipboard(text);
-                Toast.makeText(this, R.string.file_copied, Toast.LENGTH_SHORT).show();
+                copyToClipboard(text, R.string.file_copied);
             }
         });
         findViewById(R.id.btn_share).setOnClickListener(v -> shareText());
@@ -132,6 +132,9 @@ public class TranscribeFileActivity extends AppCompatActivity {
         super.onNewIntent(intent);
         // Another file was shared while this screen is open (singleTask):
         // start over with it instead of silently ignoring it.
+        // Invalidate queued callbacks before the replacement can change the
+        // clipboard policy. recreate() does not synchronously call onDestroy().
+        cancelled = true;
         setIntent(intent);
         recreate();
     }
@@ -346,9 +349,10 @@ public class TranscribeFileActivity extends AppCompatActivity {
 
             resultText.setText(text);
 
-            // Auto-copy to clipboard
-            copyToClipboard(text);
-            Toast.makeText(this, R.string.file_copied_auto, Toast.LENGTH_LONG).show();
+            // Keep the established share/open behavior. Home leaves copying to the user.
+            if (!getIntent().getBooleanExtra(FROM_HOME, false)) {
+                copyToClipboard(text, R.string.file_copied_auto);
+            }
         });
     }
 
@@ -390,10 +394,15 @@ public class TranscribeFileActivity extends AppCompatActivity {
         for (View action : actions) action.setVisibility(View.VISIBLE);
     }
 
-    private void copyToClipboard(String text) {
-        ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-        ClipData clip = ClipData.newPlainText("Transcription", text);
-        clipboard.setPrimaryClip(clip);
+    private void copyToClipboard(String text, int success) {
+        try {
+            ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (clipboard == null) throw new IllegalStateException("No clipboard");
+            clipboard.setPrimaryClip(ClipData.newPlainText("Transcription", text));
+            Toast.makeText(this, success, Toast.LENGTH_SHORT).show();
+        } catch (RuntimeException unavailable) {
+            Toast.makeText(this, R.string.ostt_copy_failed, Toast.LENGTH_LONG).show();
+        }
     }
 
     /** Explicit user action: hands the transcript to the app the user picks. */
