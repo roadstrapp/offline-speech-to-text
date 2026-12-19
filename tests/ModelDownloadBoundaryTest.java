@@ -29,9 +29,73 @@ public final class ModelDownloadBoundaryTest {
         ignoredRangeAndMismatchedValidatorRestartFromZero();
         truncatedAndOversizedBodiesNeverActivate();
         midStreamCancellationDiscardsStaging();
+        interruptionPreservesValidatedStagingForExplicitResume();
         concurrentOwnershipFailsWithoutTouchingStaging();
         conflictingDestinationIsRecoverableAndAtomicActivationSucceeds();
         staleStagingIsSweptButFreshResumeStateSurvives();
+        blossomArchiveInstallsOnlyAsAuxiliaryDownload();
+    }
+
+    private static void blossomArchiveInstallsOnlyAsAuxiliaryDownload() throws Exception {
+        for (String host : new String[] {"media.primal.net", "r2a.primal.net"}) {
+            verifyBlossomArchiveRedirect(host);
+        }
+        Result result = run(Files.createTempDirectory("ostt-archive-speech-test"), archive(APPROVED, false),
+                new ScriptedConnections().add(200, APPROVED, headers("ETag", "v1")),
+                new AtomicBoolean());
+        assertTrue(result.failure != null && result.complete == null,
+                "a speech model descriptor cannot install an archive");
+
+        for (String host : new String[] {"https://primal.net/x", "https://evil.primal.net/x",
+                "https://blossom.primal.net.evil.example/x", "http://blossom.primal.net/x",
+                "https://media.primal.net.example/x", "http://media.primal.net/x"}) {
+            boolean rejected = false;
+            try {
+                ModelDownloadTask.requireAllowedHttps(new URL(host));
+            } catch (IOException expected) {
+                rejected = true;
+            }
+            assertTrue(rejected, "only approved HTTPS hosts are trusted: " + host);
+        }
+        assertTrue(ModelInstaller.isSafeArchiveName("pack.zip")
+                        && !ModelInstaller.isSafeArchiveName("../pack.zip")
+                        && !ModelInstaller.isSafeModelName("pack.zip"),
+                "archive names are separate from speech model names");
+    }
+
+
+    private static void verifyBlossomArchiveRedirect(String mediaHost) throws Exception {
+        String sha = sha256(APPROVED);
+        Path files = Files.createTempDirectory("ostt-blossom-archive-test");
+        ScriptedConnections connections = new ScriptedConnections()
+                .add(302, new byte[0], headers("Location",
+                        "https://" + mediaHost + "/uploads2/x/" + sha))
+                .add(200, APPROVED, headers("ETag", "v1"));
+        Result result = run(files, archive(APPROVED, true), connections, new AtomicBoolean());
+        assertEquals(null, result.failure, "a pinned Blossom archive downloads");
+        assertEquals("pack.zip", result.complete, "the archive installs under its pinned name");
+        assertFileBytes(files.resolve("aux-models/pack.zip"), APPROVED,
+                "the archive lands in auxiliary storage, never with speech models");
+        assertFalse(Files.exists(files.resolve("models/pack.zip")),
+                "speech model storage stays free of archives");
+        assertFalse(Files.exists(files.resolve("active_model")),
+                "an auxiliary archive never becomes the active speech model");
+        VerifiedModelProvenance.forget(files.toFile(), "pack.zip");
+        assertFalse(Files.exists(files.resolve("model_provenance/pack.zip.verified")),
+                "archive provenance markers can be removed");
+
+    }
+
+    private static ModelDescriptor archive(byte[] bytes, boolean auxiliary) throws Exception {
+        String sha = sha256(bytes);
+        return new ModelDescriptor("test-pack", "Test pack", "test", "test",
+                "pack.zip", bytes.length, sha, "https://blossom.primal.net/" + sha + ".zip",
+                "https://example.invalid/source", "test-license",
+                "https://example.invalid/license", Collections.singleton("arm64-v8a"),
+                false, false, Collections.singleton("en"),
+                ModelDescriptor.Capability.UNSUPPORTED, ModelDescriptor.Capability.UNSUPPORTED,
+                ModelDescriptor.Capability.UNSUPPORTED, ModelDescriptor.Capability.UNSUPPORTED,
+                1, 1, ModelDescriptor.Provenance.EXACT_PINNED, auxiliary);
     }
 
     private static void disallowedRedirectAndRedirectLimitFailClosed() throws Exception {
@@ -130,6 +194,29 @@ public final class ModelDownloadBoundaryTest {
                 "mid-stream cancellation discards staged bytes");
         assertFalse(Files.exists(files.resolve("models/.downloads/test-model.validator")),
                 "mid-stream cancellation discards validator state");
+    }
+
+    private static void interruptionPreservesValidatedStagingForExplicitResume() throws Exception {
+        String prefix = new String(APPROVED, StandardCharsets.UTF_8).substring(0, 9);
+        byte[] tail = java.util.Arrays.copyOfRange(APPROVED, prefix.length(), APPROVED.length);
+        Path files = staged("ostt-background-interrupt-test", prefix, "stable-tag");
+        Map<String, String> range = headers("Content-Range", "bytes " + prefix.length() + "-"
+                + (APPROVED.length - 1) + "/" + APPROVED.length, "ETag", "stable-tag");
+        ModelDownloadTask.Handle handle = new ModelDownloadTask.Handle(new AtomicBoolean());
+        Result interrupted = new Result();
+        ModelDownloadTask.runForTest(files.toFile(), descriptor(APPROVED), interrupted, handle,
+                new ScriptedConnections().add(206, tail, range, handle::interrupt));
+        assertEquals("Download interrupted. Tap Download to resume.", interrupted.failure,
+                "OS interruption gives a retryable terminal state without treating it as user cancellation");
+        assertFileBytes(files.resolve("models/.downloads/test-model.part"),
+                prefix.getBytes(StandardCharsets.UTF_8), "interruption retains resumable prefix");
+        assertEquals("stable-tag", Files.readString(files.resolve("models/.downloads/test-model.validator")),
+                "interruption retains resume validator");
+        Result resumed = run(files, descriptor(APPROVED), new ScriptedConnections().add(206, tail, range),
+                new AtomicBoolean());
+        assertEquals("verified.gguf", resumed.complete, "explicit retry resumes and installs");
+        assertFileBytes(files.resolve("models/verified.gguf"), APPROVED,
+                "resumed installation still verifies the complete pinned artifact");
     }
 
     private static void concurrentOwnershipFailsWithoutTouchingStaging() throws Exception {

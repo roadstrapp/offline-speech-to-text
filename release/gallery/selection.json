@@ -1,29 +1,35 @@
 {
-  "release": "0.29.0",
+  "release": "0.37.1",
   "images": [
+    {
+      "screen": "home-ready",
+      "image": "images/granite-home.png",
+      "caption": "Tap the microphone to dictate on your device.",
+      "sha256": "5b9ab80f8e820edff05603616b95e78c6500d8a463fe666e3dd2dc8fec976a32"
+    },
     {
       "screen": "installed-models",
       "image": "images/granite-installed-models.png",
-      "caption": "Switch between installed speech models.",
-      "sha256": "862da0cf9b6b970fcc1e9eb6400e0b8badaca8f17ab57df8aee471966ebe7cdb"
-    },
-    {
-      "screen": "dictionary-words",
-      "image": "images/preferred-words.png",
-      "caption": "Save preferred spellings as you edit.",
-      "sha256": "8881444b2e0def889f352cc55453b98be941f4f05e1835cdffedaf395c52aadd"
+      "caption": "Compare speech models before downloading.",
+      "sha256": "2eab993b25fc06205de96e7bdecb362a4d8f1e9b9eaa245c2443307ee6f44aa7"
     },
     {
       "screen": "personal-corrections",
       "image": "images/corrections-list.png",
-      "caption": "Group recurring mishearings under one correct spelling.",
-      "sha256": "a98b9715cdb65f9ae7eb4fda8658105abf9a12ff1a8995fa584582cebf0e3c17"
+      "caption": "Save several mishearings under one correction.",
+      "sha256": "295945b31b43da97e3d9a6e564e9d5a59bce0e147fba520a339eef84535c3bad"
     },
     {
-      "screen": "personal-correction-editor",
-      "image": "images/correction-editor.png",
-      "caption": "Put each mishearing on its own line.",
-      "sha256": "f14e191c8b99b1c6b96b0d8df030018d94a12fc610937eed5d16188d98387237"
+      "screen": "settings",
+      "image": "images/settings.png",
+      "caption": "Find dictation tools and app settings in separate groups.",
+      "sha256": "04943d32370dfbb1400047369f0537c79aa1fb6971bd5c68400ce8806f871b50"
+    },
+    {
+      "screen": "diagnostics",
+      "image": "images/diagnostics.png",
+      "caption": "Export one report with or without captured transcript text.",
+      "sha256": "31d24592a376e667c1b15b101cc8c297fb81e8b58a2f7d95413d333202c980f4"
     }
   ]
 }

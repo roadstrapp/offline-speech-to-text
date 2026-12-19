@@ -13,8 +13,8 @@
     <string name="models_in_use">In use</string>
     <string name="models_imported_short">Imported</string>
     <string name="models_use_model">Use model</string>
-    <string name="models_cancel_leave_title">Cancel download?</string>
-    <string name="models_cancel_leave_body">Leaving now cancels the download. Stay here to let it finish.</string>
+    <string name="models_download_notification_channel">Model downloads</string>
+    <string name="models_download_background_start_failed">Unable to start a background download. Tap Download to retry.</string>
     <string name="models_stay">Stay</string>
     <string name="models_cancel_and_leave">Cancel and leave</string>
     <string name="models_import_leave_body">An import is in progress. Stay here until it finishes.</string>

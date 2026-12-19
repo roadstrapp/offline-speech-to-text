@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_voice_title">Spracheingabe einrichten</string>
+    <string name="home_tab">Start</string>
+    <string name="dictionary_tab">Wörterbuch</string>
+    <string name="home_settings_title">Einstellungen</string>
+    <string name="home_model_short">Sprachmodell</string>
+    <string name="home_model_language">Modell und Sprache</string>
+    <string name="home_recording_title">Aufnahme und Pausen</string>
+    <string name="home_subtitles_short">Live-Untertitel</string>
+    <string name="home_privacy_title">Diagnose</string>
+    <string name="home_advanced_title">Erweitert</string>
+    <string name="home_about_title">Info und Hilfe</string>
+    <string name="home_diagnostics_info">Was wird protokolliert?</string>
+    <string name="home_predecode_info">Über die frühzeitige Verarbeitung</string>
+    <string name="home_back">Zurück</string>
+    <string name="home_on_device_model">%1$s · Auf dem Gerät</string>
+    <string name="home_choose_model">Wähle zuerst ein Modell</string>
+    <string name="home_model_get">Sprachmodell installieren</string>
+    <string name="home_model_change">Sprachmodell wechseln</string>
+    <string name="home_model_loading">Sprachmodell wird vorbereitet…</string>
+    <string name="home_model_attention">Sprachmodell prüfen</string>
+    <string name="home_microphone_allowed">Mikrofonzugriff erlaubt</string>
+    <string name="voice_status_not_requested">Erlaube zuerst den Mikrofonzugriff</string>
+    <string name="voice_status_denied">Mikrofonzugriff verweigert</string>
+    <string name="voice_status_denied_permanently">Mikrofon in den Android-Einstellungen blockiert</string>
+    <string name="about_version">Version %1$s (%2$d) · Quellcode MIT · Granite Speech 5 Apache 2.0 · Parakeet v3 CC BY 4.0</string>
+    <string name="btn_voice_try_again">Mikrofonzugriff erneut anfragen</string>
+    <string name="btn_open_app_settings">App-Einstellungen öffnen</string>
+    <string name="btn_foreground_record">Appübergreifend aufnehmen</string>
+    <string name="ime_status_disabled">Deaktiviert. Aktiviere sie in den Android-Einstellungen.</string>
+    <string name="ime_status_enabled">Aktiviert. Wähle sie in der Tastaturliste aus.</string>
+    <string name="ime_status_selected">Aktiviert und ausgewählt.</string>
+    <string name="btn_ime_enable">Sprachtastatur aktivieren</string>
+    <string name="btn_ime_choose">Sprachtastatur auswählen</string>
+    <string name="btn_ime_switch">Tastatur wechseln</string>
+    <string name="ime_recovery_open_button">Gespeicherte Transkription öffnen</string>
+</resources>

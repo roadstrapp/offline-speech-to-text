@@ -15,16 +15,47 @@ pub const OWNER_IME: u8 = 1;
 pub const OWNER_ACTIVITY: u8 = 2;
 pub const OWNER_FOREGROUND: u8 = 3;
 pub const OWNER_RECOGNITION_SERVICE: u8 = 4;
+const OWNER_MODEL_INVALIDATION: u8 = 5;
 static SESSION_OWNER: AtomicU8 = AtomicU8::new(0);
 
 pub fn claim_session_owner(owner: u8) -> bool {
-    SESSION_OWNER
-        .compare_exchange(0, owner, Ordering::SeqCst, Ordering::SeqCst)
-        .is_ok()
+    claim_with_model_refresh(owner, || {
+        owner == OWNER_MODEL_INVALIDATION || crate::models::allow_capture_with_pending_download()
+    })
+}
+
+fn claim_with_model_refresh(owner: u8, refresh: impl FnOnce() -> bool) -> bool {
+    if SESSION_OWNER.compare_exchange(0, owner, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        return false;
+    }
+    // Do not let a new session pin a previous model while invalidation
+    // is blocked by an in-flight load. Independent live playback subtitles
+    // may intentionally defer the switch without blocking microphone use.
+    // Existing sessions never enter this path.
+    if !refresh() {
+        let _ = SESSION_OWNER.compare_exchange(owner, 0, Ordering::SeqCst, Ordering::SeqCst);
+        return false;
+    }
+    true
 }
 
 pub fn release_session_owner(owner: u8) {
+    if owner != OWNER_MODEL_INVALIDATION && SESSION_OWNER.load(Ordering::SeqCst) == owner {
+        // The previous capture has ended; invalidate before anybody can
+        // start another one, even if the warmup thread has not woken yet.
+        crate::models::try_apply_pending_download();
+    }
     let _ = SESSION_OWNER.compare_exchange(owner, 0, Ordering::SeqCst, Ordering::SeqCst);
+}
+
+/// A brief reservation only around invalidation, never around model loading.
+pub(crate) fn with_idle_capture(action: impl FnOnce() -> bool) -> bool {
+    if !claim_session_owner(OWNER_MODEL_INVALIDATION) {
+        return false;
+    }
+    let ready = action();
+    release_session_owner(OWNER_MODEL_INVALIDATION);
+    ready
 }
 
 // --- Optional auto-stop endpointing (same level heuristics as recog_service) --
@@ -57,6 +88,7 @@ struct Endpointing {
 }
 
 pub struct VoiceSessionState {
+    capture_ended: bool,
     pub stream: Option<SendStream>,
     audio_buffer: Arc<Mutex<CaptureBuffer>>,
     pub jvm: Arc<jni::JavaVM>,
@@ -122,6 +154,7 @@ pub fn init_session(env: JNIEnv, target: JObject, owner: u8) -> VoiceSessionStat
     let target_ref = env.new_global_ref(&target).expect("Failed to ref target");
 
     let state = VoiceSessionState {
+        capture_ended: false,
         stream: None,
         audio_buffer: Arc::new(Mutex::new(CaptureBuffer::default())),
         jvm: vm_arc.clone(),
@@ -184,6 +217,7 @@ fn start_recording_impl(
     trailing_pause_ms: u64,
     gate: Option<(i64, i64)>,
 ) -> i32 {
+    state.capture_ended = false;
     if start_is_cancelled(&mut env, state, gate) {
         return 1;
     }
@@ -653,7 +687,18 @@ pub fn transcribe_recording(mut env: JNIEnv, state: &mut VoiceSessionState) {
     });
 }
 
+// A backgrounded panel can outlive a failed or empty transcription. Keep
+// its reservation through initialization, capture and actual result delivery.
+pub fn panel_finished(state: &VoiceSessionState) -> bool {
+    state.capture_ended
+        && state.stream.is_none()
+        && !state.session_active.load(Ordering::SeqCst)
+        && !state.owns_session.load(Ordering::SeqCst)
+        && !state.inference_running.load(Ordering::SeqCst)
+}
+
 pub fn stop_recording(env: JNIEnv, state: &mut VoiceSessionState) {
+    state.capture_ended = true;
     end_recording_capture(state);
     transcribe_recording(env, state);
 }
@@ -735,6 +780,22 @@ mod tests {
         )));
         assert!(has_two_seconds_of_digital_zero(Duration::from_secs(2)));
         assert!(has_two_seconds_of_digital_zero(Duration::from_secs(3)));
+    }
+
+    #[test]
+    fn pending_model_refresh_cannot_interrupt_existing_capture_or_admit_stale_next_capture() {
+        let _guard = OWNER_TEST_LOCK.lock().unwrap();
+        const OLD_CAPTURE: u8 = 250;
+        const NEXT_CAPTURE: u8 = 251;
+        assert!(claim_with_model_refresh(OLD_CAPTURE, || true));
+        assert!(!claim_with_model_refresh(NEXT_CAPTURE, || {
+            panic!("must not try to invalidate during the existing capture")
+        }));
+        release_session_owner(OLD_CAPTURE);
+        assert!(!claim_with_model_refresh(NEXT_CAPTURE, || false));
+        assert_eq!(SESSION_OWNER.load(Ordering::SeqCst), 0);
+        assert!(claim_with_model_refresh(NEXT_CAPTURE, || true));
+        release_session_owner(NEXT_CAPTURE);
     }
 
     #[test]

@@ -1,0 +1,1 @@
+Fixed unexpected capitalization and spelling changes caused by large vocabulary lists sent by other apps. Personal dictionary entries and explicit corrections still take priority.

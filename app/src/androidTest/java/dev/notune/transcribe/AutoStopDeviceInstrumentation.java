@@ -57,6 +57,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
     private boolean fileAdmission;
     private boolean imeContinuity;
     private boolean soundAlikeProbe;
+    private boolean cleanupPreview;
     private boolean preferredTermsTiming;
     private int fileApiMinutes;
     private int callerAudioMinutes;
@@ -66,6 +67,9 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
     private boolean lengthSweep;
     private boolean callerAudioLateStart;
     private boolean biasingWords;
+    private boolean checkOrdinaryCase;
+    private boolean transcriptDiagnostics;
+    private boolean transcriptDiagnosticsUi;
     private static final class InjectedFixtureFailure extends Exception {}
 
     @Override
@@ -90,6 +94,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         fileApi = arguments != null && "true".equals(arguments.getString("file_api"));
         fileAdmission = arguments != null && "true".equals(arguments.getString("file_admission"));
         imeContinuity = arguments != null && "true".equals(arguments.getString("ime_continuity"));
+        cleanupPreview = arguments != null && "true".equals(arguments.getString("cleanup_preview"));
         soundAlikeProbe = arguments != null && "true".equals(arguments.getString("sound_alike_probe"));
         preferredTermsTiming = arguments != null && "true".equals(arguments.getString("preferred_terms_timing"));
         fileApiMinutes = 25;
@@ -111,11 +116,15 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         lengthSweep = arguments != null && "true".equals(arguments.getString("length_sweep"));
         callerAudioLateStart = arguments != null && "true".equals(arguments.getString("caller_audio_late_start"));
         biasingWords = arguments != null && "true".equals(arguments.getString("biasing_words"));
+        checkOrdinaryCase = arguments != null && "true".equals(arguments.getString("check_ordinary_case"));
+        transcriptDiagnostics = arguments != null && "true".equals(arguments.getString("transcript_diagnostics"));
+        transcriptDiagnosticsUi = arguments != null && "true".equals(arguments.getString("transcript_diagnostics_ui"));
         start();
     }
 
     @Override
     public void onStart() {
+        if (cleanupPreview) { CleanupPreviewDeviceTest.run(this); return; }
         if (soundAlikeProbe) { SoundAlikeDeviceTest.runProbe(this); return; }
         if (preferredTermsTiming) { SoundAlikeDeviceTest.runTiming(this); return; }
         if (imeContinuity) {
@@ -147,7 +156,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         }
         if (biasingWords) {
             Bundle result = new Bundle(); int code = Activity.RESULT_OK;
-            try { CallerAudioProviderDeviceTest.runBiasingWords(this); result.putBoolean("biasing_words", true); }
+            try { CallerAudioProviderDeviceTest.runBiasingWords(this, checkOrdinaryCase); result.putBoolean("biasing_words", true); }
             catch (Throwable error) { code = Activity.RESULT_CANCELED; result.putString("failure", error.toString()); }
             finish(code, result); return;
         }
@@ -159,6 +168,37 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             } catch (Throwable error) {
                 code = Activity.RESULT_CANCELED;
                 result.putString("failure", error.toString());
+            }
+            finish(code, result); return;
+        }
+        if (transcriptDiagnostics || transcriptDiagnosticsUi) {
+            Bundle result = new Bundle(); int code = Activity.RESULT_OK;
+            try {
+                if (transcriptDiagnostics) CallerAudioProviderDeviceTest.runTranscriptDiagnostics(this);
+                else testTranscriptDiagnosticsUi();
+                result.putBoolean(transcriptDiagnostics ? "transcript_diagnostics" : "transcript_diagnostics_ui", true);
+            } catch (Throwable error) {
+                code = Activity.RESULT_CANCELED;
+                String msg = error instanceof AssertionError ? error.getMessage() : null;
+                result.putString("failure", msg != null && msg.startsWith("td_") ? msg : error.getClass().getSimpleName());
+                if (transcriptDiagnosticsUi) {
+                    // The fixture uses only synthetic content. Never return exception messages or
+                    // runtime arguments; retain test source locations even for wrapped failures.
+                    StringBuilder location = new StringBuilder();
+                    Throwable failure = error;
+                    for (int depth = 0; depth < 4 && failure != null; depth++, failure = failure.getCause()) {
+                        if (depth != 0) location.append(" <- ");
+                        location.append(failure.getClass().getSimpleName());
+                        int frames = 0;
+                        for (StackTraceElement frame : failure.getStackTrace()) {
+                            if (frame.getClassName().startsWith("dev.notune.transcribe.") && frames++ < 4) {
+                                location.append(' ').append(frame.getClassName()).append('.')
+                                        .append(frame.getMethodName()).append(':').append(frame.getLineNumber());
+                            }
+                        }
+                    }
+                    result.putString("failure_location", location.toString());
+                }
             }
             finish(code, result); return;
         }
@@ -592,6 +632,256 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         }
     }
 
+    private void testTranscriptDiagnosticsUi() throws Exception {
+        File dir = getTargetContext().getFilesDir();
+        if (!getTargetContext().getPackageName().equals("app.offlinespeechtotext.validation")
+                || TranscriptDiagnostics.captureToken(dir) != null
+                || TranscriptDiagnostics.snapshot(dir).length != 0) throw new AssertionError("td_ui_fixture");
+        boolean loggingBefore = DiagnosticLog.isEnabled(dir);
+        if (DiagnosticLog.isTroubleshootingEnabled(dir)) throw new AssertionError("td_ui_details_fixture");
+        java.lang.reflect.Field queueField = MainActivity.class.getDeclaredField("transcriptDiagnosticsIo");
+        queueField.setAccessible(true);
+        java.util.concurrent.ExecutorService queue = (java.util.concurrent.ExecutorService) queueField.get(null);
+        java.util.concurrent.atomic.AtomicReference<Intent> exportIntent = new java.util.concurrent.atomic.AtomicReference<>();
+        ActivityMonitor monitor = new ActivityMonitor() {
+            @Override public ActivityResult onStartActivity(Intent intent) {
+                if (!Intent.ACTION_CREATE_DOCUMENT.equals(intent.getAction())) return null;
+                exportIntent.set(intent);
+                return new ActivityResult(Activity.RESULT_CANCELED, null);
+            }
+        };
+        addMonitor(monitor);
+        Activity prior = null;
+        Throwable primary = null;
+        try {
+            launchMain();
+            java.lang.reflect.Field dlgF = MainActivity.class.getDeclaredField("transcriptDiagnosticsDialog");
+            dlgF.setAccessible(true);
+            runSafelyOnMainSync(this::openDiagnostics);
+            View banner = current.findViewById(R.id.transcript_diagnostics_banner);
+            CompoundButton capture = current.findViewById(R.id.switch_transcript_diagnostics);
+            View save = current.findViewById(R.id.btn_save_diagnostic_log);
+            View clear = current.findViewById(R.id.btn_clear_diagnostic_log);
+            CompoundButton logging = current.findViewById(R.id.switch_diagnostic_logging);
+            CompoundButton details = current.findViewById(R.id.switch_troubleshooting);
+            awaitTd(() -> uiTest(() -> banner.getVisibility() == View.GONE && capture.isEnabled()
+                    && capture.isShown() && !capture.isChecked())
+                    && TranscriptDiagnostics.captureToken(dir) == null, "td_ui_init");
+            runSafelyOnMainSync(() -> {
+                if (logging.isChecked()) logging.performClick();
+                if (logging.isChecked() || details.isEnabled()) throw new AssertionError("td_ui_details_off");
+                logging.performClick();
+                if (!logging.isChecked() || !details.isEnabled() || details.isChecked())
+                    throw new AssertionError("td_ui_details_on");
+            });
+            DiagnosticLog.recognizerError(dir, 9);
+            if (!DiagnosticLog.awaitIdleForTest(5000) || DiagnosticLog.snapshot(dir).length == 0)
+                throw new AssertionError("td_ui_basic_seed");
+            runSafelyOnMainSync(save::performClick);
+            androidx.appcompat.app.AlertDialog basic = awaitTdDialog(dlgF, null, "td_ui_basic_dlg");
+            verifyIncludeText(basic, false, false);
+            clickTd(basic, android.content.DialogInterface.BUTTON_NEGATIVE);
+            runSafelyOnMainSync(capture::performClick);
+            androidx.appcompat.app.AlertDialog d1 = awaitTdDialog(dlgF, basic, "td_ui_enable_dlg");
+            if (uiTest(capture::isChecked) || TranscriptDiagnostics.captureToken(dir) != null)
+                throw new AssertionError("td_ui_bypass");
+            clickTd(d1, android.content.DialogInterface.BUTTON_NEGATIVE);
+            if (uiTest(() -> d1.isShowing() || capture.isChecked() || banner.getVisibility() == View.VISIBLE)
+                    || TranscriptDiagnostics.captureToken(dir) != null) throw new AssertionError("td_ui_cancel");
+            runSafelyOnMainSync(capture::performClick);
+            androidx.appcompat.app.AlertDialog d2 = awaitTdDialog(dlgF, d1, "td_ui_enable_dlg2");
+            clickTd(d2, android.content.DialogInterface.BUTTON_POSITIVE);
+            awaitTd(() -> uiTest(() -> banner.isShown() && capture.isEnabled()
+                    && capture.isShown() && capture.isChecked())
+                    && TranscriptDiagnostics.captureToken(dir) != null, "td_ui_enable");
+            TranscriptDiagnostics.enqueue(dir, TranscriptDiagnostics.captureToken(dir), 1L, "fixture.bin", "en",
+                    0, 0, 0, 0, "Public test", "Public test", "Public test", "Public test", "Public test");
+            if (!TranscriptDiagnostics.awaitIdleForTest(5000) || TranscriptDiagnostics.snapshot(dir).length == 0)
+                throw new AssertionError("td_ui_seed");
+            runSafelyOnMainSync(capture::performClick);
+            awaitTd(() -> uiTest(() -> banner.getVisibility() == View.GONE && !capture.isChecked()
+                    && capture.isEnabled() && capture.isShown())
+                    && TranscriptDiagnostics.captureToken(dir) == null, "td_ui_stop");
+            if (TranscriptDiagnostics.snapshot(dir).length == 0) throw new AssertionError("td_ui_stop_cleared");
+
+            runSafelyOnMainSync(save::performClick);
+            androidx.appcompat.app.AlertDialog d3 = awaitTdDialog(dlgF, d2, "td_ui_export_dlg");
+            verifyIncludeText(d3, true, true);
+            if (exportIntent.get() != null) throw new AssertionError("td_ui_export_bypass");
+            clickTd(d3, android.content.DialogInterface.BUTTON_NEGATIVE);
+            if (uiTest(d3::isShowing) || exportIntent.get() != null) throw new AssertionError("td_ui_export_cancel");
+            Object priorDialog = d3;
+            for (boolean includeText : new boolean[] {false, true, false}) {
+                runSafelyOnMainSync(save::performClick);
+                androidx.appcompat.app.AlertDialog report = awaitTdDialog(dlgF, priorDialog, "td_ui_report_dlg");
+                verifyIncludeText(report, true, includeText);
+                clickTd(report, android.content.DialogInterface.BUTTON_POSITIVE);
+                awaitTd(() -> exportIntent.get() != null, "td_ui_export_intent");
+                Intent sent = exportIntent.getAndSet(null);
+                String title = sent.getStringExtra(Intent.EXTRA_TITLE);
+                if (!"text/plain".equals(sent.getType()) || title == null || !title.endsWith(".txt")
+                        || !title.startsWith("ostt-report-") || title.startsWith("ostt-report-with-text-") != includeText)
+                    throw new AssertionError("td_ui_export_meta");
+                waitForIdleSync();
+                priorDialog = report;
+            }
+            runSafelyOnMainSync(clear::performClick);
+            androidx.appcompat.app.AlertDialog discard = awaitTdDialog(dlgF, priorDialog, "td_ui_clear_dlg");
+            clickTd(discard, android.content.DialogInterface.BUTTON_NEGATIVE);
+            if (DiagnosticLog.snapshot(dir).length == 0 || TranscriptDiagnostics.snapshot(dir).length == 0)
+                throw new AssertionError("td_ui_clear_cancel");
+            runSafelyOnMainSync(logging::performClick);
+            if (DiagnosticLog.isEnabled(dir) || !DiagnosticLog.awaitIdleForTest(5000))
+                throw new AssertionError("td_ui_logging_off");
+            runSafelyOnMainSync(clear::performClick);
+            androidx.appcompat.app.AlertDialog d4 = awaitTdDialog(dlgF, discard, "td_ui_clear_confirm");
+            clickTd(d4, android.content.DialogInterface.BUTTON_POSITIVE);
+            awaitTd(() -> DiagnosticLog.snapshot(dir).length == 0 && TranscriptDiagnostics.snapshot(dir).length == 0,
+                    "td_ui_clear");
+            // Hold the process-wide control queue so a confirmed enable is pending at recreation.
+            java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+            queue.execute(() -> {
+                try { release.await(15, java.util.concurrent.TimeUnit.SECONDS); }
+                catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            });
+            try {
+                runSafelyOnMainSync(capture::performClick);
+                androidx.appcompat.app.AlertDialog pending = awaitTdDialog(dlgF, d4, "td_ui_recreate_enable");
+                clickTd(pending, android.content.DialogInterface.BUTTON_POSITIVE);
+                if (uiTest(() -> capture.isEnabled() || capture.isChecked()))
+                    throw new AssertionError("td_ui_pending");
+                prior = current;
+                closeCurrent();
+                launchMain();
+                runSafelyOnMainSync(this::openDiagnostics);
+                CompoundButton replacement = current.findViewById(R.id.switch_transcript_diagnostics);
+                View replacementBanner = current.findViewById(R.id.transcript_diagnostics_banner);
+                if (uiTest(replacement::isEnabled)) throw new AssertionError("td_ui_recreate_premature");
+                release.countDown();
+                queue.submit(() -> {}).get(5, java.util.concurrent.TimeUnit.SECONDS);
+                awaitTd(() -> uiTest(() -> replacementBanner.isShown() && replacement.isEnabled() && replacement.isChecked())
+                        && TranscriptDiagnostics.captureToken(dir) != null, "td_ui_recreate_active");
+                runSafelyOnMainSync(() -> current.findViewById(R.id.btn_clear_diagnostic_log).performClick());
+                clickTd(awaitTdDialog(dlgF, null, "td_ui_recreate_clear_dlg"),
+                        android.content.DialogInterface.BUTTON_POSITIVE);
+                awaitTd(() -> uiTest(() -> replacementBanner.getVisibility() == View.GONE
+                        && replacement.isEnabled() && !replacement.isChecked()) && TranscriptDiagnostics.captureToken(dir) == null,
+                        "td_ui_recreate_clear");
+            } finally { release.countDown(); }
+        } catch (Throwable t) {
+            primary = t;
+            throw t;
+        } finally {
+            Throwable cleanup = null;
+            boolean interrupted = false;
+            try {
+                removeMonitor(monitor);
+            } catch (Throwable t) {
+                cleanup = t;
+            }
+            try {
+                Activity closing = current;
+                closeCurrent();
+                awaitTdDestroyed(closing, "td_ui_close");
+                if (prior != closing) awaitTdDestroyed(prior, "td_ui_close_prior");
+            } catch (Throwable t) {
+                cleanup = recordCleanupError(cleanup, t);
+            }
+            try {
+                queue.submit(() -> {}).get(5, java.util.concurrent.TimeUnit.SECONDS);
+                waitForIdleSync();
+            } catch (Throwable t) {
+                if (t instanceof InterruptedException) interrupted = true;
+                cleanup = recordCleanupError(cleanup, t);
+            }
+            try {
+                TranscriptDiagnostics.stop(dir);
+            } catch (Throwable t) {
+                cleanup = recordCleanupError(cleanup, t);
+            } finally {
+                try {
+                    TranscriptDiagnostics.clear(dir);
+                } catch (Throwable t) {
+                    cleanup = recordCleanupError(cleanup, t);
+                }
+            }
+            try {
+                DiagnosticLog.setEnabled(dir, loggingBefore);
+            } catch (Throwable t) {
+                cleanup = recordCleanupError(cleanup, t);
+            }
+            if (interrupted) Thread.currentThread().interrupt();
+            if (cleanup != null) {
+                if (primary != null) {
+                    primary.addSuppressed(cleanup);
+                } else if (cleanup instanceof Error) {
+                    throw (Error) cleanup;
+                } else if (cleanup instanceof Exception) {
+                    throw (Exception) cleanup;
+                } else {
+                    throw new AssertionError("td_ui_cleanup", cleanup);
+                }
+            }
+        }
+    }
+
+    private void openDiagnostics() {
+        ((BottomNavigationView) current.findViewById(R.id.main_navigation)).setSelectedItemId(R.id.navigation_settings);
+        if (!current.findViewById(R.id.nav_privacy).performClick() || !current.findViewById(R.id.page_privacy).isShown())
+            throw new AssertionError("td_ui_navigation");
+    }
+
+    private void verifyIncludeText(androidx.appcompat.app.AlertDialog dialog, boolean available, boolean optIn) {
+        runSafelyOnMainSync(() -> {
+            CompoundButton box = dialog.findViewById(R.id.include_transcript_text);
+            if (box == null || !box.isShown() || box.isChecked() || box.isEnabled() != available)
+                throw new AssertionError("td_ui_report_default");
+            if (optIn) {
+                box.performClick();
+                if (!box.isChecked()) throw new AssertionError("td_ui_report_opt_in");
+            }
+        });
+    }
+
+    private boolean uiTest(java.util.function.BooleanSupplier p) { boolean[] r = new boolean[1]; runSafelyOnMainSync(() -> r[0] = p.getAsBoolean()); return r[0]; }
+    private void clickTd(androidx.appcompat.app.AlertDialog d, int w) {
+        int id = w == android.content.DialogInterface.BUTTON_POSITIVE ? android.R.id.button1
+                : w == android.content.DialogInterface.BUTTON_NEGATIVE ? android.R.id.button2
+                : w == android.content.DialogInterface.BUTTON_NEUTRAL ? android.R.id.button3 : 0;
+        if (id == 0) throw new AssertionError("td_ui_btn_id");
+        runSafelyOnMainSync(() -> {
+            View b = d.findViewById(id);
+            if (b == null || b.getVisibility() != View.VISIBLE || !b.isEnabled() || !b.performClick())
+                throw new AssertionError("td_ui_click");
+        });
+        waitForIdleSync();
+    }
+    private void awaitTd(java.util.concurrent.Callable<Boolean> ok, String code) throws Exception {
+        awaitTd(ok, 5000L, code);
+    }
+    private void awaitTd(java.util.concurrent.Callable<Boolean> ok, long timeoutMs, String code) throws Exception {
+        for (long end = SystemClock.uptimeMillis() + timeoutMs; SystemClock.uptimeMillis() < end; SystemClock.sleep(25)) {
+            if (Boolean.TRUE.equals(ok.call())) return; waitForIdleSync();
+        }
+        throw new AssertionError(code);
+    }
+    private void awaitTdDestroyed(Activity activity, String code) throws Exception {
+        if (activity != null) awaitTd(() -> uiTest(activity::isDestroyed), 12000L, code);
+    }
+    private static Throwable recordCleanupError(Throwable first, Throwable next) {
+        if (first == null) return next;
+        first.addSuppressed(next);
+        return first;
+    }
+    private androidx.appcompat.app.AlertDialog awaitTdDialog(java.lang.reflect.Field f, Object prev, String code) throws Exception {
+        androidx.appcompat.app.AlertDialog[] box = new androidx.appcompat.app.AlertDialog[1];
+        awaitTd(() -> uiTest(() -> {
+            try { Object v = f.get(current); if (v != prev && v instanceof androidx.appcompat.app.AlertDialog && ((androidx.appcompat.app.AlertDialog) v).isShowing()) box[0] = (androidx.appcompat.app.AlertDialog) v; } catch (IllegalAccessException ignored) {}
+            return box[0] != null;
+        }), code);
+        return box[0];
+    }
+
     /** Thirty silent seconds before the first write; returns the reported first_input_ms. */
     private long testCallerLateFirstWrite() throws Exception {
         File directory = getTargetContext().getFilesDir();
@@ -713,19 +1003,50 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         finish(code, result);
     }
 
+    // AppCompat's unused getListView accessor can be removed from a release APK.
+    // Exercise the real list installed in the dialog by the shipped layout.
+    private static ListView choiceList(View view) {
+        if (view instanceof ListView) return (ListView) view;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                ListView found = choiceList(group.getChildAt(i));
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
     private void testInstalledModelsUi() {
         Bundle result = new Bundle();
         int code = Activity.RESULT_OK;
         File models = new File(getTargetContext().getFilesDir(), "models");
         File first = new File(models, "Synthetic One.gguf");
         File second = new File(models, "Synthetic Two.gguf");
+        File staged = new File(models, ".downloads/parakeet-tdt-0.6b-v3-q8.part");
+        File validator = new File(models, ".downloads/parakeet-tdt-0.6b-v3-q8.validator");
         boolean ownsInventoryFixtures = false;
         java.util.concurrent.atomic.AtomicReference<ModelDownloadTask.Listener> fakeDownload = new java.util.concurrent.atomic.AtomicReference<>();
         ModelDownloadLifecycle[] downloadOwner = new ModelDownloadLifecycle[1];
         try {
             check(getTargetContext().getPackageName().equals("app.offlinespeechtotext.validation"),
                     "inventory fixtures require isolated package");
-            check(!first.exists() && !second.exists(), "inventory fixture already exists");
+            check(!first.exists() && !second.exists() && !staged.exists() && !validator.exists(),
+                    "inventory fixture already exists");
+            launchMain();
+            runSafelyOnMainSync(() -> {
+                check(current.findViewById(R.id.setup_download).isShown(), "missing explicit download action");
+                check(current.findViewById(R.id.setup_compare).isShown(), "comparison hidden in setup");
+                check(!current.findViewById(R.id.home_mic).isShown(), "dictation shown without a model");
+                check(!ModelDownloadService.OWNER.isRunning(), "download started without consent");
+                check(!new File(getTargetContext().getFilesDir(), "active_model").exists(),
+                        "opening setup selected a model");
+                current.findViewById(R.id.setup_settings).performClick();
+                check(current.findViewById(R.id.page_settings).isShown(), "setup settings hidden");
+                ((androidx.activity.ComponentActivity) current).getOnBackPressedDispatcher().onBackPressed();
+                check(current.findViewById(R.id.home_setup).isShown(), "Back skipped setup");
+            });
+            closeCurrent();
             ownsInventoryFixtures = true;
             models.mkdirs();
             current = startActivitySync(new Intent(getTargetContext(), ModelsActivity.class)
@@ -742,7 +1063,12 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                 try { refresh.invoke(current); } catch (Exception error) { throw new AssertionError(error); }
                 check(!current.findViewById(R.id.card_recommendation).isShown(), "installed inventory still recommends download");
                 check(current.findViewById(R.id.card_installed_models).isShown(), "installed inventory missing from default page");
-                check(!current.findViewById(R.id.btn_models_installed).isShown(), "redundant installed shortcut remains");
+                check(current.findViewById(R.id.main_navigation).isShown(), "models tab navigation missing");
+                android.view.ViewGroup inventory = current.findViewById(R.id.model_list);
+                check(inventory.getChildAt(1).performClick(), "private import details missing");
+                check(current.findViewById(R.id.models_speed) == null, "private import given unverified speed");
+                check(current.findViewById(R.id.models_secondary).isShown(), "delete action missing");
+                ((androidx.activity.ComponentActivity) current).getOnBackPressedDispatcher().onBackPressed();
             });
             waitForIdleSync();
             android.graphics.Bitmap inventoryScreen = getUiAutomation().takeScreenshot();
@@ -766,31 +1092,57 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                 check(!current.findViewById(R.id.card_installed_models).isShown(), "last removal left stale inventory");
             });
             runSafelyOnMainSync(() -> {
-                com.google.android.material.appbar.MaterialToolbar toolbar = current.findViewById(R.id.toolbar);
-                check(toolbar.getMenu().findItem(R.id.btn_models_preferences).isVisible(), "preferences menu hidden");
-                check(toolbar.getMenu().performIdentifierAction(R.id.btn_models_preferences, 0), "preferences menu did not handle action");
-                check(current.findViewById(R.id.card_model_language).isShown(), "preferences route lost language controls");
-                ((androidx.activity.ComponentActivity) current).getOnBackPressedDispatcher().onBackPressed();
-                check(toolbar.getMenu().findItem(R.id.btn_models_browse).isVisible(), "other-models menu hidden");
-                check(toolbar.getMenu().performIdentifierAction(R.id.btn_models_browse, 0), "catalog menu did not handle action");
-                check(current.findViewById(R.id.card_download_catalog).isShown(), "other models route hidden");
-                android.view.ViewGroup defaultCatalog = current.findViewById(R.id.download_catalog);
-                int defaultRows = 0;
-                for (int i = 0; i < defaultCatalog.getChildCount(); i++) {
-                    if (defaultCatalog.getChildAt(i).findViewById(R.id.btn_download_model) != null) defaultRows++;
-                }
-                check(defaultRows == 3, "default Parakeet filter must show its three tested variants");
-                ((android.widget.Spinner) current.findViewById(R.id.spinner_catalog_family)).setSelection(0);
-            });
-            waitForIdleSync();
-            runSafelyOnMainSync(() -> {
+                androidx.activity.OnBackPressedDispatcher back =
+                        ((androidx.activity.ComponentActivity) current).getOnBackPressedDispatcher();
+                check(current.findViewById(R.id.models_compare).performClick(), "compare unavailable");
+                check(!current.findViewById(R.id.main_navigation).isShown(), "tab bar covers comparison");
+                check(current.findViewById(R.id.models_speed).isShown(), "speed row missing");
+                check(current.findViewById(R.id.models_left).isClickable()
+                        && current.findViewById(R.id.models_right).isClickable(), "cannot change compared models");
+                check(current.findViewById(R.id.models_secondary).performClick(), "second model details missing");
+                check(current.findViewById(R.id.models_details).isShown(), "technical details missing");
+                back.onBackPressed();
+                check(current.findViewById(R.id.models_right).isShown(), "back lost comparison");
+                back.onBackPressed();
+                ModelDescriptor nano = ModelCatalog.findByFileName(ModelCatalog.COHERE_2_NANO_FILE);
+                View nanoRow = current.findViewById(R.id.download_catalog).findViewWithTag(nano.id);
+                check(nanoRow != null && nanoRow.performClick(), "Cohere Nano missing from quick picker");
+                check(current.findViewById(R.id.models_details).isShown(), "Cohere model details missing");
+                back.onBackPressed();
+                check(current.findViewById(R.id.btn_models_browse).performClick(), "families link missing");
                 android.view.ViewGroup catalog = current.findViewById(R.id.download_catalog);
-                int modelRows = 0;
-                for (int i = 0; i < catalog.getChildCount(); i++) {
-                    if (catalog.getChildAt(i).findViewById(R.id.btn_download_model) != null) modelRows++;
+                java.util.Set<String> expected = new java.util.HashSet<>();
+                java.util.Set<String> families = new java.util.LinkedHashSet<>();
+                for (ModelDescriptor model : ModelCatalog.curatedDownloads()) {
+                    expected.add(model.id);
+                    families.add(model.architecture);
                 }
-                check(modelRows == 11, "curated catalogue must expose eleven models; actual=" + modelRows);
-                ((androidx.activity.ComponentActivity) current).getOnBackPressedDispatcher().onBackPressed();
+                check(families.containsAll(java.util.Arrays.asList("Granite", "Parakeet", "Whisper", "Canary", "Cohere")),
+                        "missing a quick-picker family");
+                for (String family : families) {
+                    check(catalog.findViewWithTag(family).performClick(), "missing family " + family);
+                    for (int i = 0; i < catalog.getChildCount(); i++) {
+                        android.view.View row = catalog.getChildAt(i);
+                        if (row.getId() != R.id.models_version) continue;
+                        String id = (String) row.getTag();
+                        check(expected.remove(id), "unexpected or repeated version " + id);
+                        check(family.equals(ModelCatalog.findById(id).architecture), "wrong family " + id);
+                    }
+                    if ("Granite".equals(family)) {
+                        check(current.findViewById(R.id.models_primary).performClick(), "compare versions missing");
+                        String speed = current.findViewById(R.id.models_speed).getContentDescription().toString();
+                        check(speed.contains("Granite Speech 5") && speed.contains("Granite 4.1 2B"),
+                                "comparison does not announce both versions");
+                        back.onBackPressed();
+                    }
+                    back.onBackPressed();
+                }
+                check(expected.isEmpty(), "missing curated versions " + expected);
+                back.onBackPressed();
+                check(current.findViewById(R.id.btn_models_import).performClick(), "missing manual import");
+                check(current.findViewById(R.id.btn_model_links).isShown(), "manual links missing");
+                back.onBackPressed();
+                check(!current.findViewById(R.id.card_transfer).isShown(), "browsing started a transfer");
             });
             java.lang.reflect.Field lifecycle = ModelsActivity.class.getDeclaredField("DOWNLOAD_LIFECYCLE");
             lifecycle.setAccessible(true);
@@ -800,6 +1152,8 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                     fakeDownload.set(listener); listener.onProgress(12, 100); return null;
                 });
                 check(current.findViewById(R.id.card_transfer).isShown(), "transfer feedback hidden");
+                check(!ModelDownloadService.discardInterrupted(current, downloadOwner[0].snapshot()),
+                        "discard marked running transfer as interrupted");
                 check(!current.findViewById(R.id.card_recommendation).isShown(), "download repeats recommendation action");
                 check(((android.widget.TextView) current.findViewById(R.id.text_transfer)).getText()
                         .toString().contains("Parakeet v3 Q8"), "download lost human-readable model identity");
@@ -811,6 +1165,32 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                 check(transferScreen.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output), "transfer screenshot failed");
                 result.putString("transfer_png", android.util.Base64.encodeToString(output.toByteArray(), android.util.Base64.NO_WRAP));
             } finally { transferScreen.recycle(); }
+            staged.getParentFile().mkdirs();
+            Files.write(staged.toPath(), new byte[]{1, 2, 3});
+            Files.write(validator.toPath(), new byte[]{4});
+            runSafelyOnMainSync(() -> {
+                ((androidx.activity.ComponentActivity) current).getOnBackPressedDispatcher().onBackPressed();
+                check(current.findViewById(R.id.models_compare).performClick(), "compare unavailable during download");
+                androidx.appcompat.app.AlertDialog chooser;
+                try {
+                    java.lang.reflect.Method change = ModelsActivity.class.getDeclaredMethod("changeComparison", boolean.class);
+                    change.setAccessible(true);
+                    chooser = (androidx.appcompat.app.AlertDialog) change.invoke(current, true);
+                } catch (Exception error) { throw new AssertionError(error); }
+                fakeDownload.getAndSet(null).onFailure("Synthetic interruption");
+                check(current.findViewById(R.id.models_left) == null, "comparison not replaced by transfer failure");
+                ListView choices = choiceList(chooser.getWindow().getDecorView());
+                check(choices != null && choices.performItemClick(null, 0, 0), "model choice unavailable");
+                check(!chooser.isShowing(), "stale comparison stayed open");
+                ModelDownloadLifecycle.Snapshot failure = downloadOwner[0].snapshot();
+                check(failure.state == ModelDownloadLifecycle.State.FAILED, "missing interruption");
+                check(current.findViewById(R.id.models_primary).isShown(), "missing resume action");
+                check(current.findViewById(R.id.btn_cancel_transfer).performClick(), "cannot cancel");
+                check(!staged.exists() && !validator.exists(), "cancel left partial bytes");
+                check(downloadOwner[0].snapshot().state == ModelDownloadLifecycle.State.IDLE,
+                        "cancel did not clear interrupted transfer");
+                check(!ModelDownloadService.discardInterrupted(current, failure), "accepted stale failure");
+            });
             result.putBoolean("installed_models_ui", true);
         } catch (Throwable error) {
             code = Activity.RESULT_CANCELED;
@@ -823,10 +1203,63 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             closeCurrent();
             try { if (ownsInventoryFixtures) {
                 Files.deleteIfExists(first.toPath()); Files.deleteIfExists(second.toPath());
+                Files.deleteIfExists(staged.toPath()); Files.deleteIfExists(validator.toPath());
             } }
             catch (Exception error) { code = Activity.RESULT_CANCELED; result.putString("cleanup_failure", error.toString()); }
         }
         finish(code, result);
+    }
+
+    /** Exercise real JNI ownership without activating a microphone or returning any audio. */
+    private void testPanelOwnership(MainActivity home) throws Exception {
+        java.lang.reflect.Method init = RecognizeActivity.class.getDeclaredMethod("initNative", RecognizeActivity.class);
+        java.lang.reflect.Method cleanup = RecognizeActivity.class.getDeclaredMethod("cleanupNative");
+        java.lang.reflect.Method stop = RecognizeActivity.class.getDeclaredMethod("stopRecording");
+        stop.setAccessible(true);
+        init.setAccessible(true);
+        cleanup.setAccessible(true);
+        runSafelyOnMainSync(() -> {
+            class Panel extends RecognizeActivity {
+                @Override public File getFilesDir() { return home.getFilesDir(); }
+                @Override public android.content.res.AssetManager getAssets() { return home.getAssets(); }
+                @Override public void onStatusUpdate(String message) { }
+            }
+            Panel first = new Panel();
+            Panel other = new Panel();
+            try {
+                check((Boolean) init.invoke(first, first), "first panel did not acquire its session");
+                check(!(Boolean) init.invoke(other, other), "second panel took the first session");
+                cleanup.invoke(other);
+                check(!(Boolean) init.invoke(other, other), "foreign cleanup removed an active session");
+                stop.invoke(first); // No samples. The hidden error panel may never be destroyed.
+                check((Boolean) init.invoke(other, other), "empty recording kept the session");
+                cleanup.invoke(first);
+                check(!(Boolean) init.invoke(first, first), "stale panel destroyed replacement");
+                cleanup.invoke(other);
+            } catch (Exception failure) { throw new AssertionError(failure); }
+        });
+    }
+
+    private void testHomeActivation(MainActivity home) {
+        runSafelyOnMainSync(() -> {
+            ModelDownloadService.Activation old = ModelDownloadService.beginActivation(home, "previous");
+            ModelDownloadService.Activation replacement = ModelDownloadService.beginActivation(home, "new");
+            check(!home.findViewById(R.id.home_mic).isEnabled(), "microphone enabled while loading");
+            replacement.onStatusUpdate("Error: synthetic missing language");
+            old.onStatusUpdate("Ready");
+        });
+        waitForIdleSync();
+        runSafelyOnMainSync(() -> {
+            check(home.getString(R.string.ostt_retry_model).contentEquals(
+                    ((android.widget.TextView)home.findViewById(R.id.home_mic_label)).getText()),
+                    "old model overwrote current failure");
+            check(!home.findViewById(R.id.btn_subs_start).isEnabled(), "failed switch enabled subtitles");
+            home.onBenchmarkResult(5f, 1f, "");
+            check(!home.findViewById(R.id.btn_benchmark).isEnabled()
+                    && home.findViewById(R.id.text_bench_result).getVisibility() == View.GONE,
+                    "late benchmark showed a speed for a failed model");
+            ModelDownloadService.clearActivation();
+        });
     }
 
     private void testRedesignUi() {
@@ -850,8 +1283,13 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             launchMain();
             MainActivity home = (MainActivity) current;
             dictionaryLauncher = home;
+            testPanelOwnership(home);
+            testHomeActivation(home);
+            result.putBoolean("panel_and_home_ownership", true);
             runSafelyOnMainSync(() -> {
-                check(current.findViewById(R.id.btn_models).isShown(), "setup model action hidden");
+                check(current.findViewById(R.id.btn_models).isShown(), "installed model action hidden");
+                check(current.findViewById(R.id.home_mic).isShown(), "one-tap dictation hidden");
+                check(!current.findViewById(R.id.setup_download).isShown(), "setup shown after upgrade");
                 check(!current.findViewById(R.id.btn_foreground_record).isShown(), "recording promoted on Home");
                 check(!current.findViewById(R.id.btn_subs_start).isShown(), "subtitles promoted on Home");
                 ((BottomNavigationView)
@@ -910,7 +1348,8 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                 try { refresh.invoke(current); recommend.invoke(current); }
                 catch (Exception error) { throw new AssertionError(error); }
                 check(current.findViewById(R.id.card_transfer).isShown(), "refresh hid import progress");
-                check(!current.findViewById(R.id.btn_models_import).isEnabled(), "import shortcut re-enabled");
+                check(!current.findViewById(R.id.btn_import).isEnabled(), "import shortcut re-enabled");
+                check(!current.findViewById(R.id.main_navigation).isShown(), "import exposed tab navigation");
                 check(!current.findViewById(R.id.btn_download_recommended).isEnabled(), "recommended action re-enabled during import");
             });
             runSafelyOnMainSync(() -> importListener.get().onFailure(ModelImportTask.Failure.IMPORT_FAILED));
@@ -935,7 +1374,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                         "a valid corrections list showed a load error");
                 current.findViewById(R.id.personal_corrections_add).performClick();
             });
-            java.lang.reflect.Field dialogField = CustomTermsActivity.class.getDeclaredField("correctionDialog");
+            java.lang.reflect.Field dialogField = CustomTermsActivity.class.getDeclaredField("entryDialog");
             dialogField.setAccessible(true);
             androidx.appcompat.app.AlertDialog draft = (androidx.appcompat.app.AlertDialog) dialogField.get(current);
             StringBuilder draftText = new StringBuilder();
@@ -958,7 +1397,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                     (androidx.appcompat.app.AlertDialog) dialogField.get(current);
             runSafelyOnMainSync(() -> {
                 ListView rows = current.findViewById(R.id.personal_corrections_rows);
-                check(rows.isShown() && rows.getCount() - rows.getHeaderViewsCount() == 1,
+                check(rows.isShown() && rows.getCount() - rows.getHeaderViewsCount() - rows.getFooterViewsCount() == 1,
                         "rotation lost the Corrections section or saved rules");
                 check(restoredDraft != null && restoredDraft.isShowing(), "rotation lost correction dialog");
                 check(((android.widget.EditText) restoredDraft.findViewById(R.id.personal_correction_original))
@@ -1001,6 +1440,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
 
     private void testPreferredWordsAutosave(MainActivity home, File words, Bundle result) throws Exception {
         openDictionaryFromSettings(home);
+        openBulkWordEditor();
         String initialText = "  North Ridge  \nCopper Finch";
         runSafelyOnMainSync(() -> {
             EditText editor = current.findViewById(R.id.custom_terms_editor);
@@ -1015,20 +1455,30 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             check(editor.getText().toString().equals(initialText) && editor.getSelectionStart() == 4,
                     "autosave rewrote the active preferred words editor");
             editor.setText("North Ridge\nSilver Reed");
+            current.findViewById(R.id.dictionary_bulk_done).performClick();
+        });
+        waitForIdleSync();
+        runSafelyOnMainSync(() -> {
             current.findViewById(R.id.dictionary_tab_corrections).performClick();
             check(readPreferredWords(words).equals("North Ridge\nSilver Reed\n"),
                     "leaving Preferred Words for Corrections did not flush the edit");
             current.findViewById(R.id.dictionary_tab_words).performClick();
         });
+        openBulkWordEditor();
         String backText = "North Ridge\nBlue Spruce\n";
-        backToDictionarySettings(home, () -> {
+        runSafelyOnMainSync(() -> {
             EditText editor = current.findViewById(R.id.custom_terms_editor);
             editor.setText("North Ridge\nBlue Spruce");
+            ((CustomTermsActivity) current).getOnBackPressedDispatcher().onBackPressed();
+            check(!current.isFinishing() && current.findViewById(R.id.dictionary_add_word).isShown(),
+                    "bulk editor Back did not return to saved words");
         });
+        backToDictionarySettings(home, () -> {});
         check(readPreferredWords(words).equals(backText),
                 "immediately leaving Dictionary with Back lost the preferred words edit");
 
         openDictionaryFromSettings(home);
+        openBulkWordEditor();
         String invalidText = "North Ridge\n<|invalid|>";
         runSafelyOnMainSync(() -> {
             EditText editor = current.findViewById(R.id.custom_terms_editor);
@@ -1052,8 +1502,11 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         runSafelyOnMainSync(() -> {
             TextInputLayout input = current.findViewById(R.id.custom_terms_input);
             check(input.getError() == null, "valid preferred words kept the validation error");
+            current.findViewById(R.id.dictionary_bulk_done).performClick();
         });
+        waitForIdleSync();
         putDictionaryScreenshot(result, "preferred_words_png");
+        openBulkWordEditor();
 
         confirmPreferredWordsClear("android:id/button2", android.R.string.cancel);
         check(readPreferredWords(words).equals(fixedText), "canceling Clear changed preferred words");
@@ -1063,8 +1516,71 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         runSafelyOnMainSync(() -> {
             EditText editor = current.findViewById(R.id.custom_terms_editor);
             check(editor.length() == 0, "confirming Clear did not empty the preferred words editor");
+            current.findViewById(R.id.dictionary_bulk_done).performClick();
         });
+        waitForIdleSync();
+        checkPreferredWordRows(words);
         backToDictionarySettings(home, () -> {});
+    }
+
+    private void openBulkWordEditor() {
+        waitForIdleSync();
+        runSafelyOnMainSync(() -> {
+            check(current.findViewById(R.id.dictionary_preferred_section).performClick(),
+                    "missing Edit list action");
+            check(current.findViewById(R.id.custom_terms_editor).isShown(),
+                    "the bulk editor did not open");
+        });
+    }
+
+    private void checkPreferredWordRows(File words) throws Exception {
+        java.lang.reflect.Field field = CustomTermsActivity.class.getDeclaredField("entryDialog");
+        field.setAccessible(true);
+        runSafelyOnMainSync(() -> current.findViewById(R.id.dictionary_add_word).performClick());
+        androidx.appcompat.app.AlertDialog add = (androidx.appcompat.app.AlertDialog) field.get(current);
+        runSafelyOnMainSync(() -> {
+            EditText word = add.findViewById(R.id.dictionary_word);
+            word.setText("   ");
+            add.findViewById(android.R.id.button1).performClick();
+            check(add.isShowing(), "saved a blank preferred word");
+            word.setText("  Silver   Reed  ");
+            add.findViewById(android.R.id.button1).performClick();
+            check(!add.isShowing(), "preferred word did not save");
+        });
+        waitForIdleSync();
+        check(readPreferredWords(words).equals("Silver Reed\n"), "word was not normalized");
+        runSafelyOnMainSync(() -> current.findViewById(R.id.dictionary_add_word).performClick());
+        androidx.appcompat.app.AlertDialog second = (androidx.appcompat.app.AlertDialog) field.get(current);
+        runSafelyOnMainSync(() -> {
+            EditText word = second.findViewById(R.id.dictionary_word);
+            word.setText("silver reed");
+            second.findViewById(android.R.id.button1).performClick();
+            check(second.isShowing() && readPreferredWords(words).equals("Silver Reed\n"),
+                    "duplicate silently replaced another preferred word");
+            word.setText("Blue Spruce");
+            second.findViewById(android.R.id.button1).performClick();
+            check(!second.isShowing(), "could not fix duplicate preferred word");
+        });
+        waitForIdleSync();
+        runSafelyOnMainSync(() -> {
+            ListView rows = current.findViewById(R.id.personal_corrections_rows);
+            rows.setSelectionFromTop(rows.getHeaderViewsCount(), 0);
+        });
+        waitForIdleSync();
+        runSafelyOnMainSync(() -> {
+            ListView rows = current.findViewById(R.id.personal_corrections_rows);
+            visibleDictionaryEntry(rows, 0).performClick();
+        });
+        androidx.appcompat.app.AlertDialog edit = (androidx.appcompat.app.AlertDialog) field.get(current);
+        runSafelyOnMainSync(() -> {
+            EditText word = edit.findViewById(R.id.dictionary_word);
+            check(word.getText().toString().equals("Silver Reed"), "wrong preferred word opened");
+            word.setText("SilverReed");
+            edit.findViewById(android.R.id.button1).performClick();
+            check(!edit.isShowing(), "word edit did not save");
+        });
+        check(readPreferredWords(words).equals("SilverReed\nBlue Spruce\n"),
+                "editing one preferred word changed list order");
     }
 
     private static void waitForPreferredWordsIdle() throws InterruptedException {
@@ -1174,17 +1690,17 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                 ListView rows = current.findViewById(R.id.personal_corrections_rows);
                 check(!current.findViewById(R.id.personal_corrections_load_error).isShown(),
                         "saved corrections showed a load error");
-                check(rows.getCount() - rows.getHeaderViewsCount() == 2,
+                check(rows.getCount() - rows.getHeaderViewsCount() - rows.getFooterViewsCount() == 2,
                         "one row should represent the three aliases");
-                check(rows.getLastVisiblePosition() == rows.getCount() - 1,
+                check(rows.getLastVisiblePosition() >= rows.getCount() - rows.getFooterViewsCount() - 1,
                         "correction rows are not visible");
             });
             putDictionaryScreenshot(result, "corrections_list_png");
             runSafelyOnMainSync(() -> {
                 ListView rows = current.findViewById(R.id.personal_corrections_rows);
-                visibleCorrection(rows, 0).findViewById(R.id.personal_correction_edit).performClick();
+                visibleDictionaryEntry(rows, 0).findViewById(R.id.personal_correction_edit).performClick();
             });
-            java.lang.reflect.Field dialogField = CustomTermsActivity.class.getDeclaredField("correctionDialog");
+            java.lang.reflect.Field dialogField = CustomTermsActivity.class.getDeclaredField("entryDialog");
             dialogField.setAccessible(true);
             androidx.appcompat.app.AlertDialog editor =
                     (androidx.appcompat.app.AlertDialog) dialogField.get(current);
@@ -1228,19 +1744,18 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             result.putLong("full_list_open_ms", SystemClock.elapsedRealtime() - start);
             runSafelyOnMainSync(() -> {
                 ListView rows = current.findViewById(R.id.personal_corrections_rows);
-                check(rows.getCount() - rows.getHeaderViewsCount() == PersonalCorrections.MAX_RULES,
+                check(rows.getCount() - rows.getHeaderViewsCount() - rows.getFooterViewsCount() == PersonalCorrections.MAX_RULES,
                         "maximum dictionary did not load");
                 check(rows.getChildCount() > 0 && rows.getChildCount() < 50,
                         "the full dictionary must recycle rows");
                 check(!current.findViewById(R.id.personal_corrections_add).isEnabled(),
                         "the editor accepted a new group at capacity");
-                rows.setSelection(rows.getCount() - 1);
+                rows.setSelection(rows.getCount() - rows.getFooterViewsCount() - 1);
             });
             waitForIdleSync();
             runSafelyOnMainSync(() -> {
                 ListView rows = current.findViewById(R.id.personal_corrections_rows);
-                check(rows.getLastVisiblePosition() == rows.getCount() - 1,
-                        "cannot reach the last group in a full dictionary");
+                visibleDictionaryEntry(rows, PersonalCorrections.MAX_RULES - 1);
             });
             result.putBoolean("correction_groups", true);
         } catch (Throwable error) {
@@ -1333,17 +1848,24 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             layout.height = Math.round(240 * current.getResources().getDisplayMetrics().density);
             root.setLayoutParams(layout);
         });
-        waitForIdleSync();
+        awaitTd(() -> uiTest(() -> {
+            ViewGroup content = current.findViewById(android.R.id.content);
+            View root = content.getChildAt(0);
+            ListView rows = current.findViewById(R.id.personal_corrections_rows);
+            return root.getHeight() == root.getLayoutParams().height && rows.getHeight() > 0
+                    && rows.canScrollVertically(1);
+        }), "short window cannot scroll to correction rows");
         runSafelyOnMainSync(() -> {
             ListView rows = current.findViewById(R.id.personal_corrections_rows);
-            check(rows.getHeight() > 0 && rows.canScrollVertically(1),
-                    "short window cannot scroll to correction rows");
             rows.setSelectionFromTop(rows.getHeaderViewsCount(), 0);
         });
-        waitForIdleSync();
+        awaitTd(() -> uiTest(() -> {
+            ListView rows = current.findViewById(R.id.personal_corrections_rows);
+            return !rows.isLayoutRequested() && rows.getFirstVisiblePosition() == rows.getHeaderViewsCount();
+        }), "short window did not position the first correction");
         runSafelyOnMainSync(() -> {
             ListView rows = current.findViewById(R.id.personal_corrections_rows);
-            visibleCorrection(rows, 0).findViewById(R.id.personal_correction_edit).performClick();
+            visibleDictionaryEntry(rows, 0).findViewById(R.id.personal_correction_edit).performClick();
         });
         androidx.appcompat.app.AlertDialog edit = (androidx.appcompat.app.AlertDialog) dialogField.get(current);
         runSafelyOnMainSync(() -> {
@@ -1359,11 +1881,16 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             ListView rows = current.findViewById(R.id.personal_corrections_rows);
             rows.setSelectionFromTop(rows.getHeaderViewsCount(), 0);
         });
-        waitForIdleSync();
+        awaitTd(() -> uiTest(() -> {
+            ListView rows = current.findViewById(R.id.personal_corrections_rows);
+            return !rows.isLayoutRequested() && rows.getFirstVisiblePosition() == rows.getHeaderViewsCount();
+        }), "short window did not position the first correction");
         runSafelyOnMainSync(() -> {
             ListView rows = current.findViewById(R.id.personal_corrections_rows);
-            visibleCorrection(rows, 0).findViewById(R.id.personal_correction_delete).performClick();
+            visibleDictionaryEntry(rows, 0).findViewById(R.id.personal_correction_edit).performClick();
         });
+        androidx.appcompat.app.AlertDialog remove = (androidx.appcompat.app.AlertDialog) dialogField.get(current);
+        runSafelyOnMainSync(() -> remove.findViewById(android.R.id.button3).performClick());
         getUiAutomation().waitForIdle(300, 5000);
         String label = current.getString(R.string.personal_corrections_remove);
         AccessibilityNodeInfo dialog = getUiAutomation().getRootInActiveWindow();
@@ -1381,7 +1908,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                 "short-window removal did not persist");
     }
 
-    private static View visibleCorrection(ListView rows, int groupIndex) {
+    private static View visibleDictionaryEntry(ListView rows, int groupIndex) {
         int childIndex = rows.getHeaderViewsCount() + groupIndex - rows.getFirstVisiblePosition();
         View row = rows.getChildAt(childIndex);
         check(row != null, "correction group is outside the viewport");
@@ -1391,6 +1918,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
     private void launchCorrections() {
         current = startActivitySync(new Intent(getTargetContext(), CustomTermsActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        waitForIdleSync();
         runSafelyOnMainSync(() -> current.findViewById(R.id.dictionary_tab_corrections).performClick());
         waitForIdleSync();
     }

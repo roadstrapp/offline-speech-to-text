@@ -9,11 +9,90 @@ public final class ModelPresentationTest {
         assert "Parakeet v3".equals(ModelPresentation.nameForFile(standard.fileName));
         assert "Parakeet primeLine".equals(ModelPresentation.nameForFile(prime.fileName));
         assert !ModelPresentation.shortName(standard).equals(ModelPresentation.shortName(prime));
-        assert "Whisper small".equals(ModelPresentation.nameForFile(
+        assert "Whisper Small".equals(ModelPresentation.nameForFile(
                 "whisper-small-Q4_K_M.gguf"));
+        assert "Granite Speech 5".equals(ModelPresentation.nameForFile(ModelCatalog.GRANITE_5_FILE));
+        assert "Granite 4.1 2B".equals(ModelPresentation.nameForFile(ModelCatalog.GRANITE_4_1_2B_FILE));
+        assert "Canary 1B v2".equals(ModelPresentation.nameForFile("canary-1b-v2-Q4_K_M.gguf"));
+        assert "Whisper Base".equals(ModelPresentation.nameForFile("whisper-base-Q4_K_M.gguf"));
+        java.util.Set<String> names = new java.util.HashSet<>();
+        for (ModelDescriptor model : ModelCatalog.curatedDownloads()) {
+            assert names.add(ModelPresentation.shortName(model)) : model.fileName;
+            assert ModelGuidance.preferredWords(model) != ModelGuidance.PreferredWords.UNKNOWN;
+        }
+        ModelDescriptor v2 = ModelCatalog.findByFileName(ModelCatalog.PARAKEET_V2_FILE);
+        assert "Parakeet TDT v2".equals(ModelPresentation.nameForFile(v2.fileName));
+        assert ModelGuidance.isEnglishOnly(v2) && !ModelGuidance.isEnglishOnly(standard);
+        assert ModelGuidance.excludesEnglish(v2, java.util.Arrays.asList("fr", "de"));
+        assert !ModelGuidance.excludesEnglish(v2, java.util.Arrays.asList("fr", "en"));
+        assert !ModelGuidance.excludesEnglish(v2, java.util.Collections.emptyList());
+        assert !ModelGuidance.excludesEnglish(standard, java.util.Arrays.asList("fr", "de"));
+        assert ModelGuidance.languageLock(v2) == ModelDescriptor.Capability.UNSUPPORTED;
+        assert ModelGuidance.detection(v2) == ModelDescriptor.Capability.UNSUPPORTED;
+        assert ModelGuidance.translation(v2) == ModelDescriptor.Capability.UNSUPPORTED;
+        assert ModelGuidance.preferredWords(v2) == ModelGuidance.PreferredWords.WORD_BOOST;
+        checkComparisonRows();
         String imported = ModelPresentation.nameForFile("my_local_recording_model.gguf");
         assert "my local recording model".equals(imported);
         assert !imported.contains(".gguf");
         assert ModelPresentation.importedName("a".repeat(70) + ".gguf").length() <= 49;
+    }
+
+    private static void checkComparisonRows() {
+        ModelDescriptor granite = ModelCatalog.findByFileName(ModelCatalog.GRANITE_5_FILE);
+        ModelDescriptor granite2b = ModelCatalog.findByFileName(ModelCatalog.GRANITE_4_1_2B_FILE);
+        ModelDescriptor base = ModelCatalog.findByFileName("whisper-base-Q4_K_M.gguf");
+        ModelDescriptor turbo = ModelCatalog.findByFileName(ModelCatalog.WHISPER_TURBO_FILE);
+        ModelDescriptor english = ModelCatalog.findByFileName("whisper-tiny.en-Q4_K_M.gguf");
+        ModelDescriptor canary = ModelCatalog.findByFileName("canary-1b-v2-Q4_K_M.gguf");
+        ModelDescriptor flash = ModelCatalog.findByFileName(ModelCatalog.CANARY_FLASH_FILE);
+        ModelDescriptor parakeet = ModelCatalog.verifiedDefault();
+        for (ModelDescriptor automatic : new ModelDescriptor[]{granite, granite2b, parakeet}) {
+            assert ModelGuidance.detection(automatic) == ModelDescriptor.Capability.SUPPORTED;
+            assert ModelGuidance.languageLock(automatic) == ModelDescriptor.Capability.UNSUPPORTED;
+        }
+        assert ModelGuidance.translation(granite2b) == ModelDescriptor.Capability.SUPPORTED;
+        assert ModelGuidance.translation(granite) == ModelDescriptor.Capability.UNSUPPORTED;
+        assert ModelGuidance.translation(base) == ModelDescriptor.Capability.SUPPORTED;
+        assert ModelGuidance.translation(turbo) == ModelDescriptor.Capability.UNSUPPORTED;
+        assert ModelGuidance.translation(english) == ModelDescriptor.Capability.UNSUPPORTED;
+        assert ModelGuidance.translation(parakeet) == ModelDescriptor.Capability.UNSUPPORTED;
+        assert ModelGuidance.translation(canary) == ModelDescriptor.Capability.UNKNOWN;
+        assert ModelGuidance.translation(flash) == ModelDescriptor.Capability.SUPPORTED;
+        assert ModelGuidance.languageLock(base) == ModelDescriptor.Capability.SUPPORTED;
+        assert ModelGuidance.languageLock(english) == ModelDescriptor.Capability.UNSUPPORTED;
+        assert ModelGuidance.languageLock(canary) == ModelDescriptor.Capability.SUPPORTED;
+        assert ModelGuidance.detection(canary) == ModelDescriptor.Capability.UNSUPPORTED;
+        assert ModelGuidance.preferredWords(granite) == ModelGuidance.PreferredWords.AUDIO_CHECK;
+        assert ModelGuidance.preferredWords(granite2b) == ModelGuidance.PreferredWords.TEXT_ONLY;
+        assert ModelGuidance.preferredWords(base) == ModelGuidance.PreferredWords.TEXT_HINTS;
+        assert ModelGuidance.preferredWords(parakeet) == ModelGuidance.PreferredWords.WORD_BOOST;
+        assert ModelGuidance.speed(canary) == ModelGuidance.Speed.UNKNOWN;
+        assert ModelGuidance.speed(granite) == ModelGuidance.Speed.X10;
+        assert ModelGuidance.speed(base) == ModelGuidance.Speed.X5;
+        assert ModelGuidance.speed(granite2b) == ModelGuidance.Speed.BELOW_REALTIME;
+        assert ModelGuidance.speed(flash) == ModelGuidance.Speed.X8;
+        assert ModelGuidance.speed(parakeet) == ModelGuidance.Speed.X3;
+        assert ModelGuidance.speed(turbo) == ModelGuidance.Speed.BELOW_REALTIME;
+        assert ModelGuidance.speed(english) == ModelGuidance.Speed.UNKNOWN;
+        ModelDescriptor nano = ModelCatalog.findByFileName(ModelCatalog.COHERE_2_NANO_FILE);
+        ModelDescriptor gigaam = ModelCatalog.findByFileName(ModelCatalog.GIGAAM_V4_FILE);
+        ModelDescriptor gigaamMultilingual = ModelCatalog.findByFileName(ModelCatalog.GIGAAM_MULTILINGUAL_FILE);
+        assert "Cohere Transcribe 2 Nano".equals(ModelPresentation.nameForFile(nano.fileName));
+        assert "GigaAM v4".equals(ModelPresentation.nameForFile(gigaam.fileName));
+        assert "GigaAM Multilingual v2".equals(ModelPresentation.nameForFile(gigaamMultilingual.fileName));
+        for (ModelDescriptor model : new ModelDescriptor[]{nano, gigaam, gigaamMultilingual}) {
+            assert ModelGuidance.preferredWords(model) == ModelGuidance.PreferredWords.TEXT_ONLY;
+            assert ModelGuidance.translation(model) == ModelDescriptor.Capability.UNSUPPORTED;
+        }
+        assert ModelGuidance.speed(nano) == ModelGuidance.Speed.X6;
+        assert ModelGuidance.languageLock(nano) == ModelDescriptor.Capability.SUPPORTED;
+        assert ModelGuidance.detection(nano) == ModelDescriptor.Capability.SUPPORTED;
+        assert ModelGuidance.speed(gigaam) == ModelGuidance.Speed.X10;
+        assert ModelGuidance.speed(gigaamMultilingual) == ModelGuidance.Speed.X3;
+        ModelDescriptor nemotron = ModelCatalog.findByFileName(ModelCatalog.NEMOTRON_UNIFIED_FILE);
+        assert "Nemotron Unified".equals(ModelPresentation.nameForFile(nemotron.fileName));
+        assert ModelGuidance.preferredWords(nemotron) == ModelGuidance.PreferredWords.WORD_BOOST;
+        assert ModelGuidance.speed(nemotron) == ModelGuidance.Speed.X3;
     }
 }

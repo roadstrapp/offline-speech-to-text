@@ -14,6 +14,10 @@ PYTHON=${PYTHON_BIN:-python3}
     tests.test_audio_lifecycle_regressions -v
   "$PYTHON" -m unittest tests.test_ime_service_lifecycle -v
 )
+# Compile the pure Java transcript store at the Android production language level.
+javac --release 8 -d "$OUT" \
+  "$ROOT/app/src/main/java/dev/notune/transcribe/TranscriptDiagnostics.java"
+
 javac -d "$OUT" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/HomeNavigation.java" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/ModelPresentation.java" \
@@ -52,11 +56,17 @@ javac -d "$OUT" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/EmergencyTranscriptBuffer.java" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/SettingsSchema.java" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/DiagnosticLog.java" \
+  "$ROOT/app/src/main/java/dev/notune/transcribe/DiagnosticReport.java" \
+  "$ROOT/app/src/main/java/dev/notune/transcribe/TranscriptDiagnostics.java" \
+  "$ROOT/tests/TranscriptDiagnosticsTest.java" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/NativeStatus.java" \
   "$ROOT/tests/BehaviorTest.java" \
   "$ROOT/tests/TroubleshootingLeaseTest.java" \
   "$ROOT/tests/DiagnosticRegressionTest.java" \
+  "$ROOT/tests/DiagnosticReportTest.java" \
   "$ROOT/tests/ModelDownloadBoundaryTest.java" \
+  "$ROOT/app/src/main/java/dev/notune/transcribe/CleanupPack.java" \
+  "$ROOT/tests/CleanupPackTest.java" \
   "$ROOT/tests/ModelImportTaskTest.java" \
   "$ROOT/tests/CustomTermsStoreTest.java" \
   "$ROOT/tests/PersonalCorrectionsStoreTest.java" \
@@ -73,8 +83,11 @@ java -ea -cp "$OUT" dev.notune.transcribe.BehaviorTest
 java -ea -cp "$OUT" dev.notune.transcribe.ImeKeepAliveStateTest
 java -ea -cp "$OUT" dev.notune.transcribe.TroubleshootingLeaseTest
 java -ea -cp "$OUT" dev.notune.transcribe.DiagnosticRegressionTest
+java -ea -cp "$OUT" dev.notune.transcribe.DiagnosticReportTest
+java -ea -cp "$OUT" dev.notune.transcribe.TranscriptDiagnosticsTest
 java -ea -cp "$OUT" dev.notune.transcribe.AutoStopDelayTest
 java -ea -cp "$OUT" dev.notune.transcribe.ModelDownloadBoundaryTest
+java -ea -cp "$OUT" dev.notune.transcribe.CleanupPackTest
 java -ea -cp "$OUT" dev.notune.transcribe.ModelImportTaskTest
 java -ea -cp "$OUT" dev.notune.transcribe.CustomTermsStoreTest
 java -ea -cp "$OUT" dev.notune.transcribe.BiasingWordsTest
@@ -155,8 +168,12 @@ rustc --edition 2021 --test "$ROOT/tests/CallerAudioJobTest.rs" -o "$OUT/caller_
 
 javac -d "$OUT" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/RecognitionSessionPolicy.java" \
-  "$ROOT/tests/RecognitionSessionPolicyTest.java"
+  "$ROOT/tests/RecognitionSessionPolicyTest.java" \
+  "$ROOT/app/src/main/java/dev/notune/transcribe/RecognitionFailure.java" \
+  "$ROOT/app/src/main/java/dev/notune/transcribe/FailureReasonStore.java" \
+  "$ROOT/tests/RecognitionFailureTest.java"
 java -ea -cp "$OUT" dev.notune.transcribe.RecognitionSessionPolicyTest
+java -ea -cp "$OUT" dev.notune.transcribe.RecognitionFailureTest
 rustc --edition 2021 --test "$ROOT/src/capture_health.rs" -o "$OUT/capture_health_test"
 "$OUT/capture_health_test"
 

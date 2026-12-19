@@ -3,7 +3,7 @@
     <string name="welcome_title">Entrada de voz y subtítulos</string>
     <string name="welcome_subtitle">Totalmente sin conexión, privado y rápido.</string>
 
-    <string name="section_ime">Alternativa: teclado de voz</string>
+    <string name="section_ime">Teclado de voz</string>
     <string name="desc_ime">¿Prefieres un teclado dedicado? Activa el teclado Offline Speech to Text y cambia a él desde el selector de teclados cuando quieras la entrada de voz como teclado propio.</string>
     <string name="btn_ime_settings">Abrir ajustes del teclado</string>
 
@@ -53,7 +53,7 @@
     <string name="model_desc_whisper_small">99 idiomas, compacto; traduce al inglés</string>
     <string name="model_desc_nemotron">40 idiomas incl. chino, japonés, coreano, árabe, hindi; con puntuación</string>
 
-    <string name="model_desc_whisper_turbo">99 idiomas, el más preciso de esta lista; no traduce</string>
+    <string name="model_desc_whisper_turbo">%1$s · Prueba Base para dictar más rápido</string>
     <string name="model_desc_browse">Explorar todos los modelos de transcribe.cpp</string>
 
     <string name="models_loading">Cargando modelo…</string>
@@ -70,11 +70,29 @@
     <string name="models_delete">Eliminar modelo</string>
     <string name="models_delete_confirm">¿Eliminar %1$s del almacenamiento de la app?</string>
     <string name="models_language_section">Idioma</string>
-    <string name="models_language_desc">Usa «Automático» salvo si el idioma o alfabeto es incorrecto; las opciones no compatibles se ignoran.</string>
+    <string name="models_language_desc">Usa «Automático» si el modelo detecta el idioma. Con Canary, elige el idioma que hablas.</string>
     <string name="models_language_auto">Automático</string>
     <string name="models_language_saved">Idioma guardado</string>
+    <string name="spoken_languages_title">Idiomas que hablo</string>
+    <string name="spoken_languages_button">Idiomas que hablo</string>
+    <string name="spoken_languages_button_set">Idiomas que hablo · %1$s</string>
+    <string name="spoken_languages_desc">Elige de 2 a 8 idiomas. En los modelos compatibles, el detector elige entre los idiomas de tu lista. Granite Speech 5 y 4.1 comprueban si admiten todos los idiomas elegidos, pero también pueden reconocer otros.</string>
+    <string name="spoken_languages_unavailable">%1$s ignora esta lista. Canary 1B v2 puede usarla si admite todos tus idiomas.</string>
+    <string name="spoken_languages_use_canary">Usar Canary 1B v2</string>
+    <string name="spoken_languages_get_canary">Obtener Canary 1B v2</string>
+    <string name="spoken_languages_clear_list">Borrar lista de idiomas</string>
+    <string name="spoken_languages_clear">Borrar</string>
+    <string name="spoken_languages_save_failed">No se pudieron guardar los idiomas.</string>
+    <string name="spoken_languages_detector_title">Detector de idioma</string>
+    <string name="spoken_languages_detector_body">Para guardar una lista de idiomas se necesita una descarga única (%1$s, Apache-2.0). Whisper multilingüe y Canary usan el detector para elegir un idioma de la lista. Granite no lo usa. Elige «Ahora no» para mantener el ajuste actual.</string>
+    <string name="spoken_languages_download">Descargar</string>
+    <string name="spoken_languages_later">Ahora no</string>
+    <string name="spoken_languages_retry">Reintentar</string>
+    <string name="spoken_languages_downloading">Descargando el detector de idioma…</string>
+    <string name="spoken_languages_download_failed">Error de descarga. %1$s</string>
+    <string name="model_download_unpack_failed">Los archivos descargados no superaron la verificación.</string>
     <string name="models_translate">Traducir al inglés</string>
-    <string name="models_translate_desc">Para modelos compatibles (p. ej. Whisper): el habla en cualquier idioma se convierte en texto en inglés, también en los subtítulos en directo. Los demás modelos lo ignoran.</string>
+    <string name="models_translate_desc">Los modelos compatibles traducen los idiomas admitidos al inglés, también en los subtítulos en directo. Granite 4.1 2B permite traducir. Granite Speech 5 solo transcribe.</string>
     <string name="btn_models">Gestionar modelos de voz</string>
     <string name="models_threads_section">Hilos de CPU</string>
     <string name="models_threads_desc">Se recomienda «Automático». Prueba otro valor solo si la transcripción es lenta.</string>
@@ -93,8 +111,8 @@
     <string name="theme_dark">Oscuro</string>
 
     <string name="section_voice">Entrada de voz</string>
-    <string name="voice_status_ready">Listo. En cualquier app, toca el micrófono de un teclado compatible y tu voz se escribe en el campo de texto.</string>
-    <string name="voice_status_almost">Casi listo. Cuando toques el micrófono de tu teclado, elige «Offline Speech to Text» y luego «Siempre». Toca «Probar entrada de voz» abajo para configurarlo ahora.</string>
+    <string name="voice_status_ready">Entrada de voz lista</string>
+    <string name="voice_status_almost">Elige OSTT al abrir la entrada de voz</string>
     <string name="btn_voice_try">Probar entrada de voz</string>
     <string name="btn_voice_grant">Conceder acceso al micrófono</string>
     <string name="btn_voice_help">Ayuda de configuración</string>
@@ -130,7 +148,7 @@
 <string name="file_save_failed">No se pudo guardar la transcripción</string>
 <string name="file_not_audio">Este archivo no parece ser de audio</string>
     <string name="setting_bluetooth_mic">Usar el micrófono Bluetooth si está conectado</string>
-    <string name="setting_bluetooth_mic_desc">Graba con unos auriculares Bluetooth o un audífono LE Audio conectados en el teclado de voz, la ventana emergente, la grabación larga y la entrada de voz de otras apps. Mientras su micrófono está activo, los auriculares pasan al modo de llamada, así que la música y demás sonidos se oyen con menor calidad hasta que termina la grabación. Si no hay ninguno conectado, se usa el micrófono del teléfono.</string>
+    <string name="setting_bluetooth_mic_desc">Usa el micrófono del teléfono si no hay auriculares conectados. La calidad del audio Bluetooth puede bajar al grabar.</string>
     <string name="mic_toggle_bluetooth">Micro Bluetooth</string>
     <string name="mic_toggle_phone">Micro del teléfono</string>
     <string name="mic_toggle_desc_bluetooth">Grabando con el micrófono Bluetooth. Toca para cambiar al micrófono del teléfono.</string>

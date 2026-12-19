@@ -1,0 +1,107 @@
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="ostt_models">Models</string>
+    <string name="ostt_brand" translatable="false">OSTT</string>
+    <string name="ostt_private">On device</string>
+    <string name="ostt_title">Set up dictation</string>
+    <string name="ostt_intro">Download a speech model once. Your voice stays on this device.</string>
+    <string name="ostt_suggestion">Recommended for %1$s</string>
+    <string name="ostt_generic">Recommended for this phone</string>
+    <string name="ostt_no_match">Choose a compatible model</string>
+    <string name="ostt_no_match_body">Check available storage, languages and translation settings, or import a model.</string>
+    <string name="ostt_granite">Good for short messages. Checks saved phrases against the audio in Auto or English.</string>
+    <string name="ostt_download_size">Download · %1$s</string>
+    <string name="ostt_compare">Compare models</string>
+    <string name="ostt_more">All models and imports</string>
+    <string name="ostt_language_options">Choose a language</string>
+    <plurals name="ostt_language_count">
+        <item quantity="one">%d language</item>
+        <item quantity="other">%d languages</item>
+    </plurals>
+    <string name="ostt_dictate">Tap to dictate</string>
+    <string name="ostt_dictated">Your transcription</string>
+    <string name="ostt_done">Done</string>
+    <string name="ostt_active_model">%1$s · %2$s</string>
+    <string name="ostt_auto">Auto</string>
+    <string name="ostt_tools">Tools</string>
+    <string name="ostt_keyboard_detail">Dictate in other apps</string>
+    <string name="ostt_file">Transcribe a file</string>
+    <string name="ostt_file_detail">Audio recordings and voice notes</string>
+    <string name="ostt_subtitle_detail">Caption audio playing on your phone</string>
+    <string name="ostt_dictation">Dictation</string>
+    <string name="ostt_input">Voice input</string>
+    <string name="ostt_input_help">Choose OSTT in Android</string>
+    <string name="ostt_keyboard_settings">Layout and insertion</string>
+    <string name="ostt_recording_detail">Microphone and silence detection</string>
+    <string name="ostt_language">Languages</string>
+    <string name="ostt_app">App</string>
+    <string name="ostt_advanced_detail">Benchmarks and cleanup preview</string>
+    <string name="ostt_advanced_basic">Benchmarks and early processing</string>
+    <string name="ostt_about">About OSTT</string>
+    <string name="ostt_subtitle_settings">Subtitle settings</string>
+    <string name="ostt_permission_hint">Tap to allow microphone access</string>
+    <string name="ostt_mic_settings">Open microphone settings</string>
+    <string name="ostt_picker_unavailable">No audio file picker available</string>
+    <string name="ostt_show_download">View download</string>
+    <string name="ostt_retry_model">Check model</string>
+    <string name="ostt_change_language">Change language</string>
+
+    <style name="OsttHeading">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textSize">34sp</item>
+        <item name="android:letterSpacing">-0.03</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textColor">@color/colorOnSurface</item>
+        <item name="android:accessibilityHeading" tools:targetApi="28">true</item>
+    </style>
+    <style name="OsttBody">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:lineSpacingExtra">3dp</item>
+        <item name="android:layout_marginTop">8dp</item>
+        <item name="android:textColor">@color/colorOnSurfaceVariant</item>
+    </style>
+    <style name="OsttLabel">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textAllCaps">true</item>
+        <item name="android:letterSpacing">0.11</item>
+        <item name="android:layout_marginTop">22dp</item>
+        <item name="android:layout_marginBottom">6dp</item>
+        <item name="android:textColor">@color/colorPrimary</item>
+        <item name="android:accessibilityHeading" tools:targetApi="28">true</item>
+    </style>
+    <style name="OsttLine">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">1dp</item>
+        <item name="android:background">@color/ostt_divider</item>
+        <item name="android:importantForAccessibility">no</item>
+    </style>
+    <style name="OsttHomeLink" parent="Widget.Material3.Button.TextButton">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:textSize">16sp</item>
+        <item name="iconGravity">textStart</item>
+        <item name="iconSize">20dp</item>
+    </style>
+    <declare-styleable name="HomeAction">
+        <attr name="homeIcon" format="reference"/>
+        <attr name="homeLabel" format="string"/>
+        <attr name="homeDetail" format="string"/>
+    </declare-styleable>
+    <style name="OsttAction">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minHeight">68dp</item>
+        <item name="android:paddingVertical">12dp</item>
+        <item name="android:background">?attr/selectableItemBackground</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+    </style>
+    <string name="ostt_copy_failed">Could not copy. Select part of the text and try again.</string>
+    <string name="ostt_dictation_busy">Finish the current dictation first.</string>
+</resources>
