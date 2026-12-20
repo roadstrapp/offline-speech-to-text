@@ -26,7 +26,7 @@ struct FileSession {
     job: Option<TranscriptionJob>,
     /// Words the caller sent for this request (`EXTRA_BIASING_STRINGS`); empty for
     /// the share screen and the activity contract.
-    request_terms: Vec<String>,
+    request: engine::RecognitionRequest,
     failed: bool,
     finished: bool,
 }
@@ -57,19 +57,12 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_FileTranscription_nativ
     owner: JObject,
     partials: jboolean,
     biasing_words: jni::objects::JString,
+    language: jni::objects::JString,
+    model_name: jni::objects::JString,
 ) -> jlong {
-    // One word per line, null for none; bounded and validated again, never logged.
-    let request_terms = if biasing_words.is_null() {
-        Vec::new()
-    } else {
-        match env.get_string(&biasing_words) {
-            Ok(raw) => crate::custom_terms::parse_request_terms(&String::from(raw)),
-            Err(_) => {
-                let _ = env.exception_clear();
-                Vec::new()
-            }
-        }
-    };
+    let request = crate::recog_service::recognition_request(
+        &mut env, &biasing_words, &language, &model_name,
+    );
     let Ok(vm) = env.get_java_vm() else {
         return 0;
     };
@@ -83,7 +76,7 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_FileTranscription_nativ
         assembled: String::new(),
         engine: None,
         job: None,
-        request_terms,
+        request,
         failed: false,
         finished: false,
     }));
@@ -140,7 +133,7 @@ fn ensure_job(s: &mut FileSession) -> Result<usize, String> {
     if s.engine.is_none() {
         let engine = engine::get_engine().ok_or("model not ready")?;
         let locked = engine.lock().map_err(|_| "model unavailable")?;
-        s.job = Some(locked.begin_request_transcription(&s.request_terms));
+        s.job = Some(locked.begin_request_transcription(&s.request)?);
         drop(locked);
         s.engine = Some(engine);
     }

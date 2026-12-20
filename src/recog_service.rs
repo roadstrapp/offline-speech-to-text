@@ -135,8 +135,7 @@ struct CallerJob {
     /// The one published `EndReason` (0 until the input ends); set by whoever
     /// finalizes the input, and the only source of the tail's priority.
     end_reason: AtomicU8,
-    /// Words the caller sent for this request; see `request_terms`.
-    request_terms: Vec<String>,
+    request: engine::RecognitionRequest,
     /// Audio from neighbouring requests the caller declared as context only.
     edges: Mutex<crate::context_edges::EdgeAudio>,
     /// Whether the request's Java callback captured an opt-in transcript diagnostic token.
@@ -299,27 +298,41 @@ fn call_metrics(env: &mut JNIEnv, obj: &JObject, audio_ms: u64, compute_ms: u64)
     }
 }
 
-/// The request's `EXTRA_BIASING_STRINGS`, one word per line as the service joined them
-/// (null when the caller sent none). Bounded and validated again here; never logged.
-fn request_terms(env: &mut JNIEnv, words: &JString) -> Vec<String> {
-    if words.is_null() {
-        return Vec::new();
-    }
-    match env.get_string(words) {
-        Ok(raw) => crate::custom_terms::parse_request_terms(&String::from(raw)),
-        Err(_) => {
-            let _ = env.exception_clear();
-            Vec::new()
+/// JNI inputs are scoped to this request. Terms were sanitized by Java, and
+/// are bounded again here. Language/model options came from local admission.
+pub(crate) fn recognition_request(
+    env: &mut JNIEnv,
+    words: &JString,
+    language: &JString,
+    model_name: &JString,
+) -> engine::RecognitionRequest {
+    fn optional_string(env: &mut JNIEnv, value: &JString) -> Option<String> {
+        if value.is_null() {
+            return None;
         }
+        match env.get_string(value) {
+            Ok(raw) => Some(String::from(raw)),
+            Err(_) => {
+                let _ = env.exception_clear();
+                None
+            }
+        }
+    }
+
+    engine::RecognitionRequest {
+        terms: optional_string(env, words).as_deref()
+            .map(crate::custom_terms::parse_request_terms).unwrap_or_default(),
+        language: optional_string(env, language),
+        model_name: optional_string(env, model_name),
     }
 }
 
 // --- JNI entry points ---------------------------------------------------------
 
-/// Called from `onCreate`. Warms up the model in the background so the first
-/// recognition after a cold bind is as fast as possible.
+/// Starts model loading alongside microphone capture. A support-only bind
+/// does not start loading.
 #[no_mangle]
-pub unsafe extern "system" fn Java_dev_notune_transcribe_VoiceRecognitionService_initNative(
+pub unsafe extern "system" fn Java_dev_notune_transcribe_VoiceRecognitionService_warmModel(
     env: JNIEnv,
     _class: JClass,
     service: JObject,
@@ -350,8 +363,10 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_VoiceRecognitionService
     _class: JClass,
     service: JObject,
     biasing_words: JString,
+    language: JString,
+    model_name: JString,
 ) {
-    let request_terms = request_terms(&mut env, &biasing_words);
+    let request = recognition_request(&mut env, &biasing_words, &language, &model_name);
     let jvm = match env.get_java_vm() {
         Ok(vm) => Arc::new(vm),
         Err(_) => return,
@@ -361,7 +376,7 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_VoiceRecognitionService
         Err(_) => return,
     };
 
-    let (shared, stream_holder) = match begin_session(&jvm, target, request_terms) {
+    let (shared, stream_holder) = match begin_session(&jvm, target, request) {
         Some(session) => session,
         None => return,
     };
@@ -461,6 +476,8 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_VoiceRecognitionService
     channel_count: jint,
     encoding: jint,
     biasing_words: JString,
+    language: JString,
+    model_name: JString,
     leading_context_ms: jint,
     trailing_context_ms: jint,
 ) -> jboolean {
@@ -469,7 +486,7 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_VoiceRecognitionService
         return JNI_FALSE;
     }
     let source = File::from_raw_fd(fd);
-    let request_terms = request_terms(&mut env, &biasing_words);
+    let request = recognition_request(&mut env, &biasing_words, &language, &model_name);
     let jvm = match env.get_java_vm() {
         Ok(vm) => Arc::new(vm),
         Err(_) => {
@@ -521,7 +538,7 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_VoiceRecognitionService
             first_data_ms: AtomicU64::new(u64::MAX),
             input_end_ms: AtomicU64::new(u64::MAX),
             end_reason: AtomicU8::new(0),
-            request_terms,
+            request,
             edges: Mutex::new(edges),
             trace_transcript,
             started_at: Instant::now(),
@@ -693,7 +710,7 @@ fn fail_microphone(env: &mut JNIEnv, shared: &Arc<Endpoint>) {
 fn begin_session(
     jvm: &Arc<jni::JavaVM>,
     target: GlobalRef,
-    request_terms: Vec<String>,
+    request: engine::RecognitionRequest,
 ) -> Option<(Arc<Endpoint>, Arc<Mutex<Option<SendStream>>>)> {
     // A second wrapper start must never replace the process-global owner.
     // Busy, not an audio fault: the keyboard, popup or long recording holds
@@ -713,10 +730,10 @@ fn begin_session(
     }
 
     let now = Instant::now();
-    let background = Arc::new(BackgroundTranscriber::start_with_request_terms(
+    let background = Arc::new(BackgroundTranscriber::start_recognition_request(
         jvm.clone(),
         target.clone(),
-        request_terms,
+        request,
     ));
     let shared = Arc::new(Endpoint {
         audio_buffer: Mutex::new(CaptureBuffer::default()),
@@ -1093,13 +1110,13 @@ fn run_caller_decode(job: &Arc<CallerJob>, timing: &mut CallerTiming) -> CallerD
             } else {
                 None
             };
-            (
+            Ok::<_, String>((
                 guard.file_window_limit(),
-                guard.begin_request_transcription(&job.request_terms),
+                guard.begin_request_transcription(&job.request)?,
                 model_basename,
-            )
+            ))
         }))
-        .map_err(|_| "transcription setup failed unexpectedly".to_string())?;
+        .map_err(|_| "transcription setup failed unexpectedly".to_string())??;
         Ok((eng, setup))
     })();
     // Recorded on failure too, so a slow failed load is visible.

@@ -47,6 +47,7 @@ static ACTIVE_THREADS: AtomicI32 = AtomicI32::new(0);
 /// Settings captured once for a complete user transcription.
 #[derive(Clone)]
 pub(crate) struct TranscriptionJob {
+    requested_language: Option<String>,
     granite: bool,
     run_ext: Option<transcribe_cpp::RunExtension>,
     /// Phrase-boosting terms for models with the runtime's vocabulary feature
@@ -71,6 +72,14 @@ pub(crate) struct TranscriptionJob {
     /// Proposed Preferred words replacements in the corresponding raw text.
     window_edits: Vec<crate::granite_acoustic::Edit>,
     acoustic_edits: Vec<crate::granite_acoustic::Edit>,
+}
+
+/// Options admitted by the Android recognition service for a single request.
+#[derive(Default)]
+pub(crate) struct RecognitionRequest {
+    pub(crate) terms: Vec<String>,
+    pub(crate) language: Option<String>,
+    pub(crate) model_name: Option<String>,
 }
 
 impl TranscriptionJob {
@@ -175,6 +184,7 @@ mod transcript_diagnostic_tests {
             ],
             corrections: None,
             text: String::new(),
+            requested_language: None,
             output_language: crate::transcript_cleanup::OutputLanguage::Other,
             prepared_windows: 0,
             prepared_text: String::new(),
@@ -552,12 +562,25 @@ impl Engine {
     }
 
     pub(crate) fn begin_transcription(&self) -> TranscriptionJob {
-        self.begin_request_transcription(&[])
+        self.begin_job(&[], None)
     }
 
-    /// As `begin_transcription`, for a recognition-service request whose caller sent
-    /// words of its own. They join the user's list for this job only.
-    pub(crate) fn begin_request_transcription(&self, request_terms: &[String]) -> TranscriptionJob {
+    /// Validate the model picked at admission against the loaded engine. A transfer,
+    /// settings change or fallback between admission and decoding must not silently
+    /// use a different model for this request.
+    pub(crate) fn begin_request_transcription(
+        &self,
+        request: &RecognitionRequest,
+    ) -> Result<TranscriptionJob, String> {
+        if let Some(expected) = &request.model_name {
+            if self.loaded_model_basename() != *expected {
+                return Err("The speech model changed; try again".into());
+            }
+        }
+        Ok(self.begin_job(&request.terms, request.language.as_deref()))
+    }
+
+    fn begin_job(&self, request_terms: &[String], language: Option<&str>) -> TranscriptionJob {
         // Snapshot once per complete transcription. Only models with prompt
         // support receive a recognition hint, but every model can restore the
         // spelling of a recognized preferred term after decoding. A prompt is
@@ -572,6 +595,7 @@ impl Engine {
         // Exact personal corrections are model-independent, including for
         // Parakeet. Snapshot them beside the Whisper prompt.
         TranscriptionJob {
+            requested_language: language.map(str::to_owned),
             granite: self.diagnostic_family == GRANITE_FAMILY,
             vocabulary,
             corrections,
@@ -636,9 +660,9 @@ impl Engine {
             } else {
                 samples
             };
-            let transcript = self.run(samples, &job.run_ext, &job.vocabulary)?;
+            let transcript = self.run(samples, &job.run_ext, &job.vocabulary, job.requested_language.as_deref())?;
             if !transcript.text.trim().is_empty() {
-                job.output_language = job.output_language.combine(self.output_language(transcript.language.as_deref()));
+                job.output_language = job.output_language.combine(self.output_language(transcript.language.as_deref(), job.requested_language.as_deref()));
             }
             append_piece(&mut job.text, transcript.text.trim());
         }
@@ -746,7 +770,7 @@ impl Engine {
         } else {
             &job.vocabulary
         };
-        let transcript = self.run(audio, &job.run_ext, vocab)?;
+        let transcript = self.run(audio, &job.run_ext, vocab, job.requested_language.as_deref())?;
         Ok(transcript.text.trim().to_owned())
     }
 
@@ -768,12 +792,12 @@ impl Engine {
         };
         let terms = job.preferred_terms.as_deref().unwrap_or_default();
         let (transcript, observed) = if self.writes_control_markers && !terms.is_empty() {
-            self.run_once_observed(audio, &job.run_ext, &job.vocabulary, terms)?
+            self.run_once_observed(audio, &job.run_ext, &job.vocabulary, terms, job.requested_language.as_deref())?
         } else {
-            (self.run(audio, &job.run_ext, &job.vocabulary)?, Default::default())
+            (self.run(audio, &job.run_ext, &job.vocabulary, job.requested_language.as_deref())?, Default::default())
         };
         let next = transcript.text.trim();
-        let language = self.output_language(transcript.language.as_deref());
+        let language = self.output_language(transcript.language.as_deref(), job.requested_language.as_deref());
         if !next.is_empty() {
             job.output_language = job.output_language.combine(language);
         }
@@ -825,20 +849,20 @@ fn append_piece(target: &mut String, piece: &str) {
 }
 
 impl Engine {
-    fn output_language(&self, detected: Option<&str>) -> crate::transcript_cleanup::OutputLanguage {
+    fn output_language(&self, detected: Option<&str>, requested: Option<&str>)
+        -> crate::transcript_cleanup::OutputLanguage
+    {
         use crate::transcript_cleanup::OutputLanguage;
-        if self.output_is_english(detected) { OutputLanguage::English }
-        else if detected.is_some() || self.language.is_some() { OutputLanguage::Other }
-        else { OutputLanguage::Unknown }
-    }
-
-    fn output_is_english(&self, detected: Option<&str>) -> bool {
-        crate::english_fillers::known_english_output(
+        let known_english = crate::english_fillers::known_english_output(
             detected,
-            self.language.as_deref(),
+            requested.or(self.language.as_deref()),
             self.english_only_model,
-            self.translates_to_english,
-        )
+            requested.is_none() && self.translates_to_english,
+        );
+        if known_english { OutputLanguage::English }
+        else if detected.is_some() || requested.is_some() || self.language.is_some() {
+            OutputLanguage::Other
+        } else { OutputLanguage::Unknown }
     }
 
     fn run_extension(&self, prompt: Option<String>) -> Option<transcribe_cpp::RunExtension> {
@@ -863,8 +887,9 @@ impl Engine {
         samples: &[f32],
         run_ext: &Option<transcribe_cpp::RunExtension>,
         vocabulary: &[String],
+        requested: Option<&str>,
     ) -> Result<transcribe_cpp::Transcript, String> {
-        let mut transcript = self.run_once(samples, run_ext, vocabulary)?;
+        let mut transcript = self.run_once(samples, run_ext, vocabulary, requested)?;
         if self.punctuates_keyword_runs_separately
             && !vocabulary.is_empty()
             && !crate::punctuation_transfer::has_sentence_punctuation(&transcript.text)
@@ -873,7 +898,7 @@ impl Engine {
             // The keyword prompt gives the listed names but no sentence punctuation. A plain
             // decode of the same audio supplies the punctuation; if it fails the keyword
             // text stands as it is.
-            match self.run_once(samples, run_ext, &[]) {
+            match self.run_once(samples, run_ext, &[], requested) {
                 Ok(plain) => {
                     transcript.text = crate::punctuation_transfer::transfer(&transcript.text, &plain.text);
                 }
@@ -888,8 +913,10 @@ impl Engine {
         samples: &[f32],
         run_ext: &Option<transcribe_cpp::RunExtension>,
         vocabulary: &[String],
+        requested: Option<&str>,
     ) -> Result<transcribe_cpp::Transcript, String> {
-        self.run_once_observed(samples, run_ext, vocabulary, &[]).map(|(transcript, _)| transcript)
+        self.run_once_observed(samples, run_ext, vocabulary, &[], requested)
+            .map(|(transcript, _)| transcript)
     }
 
     fn run_once_observed(
@@ -898,6 +925,7 @@ impl Engine {
         run_ext: &Option<transcribe_cpp::RunExtension>,
         vocabulary: &[String],
         terms: &[String],
+        requested: Option<&str>,
     ) -> Result<(transcribe_cpp::Transcript, crate::granite_acoustic::Observed), String> {
         let range = crate::endpoint::speech_range(samples);
         let samples = &samples[range];
@@ -905,13 +933,20 @@ impl Engine {
             return Ok((transcribe_cpp::Transcript::default(), Default::default()));
         }
         let samples = &*crate::model_output::padded_for_run(samples);
-        // The detected language is per run: it never replaces the user's fixed hint, and a model
-        // that rejects it must fail rather than silently leave the allowed set.
-        let mut detected = self.detector.as_mut().map(|detector| detector.detect(samples));
+        // An explicit request bypasses the configured detector. Neither this language nor
+        // a detected language may degrade the user's fixed hint on rejection.
+        let mut detected = requested.map(str::to_owned)
+            .or_else(|| self.detector.as_mut().map(|detector| detector.detect(samples)));
+        let (task, target_language) = if requested.is_some() {
+            // The Android language request is for transcription in that language.
+            (transcribe_cpp::Task::Transcribe, None)
+        } else {
+            (self.task, self.target_language.clone())
+        };
         loop {
             let run_language = effective_run_language(
                 self.is_granite_llm,
-                self.task,
+                task,
                 detected.as_deref(),
                 self.language.as_deref(),
             );
@@ -922,8 +957,8 @@ impl Engine {
             };
             let opts = transcribe_cpp::RunOptions {
                 language: run_language,
-                target_language: self.target_language.clone(),
-                task: self.task,
+                target_language: target_language.clone(),
+                task,
                 family: run_ext.clone(),
                 vocabulary: vocabulary.to_vec(),
                 ..Default::default()
@@ -934,7 +969,7 @@ impl Engine {
                 Ok(mut transcript) => {
                     // Most models do not report a language when given one; the cleanup stage
                     // needs to know which language this was.
-                    if transcript.language.is_none() {
+                    if requested.is_some() || transcript.language.is_none() {
                         transcript.language = detected.take();
                     }
                     return Ok((transcript, observed));
@@ -948,7 +983,9 @@ impl Engine {
                     ..
                 }) => {
                     let mut transcript = without_control_markers(*transcript, markers);
-                    if transcript.language.is_none() { transcript.language = detected.take(); }
+                    if requested.is_some() || transcript.language.is_none() {
+                        transcript.language = detected.take();
+                    }
                     return Ok((transcript, Default::default()));
                 }
                 Err(transcribe_cpp::Error::Unsupported(msg)) if detected.is_some() => {
@@ -1497,6 +1534,7 @@ mod tests {
     #[test]
     fn final_text_removes_fillers_only_from_known_english_output() {
         let job = |english_output| TranscriptionJob {
+            requested_language: None,
             granite: false,
             run_ext: None,
             vocabulary: Vec::new(),

@@ -59,6 +59,10 @@ final class SpokenLanguages {
         }
     }
 
+    static String fixedHint(File filesDir) {
+        return primary(readFile(new File(filesDir, HINT_FILE)));
+    }
+
     static boolean needsDetector(List<String> codes) {
         return codes.size() >= 2;
     }

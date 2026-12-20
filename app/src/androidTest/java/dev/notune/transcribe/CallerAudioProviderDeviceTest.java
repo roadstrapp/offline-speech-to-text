@@ -7,6 +7,8 @@ import android.media.AudioFormat;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 import android.speech.RecognitionListener;
+import android.speech.RecognitionSupport;
+import android.speech.RecognitionSupportCallback;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import java.io.ByteArrayOutputStream;
@@ -51,6 +53,93 @@ final class CallerAudioProviderDeviceTest {
             fixture.runOnMainSync(() -> recognizer[0].destroy());
             fixture.waitForIdleSync();
         }
+    }
+
+    /** Check the public request contract before and after a verified model install. */
+    @android.annotation.TargetApi(33)
+    static Bundle runReadiness(Instrumentation fixture, boolean installModel) throws Exception {
+        android.content.Context context = fixture.getTargetContext();
+        if (!context.getPackageName().equals("app.offlinespeechtotext.validation")) {
+            throw new AssertionError("readiness fixture requires validation package");
+        }
+        SpeechRecognizer[] recognizer = new SpeechRecognizer[1];
+        fixture.runOnMainSync(() -> recognizer[0] = SpeechRecognizer.createSpeechRecognizer(
+                context, new ComponentName(context, VoiceRecognitionService.class)));
+        ModelDescriptor canary = ModelCatalog.findByFileName(ModelCatalog.CANARY_FLASH_FILE);
+        File files = context.getFilesDir();
+        File storedHint = new File(files, "model_language");
+        File active = new File(files, "active_model");
+        Bundle timings = new Bundle();
+        try {
+            if (active.exists()) throw new AssertionError("start with a fresh validation package");
+            timings.putLong("cold_check_ms", verifyReadiness(fixture, recognizer[0], null, "setup:und"));
+            verifyReadiness(fixture, recognizer[0], "de-DE", "setup:de-DE");
+            verifyReadiness(fixture, recognizer[0], "qaa", "error:12");
+            verifyReadiness(fixture, recognizer[0], "en--US", "error:5");
+            Outcome missing = attempt(fixture, recognizer[0], new byte[320], false);
+            if (missing.error != SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE)
+                throw new AssertionError("missing model request did not reject before capture");
+
+            if (installModel) {
+                ModelInstaller.installVerified(files, new File(files, "readiness-staged.gguf"),
+                        canary, () -> false);
+                Files.write(storedHint.toPath(), java.util.Collections.singletonList("de"));
+                verifyReadiness(fixture, recognizer[0], null, "ready:und");
+                verifyReadiness(fixture, recognizer[0], "en-GB", "ready:en-GB");
+                verifyReadiness(fixture, recognizer[0], "ru", "error:12");
+
+                byte[] original = Files.readAllBytes(active.toPath());
+                Files.delete(active.toPath());
+                Outcome changed = attempt(fixture, recognizer[0], new byte[320], false, null, 0, 0, "en-GB");
+                if (changed.error != SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE)
+                    throw new AssertionError("activation changed after the check but admission continued");
+                Files.write(active.toPath(), original);
+                long started = android.os.SystemClock.elapsedRealtime();
+                Outcome explicit = attempt(fixture, recognizer[0], benchmarkPcm(fixture), false,
+                        null, 0, 0, "en-GB");
+                timings.putLong("cold_recognition_ms", android.os.SystemClock.elapsedRealtime() - started);
+                if (explicit.error != 0 || explicit.feederFailed || explicit.text == null
+                        || !explicit.text.toLowerCase(java.util.Locale.ROOT).contains("your country"))
+                    throw new AssertionError("explicit English against German preference failed; error=" + explicit.error);
+                if (!Files.readAllLines(storedHint.toPath()).equals(java.util.Collections.singletonList("de")))
+                    throw new AssertionError("explicit request changed the configured language");
+            }
+            return timings;
+        } finally {
+            fixture.runOnMainSync(() -> recognizer[0].destroy());
+            fixture.waitForIdleSync();
+        }
+    }
+
+    @android.annotation.TargetApi(33)
+    private static long verifyReadiness(Instrumentation fixture, SpeechRecognizer recognizer,
+            String language, String expected) throws Exception {
+        CountDownLatch terminal = new CountDownLatch(1);
+        String[] result = new String[1];
+        Intent request = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
+        if (language != null) request.putExtra(RecognizerIntent.EXTRA_LANGUAGE, language);
+        long started = android.os.SystemClock.elapsedRealtime();
+        fixture.runOnMainSync(() -> recognizer.checkRecognitionSupport(
+                request, Runnable::run, new RecognitionSupportCallback() {
+                    @Override public void onSupportResult(RecognitionSupport support) {
+                        if (!support.getInstalledOnDeviceLanguages().isEmpty())
+                            result[0] = "ready:" + String.join(",", support.getInstalledOnDeviceLanguages());
+                        else if (!support.getSupportedOnDeviceLanguages().isEmpty())
+                            result[0] = "setup:" + String.join(",", support.getSupportedOnDeviceLanguages());
+                        else result[0] = "empty";
+                        terminal.countDown();
+                    }
+
+                    @Override public void onError(int error) {
+                        result[0] = "error:" + error;
+                        terminal.countDown();
+                    }
+                }));
+        if (!terminal.await(10, TimeUnit.SECONDS) || !expected.equals(result[0]))
+            throw new AssertionError("expected " + expected + ", got " + result[0]);
+        return android.os.SystemClock.elapsedRealtime() - started;
     }
 
     private static void verifyContextFraming(Instrumentation fixture, SpeechRecognizer recognizer,
@@ -567,6 +656,12 @@ final class CallerAudioProviderDeviceTest {
     private static Outcome attempt(Instrumentation fixture, SpeechRecognizer recognizer,
             byte[] pcm, boolean stop, ArrayList<String> biasingWords, int leadingMs, int trailingMs)
             throws Exception {
+        return attempt(fixture, recognizer, pcm, stop, biasingWords, leadingMs, trailingMs, null);
+    }
+
+    private static Outcome attempt(Instrumentation fixture, SpeechRecognizer recognizer,
+            byte[] pcm, boolean stop, ArrayList<String> biasingWords, int leadingMs, int trailingMs,
+            String language) throws Exception {
         CountDownLatch terminal = new CountDownLatch(1);
         CountDownLatch ready = new CountDownLatch(1);
         java.util.concurrent.atomic.AtomicBoolean feederFailed = new java.util.concurrent.atomic.AtomicBoolean();
@@ -603,6 +698,7 @@ final class CallerAudioProviderDeviceTest {
                         .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, 16000)
                         .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
                         .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT);
+                if (language != null) intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, language);
                 if (biasingWords != null) intent.putStringArrayListExtra(BiasingWords.EXTRA, biasingWords);
                 if (leadingMs != 0) intent.putExtra(VoiceRecognitionService.EXTRA_LEADING_CONTEXT_MS, leadingMs);
                 if (trailingMs != 0) intent.putExtra(VoiceRecognitionService.EXTRA_TRAILING_CONTEXT_MS, trailingMs);

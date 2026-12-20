@@ -83,6 +83,32 @@ recognizer.startListening(
 
 Grant `RECORD_AUDIO` to the component that opens the microphone. Android may prevent an unselected, non-preinstalled recognition service from inheriting the caller's while-in-use microphone capability; that commonly ends as `SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS`. Choose a supported capture path before retrying. Either use verified caller-supplied audio or fall back to the provider activity before recording.
 
+## Check the speech model before recording
+
+On Android 13 and later, call `SpeechRecognizer.checkRecognitionSupport` on the same
+verified component before taking the microphone or opening the audio pipe. Use the
+recognition intent's language and offline options. The response describes the model
+configuration for that request at the time of the check:
+
+| Response | Meaning |
+|---|---|
+| Installed on-device language | The selected model can handle the request. |
+| Pending on-device language | A user-started transfer can make the request available. |
+| Supported on-device language | The user needs to finish model setup in the provider. |
+| `ERROR_LANGUAGE_NOT_SUPPORTED` | The selected model cannot honor that language. |
+| `ERROR_CANNOT_CHECK_SUPPORT` | The provider cannot verify readiness, for example for an imported model. |
+
+An omitted `EXTRA_LANGUAGE` uses the provider's existing language settings. The
+support result represents that default request with the BCP 47 tag `und`. An explicit
+tag is matched by its primary language and applies only to this transcription. Models
+that choose the language themselves can be used without the extra. Single-language
+models accept their own language. Downloads remain user-initiated in the provider.
+
+Allow for older providers and a bounded response time. Check errors from
+`startListening` even after a successful probe because a model can change before
+the actual start. Check microphone permissions independently. The custom audio-file
+route validates file grants at start.
+
 ## Custom UI with caller-supplied audio
 
 `RecognizerIntent.EXTRA_AUDIO_SOURCE` is public from Android 13 (API 33). The caller places a `ParcelFileDescriptor` read end in the recognition intent and streams raw audio into the write end. Offline Speech to Text currently accepts the format extras and is exercised with:

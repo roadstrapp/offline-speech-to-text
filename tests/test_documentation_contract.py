@@ -255,11 +255,9 @@ class DocumentationContractTest(unittest.TestCase):
                          "never matched by sound"):
             self.assertIn(expected, guide)
         # Every recognition-service route hands the words to its own native job.
-        self.assertIn("startListening(target, biasingWords);", service)
-        self.assertIn("new FileRequest(target, biasingWords)", service)
-        caller = self._method_body(
-            service, "startListeningFromCallerAudio(Intent recognizerIntent, Callback callback,\n"
-                     "            ParcelFileDescriptor callerAudio, NativeCallbacks target, String biasingWords)")
+        self.assertIn("startListening(target, biasingWords,", service)
+        self.assertIn("new FileRequest(target, biasingWords,", service)
+        caller = self._method_body(service, "private void startListeningFromCallerAudio(")
         self.assertRegex(caller, r"startListeningFromAudioSource\([\s\S]*?\bbiasingWords\s*[,)]")
         # The words reach no log, diagnostic record, file or callback.
         sources = {path: path.read_text() for path in (ROOT / "src").glob("*.rs")}
@@ -339,7 +337,7 @@ class DocumentationContractTest(unittest.TestCase):
         validation = start.index("fileRequestRejection(audio, output, outputRequested, callback, ambiguous)")
         preemption = start.index("if (rejection == 0) preemptFinishedCallerJob(")
         busy = start.index('refuseBusy("file",')
-        open_file = start.index("startListeningFromFile(audio, output, callback, rejection, target, biasingWords)")
+        open_file = start.index("startListeningFromFile(audio, output, callback, rejection, target,")
         self.assertLess(validation, preemption)
         self.assertLess(preemption, busy)
         self.assertLess(busy, open_file)

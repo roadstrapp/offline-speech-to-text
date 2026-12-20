@@ -53,6 +53,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
     private boolean qualifySetup;
     private boolean callerAudioOnly;
     private boolean callerAudioCorrections;
+    private String recognitionReadiness;
     private boolean fileApi;
     private boolean fileAdmission;
     private boolean imeContinuity;
@@ -111,6 +112,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         callerAudioOnly = arguments != null && "true".equals(arguments.getString("caller_audio_only"));
         callerAudioCorrections = arguments != null
                 && "true".equals(arguments.getString("caller_audio_corrections"));
+        recognitionReadiness = arguments == null ? null : arguments.getString("recognition_readiness");
         qualifySetup = arguments != null && "true".equals(arguments.getString("qualify_setup"));
         captureCapability = arguments != null && "true".equals(arguments.getString("capture_capability"));
         lengthSweep = arguments != null && "true".equals(arguments.getString("length_sweep"));
@@ -158,6 +160,18 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
             Bundle result = new Bundle(); int code = Activity.RESULT_OK;
             try { CallerAudioProviderDeviceTest.runBiasingWords(this, checkOrdinaryCase); result.putBoolean("biasing_words", true); }
             catch (Throwable error) { code = Activity.RESULT_CANCELED; result.putString("failure", error.toString()); }
+            finish(code, result); return;
+        }
+        if (recognitionReadiness != null) {
+            Bundle result = new Bundle(); int code = Activity.RESULT_OK;
+            try {
+                result.putAll(CallerAudioProviderDeviceTest.runReadiness(
+                        this, "installed".equals(recognitionReadiness)));
+                result.putBoolean("recognition_readiness", true);
+            } catch (Throwable error) {
+                code = Activity.RESULT_CANCELED;
+                result.putString("failure", error.toString());
+            }
             finish(code, result); return;
         }
         if (callerAudioCorrections) {

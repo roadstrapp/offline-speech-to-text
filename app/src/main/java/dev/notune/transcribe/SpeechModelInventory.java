@@ -11,18 +11,23 @@ final class SpeechModelInventory {
 
     static boolean hasUsableModel(File filesDir, boolean packagedModelAvailable) {
         if (filesDir == null) return false;
+        return selectedModel(filesDir) != null
+                || packagedModelAvailable || hasRetainedBuiltInModel(filesDir);
+    }
+
+    static File selectedModel(File filesDir) {
         File selected = new File(filesDir, "active_model");
-        if (selected.isFile()) {
-            try {
+        try {
+            if (selected.isFile()) {
                 String name = new String(Files.readAllBytes(selected.toPath()),
                         StandardCharsets.UTF_8).trim();
-                if (isSafeModelName(name)
-                        && new File(new File(filesDir, "models"), name).isFile()) {
-                    return true;
+                if (isSafeModelName(name)) {
+                    File model = new File(new File(filesDir, "models"), name);
+                    if (model.isFile()) return model;
                 }
-            } catch (IOException ignored) { }
-        }
-        return packagedModelAvailable || hasRetainedBuiltInModel(filesDir);
+            }
+        } catch (IOException ignored) { }
+        return null;
     }
 
     static boolean hasRetainedBuiltInModel(File filesDir) {

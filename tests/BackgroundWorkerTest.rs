@@ -102,6 +102,8 @@ struct Control {
     decoded_lengths: Vec<usize>,
     refreshes: usize,
     request_terms: Vec<String>,
+    request_language: Option<String>,
+    request_model_name: Option<String>,
     panic_on_refresh: bool,
     entered: bool,
     release: bool,
@@ -122,6 +124,13 @@ mod engine {
         pub limit: Option<usize>,
         pub control: SharedControl,
     }
+    #[derive(Default)]
+    pub(crate) struct RecognitionRequest {
+        pub(crate) terms: Vec<String>,
+        pub(crate) language: Option<String>,
+        pub(crate) model_name: Option<String>,
+    }
+
     pub struct TranscriptionJob {
         count: usize,
         text: String,
@@ -162,13 +171,19 @@ mod engine {
             drop(state);
             assert!(!panic, "injected term refresh panic");
         }
-        pub fn begin_request_transcription(&self, request_terms: &[String]) -> TranscriptionJob {
-            self.control.0.lock().unwrap().request_terms = request_terms.to_vec();
-            TranscriptionJob {
+        pub fn begin_request_transcription(&self, request: &RecognitionRequest)
+            -> Result<TranscriptionJob, String>
+        {
+            let mut control = self.control.0.lock().unwrap();
+            control.request_terms.clone_from(&request.terms);
+            control.request_language.clone_from(&request.language);
+            control.request_model_name.clone_from(&request.model_name);
+            Ok(TranscriptionJob {
                 count: 0,
                 text: String::new(),
-            }
+            })
         }
+
         pub fn prepared_window_count(job: &TranscriptionJob) -> usize {
             job.count
         }
@@ -389,22 +404,31 @@ fn panic_after_a_success_discards_mutated_cache_and_decodes_every_word() {
 }
 
 #[test]
-fn request_words_reach_the_one_job_of_their_request_and_no_other() {
+fn recognition_options_reach_only_their_own_job() {
     let _serial = TEST_LOCK.lock().unwrap();
     let (_, _, control) = setup(None, None, None, false);
     let words = vec!["Droneboard".to_string(), "Zapstore".to_string()];
-    let worker = background_transcription::BackgroundTranscriber::start_with_request_terms(
+    let worker = background_transcription::BackgroundTranscriber::start_recognition_request(
         Arc::new(JavaVM),
         objects::GlobalRef,
-        words.clone(),
+        engine::RecognitionRequest {
+            terms: words.clone(),
+            language: Some("de".into()),
+            model_name: Some("model.gguf".into()),
+        },
     );
     let completion = worker.finish(audio(), 55_000).unwrap();
     assert!(matches!(
         completion.recv_timeout(Duration::from_secs(5)).unwrap(),
         background_transcription::Completion::Finished { .. }
     ));
-    assert_eq!(control.0.lock().unwrap().request_terms, words);
-    // The next request sent none: nothing is carried over from the previous one.
+    {
+        let control = control.0.lock().unwrap();
+        assert_eq!(control.request_terms, words);
+        assert_eq!(control.request_language.as_deref(), Some("de"));
+        assert_eq!(control.request_model_name.as_deref(), Some("model.gguf"));
+    }
+    // The next request sent no options.
     let worker = background_transcription::BackgroundTranscriber::start(
         Arc::new(JavaVM),
         objects::GlobalRef,
@@ -414,7 +438,10 @@ fn request_words_reach_the_one_job_of_their_request_and_no_other() {
         completion.recv_timeout(Duration::from_secs(5)).unwrap(),
         background_transcription::Completion::Finished { .. }
     ));
-    assert!(control.0.lock().unwrap().request_terms.is_empty());
+    let control = control.0.lock().unwrap();
+    assert!(control.request_terms.is_empty());
+    assert!(control.request_language.is_none());
+    assert!(control.request_model_name.is_none());
 }
 
 #[test]

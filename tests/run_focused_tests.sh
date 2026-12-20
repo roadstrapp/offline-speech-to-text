@@ -23,6 +23,8 @@ javac -d "$OUT" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/ModelPresentation.java" \
   "$ROOT/tests/HomeNavigationTest.java" \
   "$ROOT/tests/ModelPresentationTest.java" \
+  "$ROOT/app/src/main/java/dev/notune/transcribe/RecognitionModelReadiness.java" \
+  "$ROOT/tests/RecognitionModelReadinessTest.java" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/AutoStopDelay.java" \
   "$ROOT/tests/AutoStopDelayTest.java" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/DictionaryFiles.java" \
@@ -79,6 +81,7 @@ javac -d "$OUT" \
   "$ROOT/tests/BluetoothMicPolicyTest.java"
 java -ea -cp "$OUT" dev.notune.transcribe.HomeNavigationTest
 java -ea -cp "$OUT" dev.notune.transcribe.ModelPresentationTest
+java -ea -cp "$OUT" dev.notune.transcribe.RecognitionModelReadinessTest
 java -ea -cp "$OUT" dev.notune.transcribe.BehaviorTest
 java -ea -cp "$OUT" dev.notune.transcribe.ImeKeepAliveStateTest
 java -ea -cp "$OUT" dev.notune.transcribe.TroubleshootingLeaseTest
