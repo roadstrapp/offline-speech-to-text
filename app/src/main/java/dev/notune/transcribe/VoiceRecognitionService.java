@@ -52,6 +52,10 @@ public class VoiceRecognitionService extends RecognitionService {
     /** Rate the model runs at, and the assumed rate when a caller sends audio without saying. */
     private static final int SAMPLE_RATE_HZ = 16000;
 
+    /** Reject a request when its explicit language cannot be verified or honored. */
+    public static final String EXTRA_REQUIRE_LANGUAGE =
+            "app.offlinespeechtotext.extra.REQUIRE_LANGUAGE";
+
     static {
         try {
             NativeLibraries.load();
@@ -105,7 +109,7 @@ public class VoiceRecognitionService extends RecognitionService {
                 callback.onError(SpeechRecognizer.ERROR_CANNOT_CHECK_SUPPORT);
                 return;
             }
-            RecognitionModelReadiness readiness = modelReadiness(intent);
+            RecognitionModelReadiness readiness = modelReadiness(intent, true);
             RecognitionSupport.Builder support = new RecognitionSupport.Builder();
             // The response is scoped to the supplied request. "und" denotes use of the
             // provider's configured languages and makes no claim about a fixed language.
@@ -131,7 +135,7 @@ public class VoiceRecognitionService extends RecognitionService {
         }
     }
 
-    private RecognitionModelReadiness modelReadiness(Intent intent) {
+    private RecognitionModelReadiness modelReadiness(Intent intent, boolean requireLanguage) {
         String requested = null;
         if (intent.hasExtra(RecognizerIntent.EXTRA_LANGUAGE)) {
             requested = intent.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE);
@@ -140,8 +144,8 @@ public class VoiceRecognitionService extends RecognitionService {
         ModelDownloadLifecycle.Snapshot download = ModelDownloadService.OWNER.snapshot();
         ModelDescriptor transfer = download.state == ModelDownloadLifecycle.State.RUNNING
                 ? ModelCatalog.findById(download.modelId) : null;
-        return RecognitionModelReadiness.evaluate(getFilesDir(), BuildConfig.HAS_BUNDLED_MODEL,
-                transfer, requested);
+        return RecognitionModelReadiness.evaluateRequest(getFilesDir(), BuildConfig.HAS_BUNDLED_MODEL,
+                transfer, requested, requireLanguage);
     }
 
     private static int readinessError(RecognitionModelReadiness readiness) {
@@ -177,7 +181,8 @@ public class VoiceRecognitionService extends RecognitionService {
             if (recognizerIntent == null) throw new IllegalArgumentException();
             recognizerIntent.hasExtra(FileTranscriptionContract.EXTRA_AUDIO_URI);
             recognizerIntent.getExtras();
-            readiness = modelReadiness(recognizerIntent);
+            readiness = modelReadiness(recognizerIntent,
+                    recognizerIntent.getBooleanExtra(EXTRA_REQUIRE_LANGUAGE, false));
         } catch (RuntimeException malformed) {
             try { callback.error(SpeechRecognizer.ERROR_CLIENT); } catch (RemoteException ignored) {}
             return;
@@ -442,38 +447,52 @@ public class VoiceRecognitionService extends RecognitionService {
             return;
         }
 
+        int sampleRate;
+        int channelCount;
+        int encoding;
+        int leadingMs;
+        int trailingMs;
+        String language;
+        try {
+            sampleRate = recognizerIntent.getIntExtra(
+                    RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, SAMPLE_RATE_HZ);
+            channelCount = recognizerIntent.getIntExtra(
+                    RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1);
+            encoding = recognizerIntent.getIntExtra(
+                    RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT);
+            leadingMs = contextDuration(recognizerIntent, EXTRA_LEADING_CONTEXT_MS);
+            trailingMs = contextDuration(recognizerIntent, EXTRA_TRAILING_CONTEXT_MS);
+            language = nativeLanguage(readiness);
+        } catch (RuntimeException malformed) {
+            closeQuietly(callerAudio);
+            safeError(caller, SpeechRecognizer.ERROR_CLIENT);
+            return;
+        }
+
         int fd;
         try {
             fd = callerAudio.detachFd();
-        } catch (Throwable t) {
+        } catch (RuntimeException unusable) {
             closeQuietly(callerAudio);
-            Log.e(TAG, "audio source descriptor unusable", t);
+            Log.e(TAG, "audio source descriptor unusable", unusable);
             safeError(caller, SpeechRecognizer.ERROR_AUDIO);
             return;
         }
 
         try {
-            boolean started = startListeningFromAudioSource(
-                    target,
-                    fd,
-                    recognizerIntent.getIntExtra(
-                            RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, SAMPLE_RATE_HZ),
-                    recognizerIntent.getIntExtra(
-                            RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1),
-                    recognizerIntent.getIntExtra(
-                            RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING,
-                            AudioFormat.ENCODING_PCM_16BIT),
-                    biasingWords,
-                    nativeLanguage(readiness),
-                    readiness.modelName,
-                    contextDuration(recognizerIntent, EXTRA_LEADING_CONTEXT_MS),
-                    contextDuration(recognizerIntent, EXTRA_TRAILING_CONTEXT_MS));
+            // Native owns the descriptor as soon as the JNI entry point runs, even on failure.
+            boolean started = startListeningFromAudioSource(target, fd, sampleRate, channelCount,
+                    encoding, biasingWords, language, readiness.modelName, leadingMs, trailingMs);
             if (!started) {
                 Log.e(TAG, "service caller_audio: native start failed before any callback");
                 safeError(caller, SpeechRecognizer.ERROR_SERVER, RecognitionFailure.Reason.ENGINE_FAILED);
             }
-        } catch (Throwable t) {
-            Log.e(TAG, "startListeningFromAudioSource failed", t);
+        } catch (UnsatisfiedLinkError unavailable) {
+            closeQuietly(ParcelFileDescriptor.adoptFd(fd));
+            Log.e(TAG, "caller audio backend unavailable", unavailable);
+            safeError(caller, SpeechRecognizer.ERROR_SERVER, RecognitionFailure.Reason.ENGINE_FAILED);
+        } catch (RuntimeException failed) {
+            Log.e(TAG, "startListeningFromAudioSource failed", failed);
             safeError(caller, SpeechRecognizer.ERROR_CLIENT);
         }
     }

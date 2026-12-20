@@ -100,9 +100,14 @@ configuration for that request at the time of the check:
 
 An omitted `EXTRA_LANGUAGE` uses the provider's existing language settings. The
 support result represents that default request with the BCP 47 tag `und`. An explicit
-tag is matched by its primary language and applies only to this transcription. Models
-that choose the language themselves can be used without the extra. Single-language
-models accept their own language. Downloads remain user-initiated in the provider.
+tag is matched by its primary language and applies only to this transcription.
+When a request starts, the provider uses an explicit language if the active model
+can honor it and otherwise uses its configured language settings. Starting with
+0.38.0, pass the Boolean extra `app.offlinespeechtotext.extra.REQUIRE_LANGUAGE`
+with `EXTRA_LANGUAGE` to require the requested language. The request then reports
+a language error if the model changed or its support cannot be verified.
+Models that choose the language themselves can be used with the default request.
+Single-language models accept their own language. Downloads remain user-initiated.
 
 Allow for older providers and a bounded response time. Check errors from
 `startListening` even after a successful probe because a model can change before

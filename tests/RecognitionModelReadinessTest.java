@@ -42,10 +42,21 @@ public final class RecognitionModelReadinessTest {
         check(root, null, null, READY);
         check(root, null, "de-DE", UNSUPPORTED);
         check(root, whisper, "de-DE", PENDING);
+        RecognitionModelReadiness advisory = RecognitionModelReadiness.evaluateRequest(
+                root, false, whisper, "de-DE", false);
+        assert advisory.state == READY && advisory.languageTag == null;
+        assert advisory.modelName.equals(parakeet.fileName);
+        assert RecognitionModelReadiness.evaluateRequest(
+                root, false, whisper, "de-DE", true).state == PENDING;
 
         select(root, whisper, false);
         check(root, null, null, UNKNOWN);
         check(root, null, "de-DE", UNKNOWN);
+        advisory = RecognitionModelReadiness.evaluateRequest(root, false, null, "de", false);
+        assert advisory.state == UNKNOWN && advisory.languageTag == null;
+        RecognitionModelReadiness required = RecognitionModelReadiness.evaluateRequest(
+                root, false, null, "de", true);
+        assert required.state == UNKNOWN && required.languageTag.equals("de");
         System.out.println("Recognition model readiness passed");
     }
 

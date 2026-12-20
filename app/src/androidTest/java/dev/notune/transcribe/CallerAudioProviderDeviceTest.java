@@ -93,19 +93,30 @@ final class CallerAudioProviderDeviceTest {
 
                 byte[] original = Files.readAllBytes(active.toPath());
                 Files.delete(active.toPath());
-                Outcome changed = attempt(fixture, recognizer[0], new byte[320], false, null, 0, 0, "en-GB");
+                Outcome changed = attempt(fixture, recognizer[0], new byte[320], false, null, 0, 0, "en-GB", true);
                 if (changed.error != SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE)
                     throw new AssertionError("activation changed after the check but admission continued");
                 Files.write(active.toPath(), original);
                 long started = android.os.SystemClock.elapsedRealtime();
                 Outcome explicit = attempt(fixture, recognizer[0], benchmarkPcm(fixture), false,
-                        null, 0, 0, "en-GB");
+                        null, 0, 0, "en-GB", true);
                 timings.putLong("cold_recognition_ms", android.os.SystemClock.elapsedRealtime() - started);
                 if (explicit.error != 0 || explicit.feederFailed || explicit.text == null
                         || !explicit.text.toLowerCase(java.util.Locale.ROOT).contains("your country"))
                     throw new AssertionError("explicit English against German preference failed; error=" + explicit.error);
                 if (!Files.readAllLines(storedHint.toPath()).equals(java.util.Collections.singletonList("de")))
                     throw new AssertionError("explicit request changed the configured language");
+
+                Outcome unsupported = attempt(fixture, recognizer[0], new byte[320], false,
+                        null, 0, 0, "qaa", true);
+                if (unsupported.error != SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED)
+                    throw new AssertionError("required unsupported language did not reject");
+                Files.write(storedHint.toPath(), java.util.Collections.singletonList("en"));
+                Outcome advisory = attempt(fixture, recognizer[0], benchmarkPcm(fixture), false,
+                        null, 0, 0, "qaa", false);
+                if (advisory.error != 0 || advisory.feederFailed || advisory.text == null
+                        || !advisory.text.toLowerCase(java.util.Locale.ROOT).contains("your country"))
+                    throw new AssertionError("advisory language blocked configured model; error=" + advisory.error);
             }
             return timings;
         } finally {
@@ -659,12 +670,12 @@ final class CallerAudioProviderDeviceTest {
     private static Outcome attempt(Instrumentation fixture, SpeechRecognizer recognizer,
             byte[] pcm, boolean stop, ArrayList<String> biasingWords, int leadingMs, int trailingMs)
             throws Exception {
-        return attempt(fixture, recognizer, pcm, stop, biasingWords, leadingMs, trailingMs, null);
+        return attempt(fixture, recognizer, pcm, stop, biasingWords, leadingMs, trailingMs, null, false);
     }
 
     private static Outcome attempt(Instrumentation fixture, SpeechRecognizer recognizer,
             byte[] pcm, boolean stop, ArrayList<String> biasingWords, int leadingMs, int trailingMs,
-            String language) throws Exception {
+            String language, boolean requireLanguage) throws Exception {
         CountDownLatch terminal = new CountDownLatch(1);
         CountDownLatch ready = new CountDownLatch(1);
         java.util.concurrent.atomic.AtomicBoolean feederFailed = new java.util.concurrent.atomic.AtomicBoolean();
@@ -702,6 +713,7 @@ final class CallerAudioProviderDeviceTest {
                         .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
                         .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT);
                 if (language != null) intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, language);
+                if (requireLanguage) intent.putExtra(VoiceRecognitionService.EXTRA_REQUIRE_LANGUAGE, true);
                 if (biasingWords != null) intent.putStringArrayListExtra(BiasingWords.EXTRA, biasingWords);
                 if (leadingMs != 0) intent.putExtra(VoiceRecognitionService.EXTRA_LEADING_CONTEXT_MS, leadingMs);
                 if (trailingMs != 0) intent.putExtra(VoiceRecognitionService.EXTRA_TRAILING_CONTEXT_MS, trailingMs);

@@ -47,6 +47,16 @@ final class RecognitionModelReadiness {
         return withoutModel(tag, transfer);
     }
 
+    static RecognitionModelReadiness evaluateRequest(File filesDir, boolean bundled,
+            ModelDescriptor transfer, String requested, boolean requireLanguage) {
+        RecognitionModelReadiness readiness = evaluate(filesDir, bundled, transfer, requested);
+        if (requested != null && !requireLanguage && readiness.state != State.READY) {
+            // Existing callers may supply a locale without expecting it to override the provider.
+            return evaluate(filesDir, bundled, transfer, null);
+        }
+        return readiness;
+    }
+
     /** Keeps BCP 47 matching strict and permits the locale syntax used by older Android callers. */
     private static String normalize(String requested) {
         try {
