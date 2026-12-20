@@ -58,10 +58,10 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_FileTranscription_nativ
     partials: jboolean,
     biasing_words: jni::objects::JString,
     language: jni::objects::JString,
-    model_name: jni::objects::JString,
+    model_identity: jni::objects::JString,
 ) -> jlong {
     let request = crate::recog_service::recognition_request(
-        &mut env, &biasing_words, &language, &model_name,
+        &mut env, &biasing_words, &language, &model_identity,
     );
     let Ok(vm) = env.get_java_vm() else {
         return 0;

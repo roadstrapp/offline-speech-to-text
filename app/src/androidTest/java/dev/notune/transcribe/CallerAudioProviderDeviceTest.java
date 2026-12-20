@@ -88,6 +88,7 @@ final class CallerAudioProviderDeviceTest {
                 ModelInstaller.installVerified(files, staged, canary);
                 Files.write(storedHint.toPath(), java.util.Collections.singletonList("de"));
                 verifyReadiness(fixture, recognizer[0], null, "ready:und");
+                verifyReadiness(fixture, recognizer[0], "und", "ready:und");
                 verifyReadiness(fixture, recognizer[0], "en-GB", "ready:en-GB");
                 verifyReadiness(fixture, recognizer[0], "ru", "error:12");
 

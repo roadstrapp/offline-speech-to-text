@@ -79,7 +79,7 @@ pub(crate) struct TranscriptionJob {
 pub(crate) struct RecognitionRequest {
     pub(crate) terms: Vec<String>,
     pub(crate) language: Option<String>,
-    pub(crate) model_name: Option<String>,
+    pub(crate) model_identity: Option<String>,
 }
 
 impl TranscriptionJob {
@@ -290,6 +290,10 @@ impl ModelSource {
             path: path.to_path_buf(),
             identity: file.filter(|f| f.identity.matches(path)).map(|f| f.identity.clone()),
         }
+    }
+
+    fn accepts_identity(&self, expected: Option<&str>) -> bool {
+        self.identity.as_ref().is_some_and(|identity| Some(identity.request_key().as_str()) == expected)
     }
 
     fn matches(&self, path: &Path, file: Option<&crate::granite_acoustic::ModelFile>) -> bool {
@@ -572,10 +576,10 @@ impl Engine {
         &self,
         request: &RecognitionRequest,
     ) -> Result<TranscriptionJob, String> {
-        if let Some(expected) = &request.model_name {
-            if self.loaded_model_basename() != *expected {
-                return Err("The speech model changed; try again".into());
-            }
+        let language_is_pinned = request.language.is_some()
+            && self.speech_model.source.accepts_identity(request.model_identity.as_deref());
+        if (request.language.is_some() || request.model_identity.is_some()) && !language_is_pinned {
+            return Err("The speech model changed; try again".into());
         }
         Ok(self.begin_job(&request.terms, request.language.as_deref()))
     }
@@ -1475,6 +1479,9 @@ mod tests {
         fs::hard_link(&path, &alias).unwrap();
         let file = ModelFile::snapshot(&path);
         let source = ModelSource::after_load(&path, file.as_ref());
+        let admitted = file.as_ref().unwrap().identity.request_key();
+        assert!(source.accepts_identity(Some(&admitted)));
+        assert!(!source.accepts_identity(None));
         assert!(source.matches(&path, ModelFile::snapshot(&path).as_ref()));
         assert!(!source.matches(&alias, ModelFile::snapshot(&alias).as_ref()));
         assert!(!source.matches(&path, None));
@@ -1485,6 +1492,8 @@ mod tests {
         fs::write(&staged, b"new").unwrap();
         fs::rename(staged, &path).unwrap();
         let replaced = ModelFile::snapshot(&path);
+        let replacement = ModelSource::after_load(&path, replaced.as_ref());
+        assert!(!replacement.accepts_identity(Some(&admitted)));
         assert!(!source.matches(&path, replaced.as_ref()));
         assert!(!source.matches(&path, file.as_ref()));
         let raced = ModelSource::after_load(&path, file.as_ref());

@@ -98,8 +98,8 @@ configuration for that request at the time of the check:
 | `ERROR_LANGUAGE_NOT_SUPPORTED` | The selected model cannot honor that language. |
 | `ERROR_CANNOT_CHECK_SUPPORT` | The provider cannot verify readiness, for example for an imported model. |
 
-An omitted `EXTRA_LANGUAGE` uses the provider's existing language settings. The
-support result represents that default request with the BCP 47 tag `und`. An explicit
+Omit `EXTRA_LANGUAGE` or send the BCP 47 tag `und` to use the provider's existing
+language settings. The support result also uses `und` for that default. An explicit
 tag is matched by its primary language and applies only to this transcription.
 When a request starts, the provider uses an explicit language if the active model
 can honor it and otherwise uses its configured language settings. Starting with

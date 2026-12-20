@@ -298,13 +298,30 @@ fn call_metrics(env: &mut JNIEnv, obj: &JObject, audio_ms: u64, compute_ms: u64)
     }
 }
 
+#[no_mangle]
+pub extern "system" fn Java_dev_notune_transcribe_VoiceRecognitionService_snapshotModelIdentity(
+    mut env: JNIEnv,
+    _class: jni::objects::JClass,
+    path: JString,
+) -> jni::sys::jstring {
+    let path: String = match env.get_string(&path) {
+        Ok(value) => value.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let Some(file) = crate::granite_acoustic::ModelFile::snapshot(std::path::Path::new(&path)) else {
+        return std::ptr::null_mut();
+    };
+    env.new_string(file.identity.request_key())
+        .map_or(std::ptr::null_mut(), |identity| identity.into_raw())
+}
+
 /// JNI inputs are scoped to this request. Terms were sanitized by Java, and
 /// are bounded again here. Language/model options came from local admission.
 pub(crate) fn recognition_request(
     env: &mut JNIEnv,
     words: &JString,
     language: &JString,
-    model_name: &JString,
+    model_identity: &JString,
 ) -> engine::RecognitionRequest {
     fn optional_string(env: &mut JNIEnv, value: &JString) -> Option<String> {
         if value.is_null() {
@@ -323,7 +340,7 @@ pub(crate) fn recognition_request(
         terms: optional_string(env, words).as_deref()
             .map(crate::custom_terms::parse_request_terms).unwrap_or_default(),
         language: optional_string(env, language),
-        model_name: optional_string(env, model_name),
+        model_identity: optional_string(env, model_identity),
     }
 }
 
@@ -364,9 +381,9 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_VoiceRecognitionService
     service: JObject,
     biasing_words: JString,
     language: JString,
-    model_name: JString,
+    model_identity: JString,
 ) {
-    let request = recognition_request(&mut env, &biasing_words, &language, &model_name);
+    let request = recognition_request(&mut env, &biasing_words, &language, &model_identity);
     let jvm = match env.get_java_vm() {
         Ok(vm) => Arc::new(vm),
         Err(_) => return,
@@ -477,7 +494,7 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_VoiceRecognitionService
     encoding: jint,
     biasing_words: JString,
     language: JString,
-    model_name: JString,
+    model_identity: JString,
     leading_context_ms: jint,
     trailing_context_ms: jint,
 ) -> jboolean {
@@ -486,7 +503,7 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_VoiceRecognitionService
         return JNI_FALSE;
     }
     let source = File::from_raw_fd(fd);
-    let request = recognition_request(&mut env, &biasing_words, &language, &model_name);
+    let request = recognition_request(&mut env, &biasing_words, &language, &model_identity);
     let jvm = match env.get_java_vm() {
         Ok(vm) => Arc::new(vm),
         Err(_) => {

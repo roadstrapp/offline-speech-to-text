@@ -57,7 +57,7 @@ final class FileTranscription extends ContextWrapper {
     private final Listener listener;
     private final String biasingWords;
     private final String language;
-    private final String modelName;
+    private final String modelIdentity;
     private final AtomicBoolean started = new AtomicBoolean();
     private final AtomicBoolean decodeStarted = new AtomicBoolean();
     private final AtomicBoolean terminal = new AtomicBoolean();
@@ -78,14 +78,14 @@ final class FileTranscription extends ContextWrapper {
      * as {@link BiasingWords#sanitize} joined them, or null. Held for this job only.
      */
     FileTranscription(Context base, Uri uri, boolean partials, Listener listener, String biasingWords,
-            String language, String modelName) {
+            String language, String modelIdentity) {
         super(base.getApplicationContext() != null ? base.getApplicationContext() : base);
         this.uri = uri;
         this.partials = partials;
         this.listener = listener;
         this.biasingWords = biasingWords;
         this.language = language;
-        this.modelName = modelName;
+        this.modelIdentity = modelIdentity;
     }
 
     /** Starts model loading; decoding follows on its own thread. Call once. */
@@ -96,7 +96,7 @@ final class FileTranscription extends ContextWrapper {
         lastProgressAt = startedAt;
         long created;
         try {
-            created = nativeCreate(this, partials, biasingWords, language, modelName);
+            created = nativeCreate(this, partials, biasingWords, language, modelIdentity);
         } catch (Throwable t) {
             Log.e(TAG, "file job creation failed");
             created = 0;
@@ -263,7 +263,7 @@ final class FileTranscription extends ContextWrapper {
     }
 
     private static native long nativeCreate(FileTranscription owner, boolean partials,
-            String biasingWords, String language, String modelName);
+            String biasingWords, String language, String modelIdentity);
     private static native void nativeRelease(long handle);
     private static native boolean nativePush(long handle, float[] samples, int length);
     private static native void nativeFinish(long handle);

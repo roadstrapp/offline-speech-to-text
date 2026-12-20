@@ -692,6 +692,11 @@ impl Identity {
         std::fs::metadata(path).is_ok_and(|info| Self::new(info) == *self)
     }
 
+    pub(crate) fn request_key(&self) -> String {
+        format!("{}:{}:{}:{}:{}:{}:{}", self.device, self.inode, self.len,
+            self.modified.0, self.modified.1, self.changed.0, self.changed.1)
+    }
+
     fn new(info: std::fs::Metadata) -> Self {
         use std::os::unix::fs::MetadataExt;
         Self {

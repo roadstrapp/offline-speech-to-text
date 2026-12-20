@@ -103,7 +103,7 @@ struct Control {
     refreshes: usize,
     request_terms: Vec<String>,
     request_language: Option<String>,
-    request_model_name: Option<String>,
+    request_model_identity: Option<String>,
     panic_on_refresh: bool,
     entered: bool,
     release: bool,
@@ -128,7 +128,7 @@ mod engine {
     pub(crate) struct RecognitionRequest {
         pub(crate) terms: Vec<String>,
         pub(crate) language: Option<String>,
-        pub(crate) model_name: Option<String>,
+        pub(crate) model_identity: Option<String>,
     }
 
     pub struct TranscriptionJob {
@@ -177,7 +177,7 @@ mod engine {
             let mut control = self.control.0.lock().unwrap();
             control.request_terms.clone_from(&request.terms);
             control.request_language.clone_from(&request.language);
-            control.request_model_name.clone_from(&request.model_name);
+            control.request_model_identity.clone_from(&request.model_identity);
             Ok(TranscriptionJob {
                 count: 0,
                 text: String::new(),
@@ -414,7 +414,7 @@ fn recognition_options_reach_only_their_own_job() {
         engine::RecognitionRequest {
             terms: words.clone(),
             language: Some("de".into()),
-            model_name: Some("model.gguf".into()),
+            model_identity: Some("model.gguf".into()),
         },
     );
     let completion = worker.finish(audio(), 55_000).unwrap();
@@ -426,7 +426,7 @@ fn recognition_options_reach_only_their_own_job() {
         let control = control.0.lock().unwrap();
         assert_eq!(control.request_terms, words);
         assert_eq!(control.request_language.as_deref(), Some("de"));
-        assert_eq!(control.request_model_name.as_deref(), Some("model.gguf"));
+        assert_eq!(control.request_model_identity.as_deref(), Some("model.gguf"));
     }
     // The next request sent no options.
     let worker = background_transcription::BackgroundTranscriber::start(
@@ -441,7 +441,7 @@ fn recognition_options_reach_only_their_own_job() {
     let control = control.0.lock().unwrap();
     assert!(control.request_terms.is_empty());
     assert!(control.request_language.is_none());
-    assert!(control.request_model_name.is_none());
+    assert!(control.request_model_identity.is_none());
 }
 
 #[test]

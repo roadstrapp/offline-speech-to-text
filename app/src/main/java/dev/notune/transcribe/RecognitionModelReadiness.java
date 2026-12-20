@@ -11,20 +11,23 @@ import java.util.Locale;
 final class RecognitionModelReadiness {
     enum State { READY, PENDING, SETUP_REQUIRED, UNSUPPORTED, UNKNOWN, INVALID }
 
+    static final String DEFAULT_LANGUAGE = "und";
+
     final State state;
     final String languageTag;
-    final String modelName;
+    final File modelFile;
 
-    private RecognitionModelReadiness(State state, String languageTag, String modelName) {
+    private RecognitionModelReadiness(State state, String languageTag, File modelFile) {
         this.state = state;
         this.languageTag = languageTag;
-        this.modelName = modelName;
+        this.modelFile = modelFile;
     }
 
     static RecognitionModelReadiness evaluate(File filesDir, boolean bundled,
             ModelDescriptor transfer, String requested) {
-        String tag = requested == null ? null : normalize(requested);
-        if (requested != null && tag == null) return result(State.INVALID, null);
+        boolean providerLanguage = requested == null || DEFAULT_LANGUAGE.equalsIgnoreCase(requested.trim());
+        String tag = providerLanguage ? null : normalize(requested);
+        if (!providerLanguage && tag == null) return result(State.INVALID, null);
         File selected = SpeechModelInventory.selectedModel(filesDir);
         if (selected != null) {
             ModelDescriptor model = ModelCatalog.findByFileName(selected.getName());
@@ -33,7 +36,7 @@ final class RecognitionModelReadiness {
                     return withoutModel(tag, transfer);
                 }
             } else if (VerifiedModelProvenance.isVerified(filesDir, selected, model)) {
-                return withModel(filesDir, model, tag, transfer);
+                return withModel(filesDir, selected, model, tag, transfer);
             } else {
                 // A user import can use a catalog filename. Its capabilities are still unknown.
                 return result(State.UNKNOWN, tag);
@@ -42,7 +45,7 @@ final class RecognitionModelReadiness {
         File retained = new File(new File(filesDir, "builtin-model"), DefaultModelContract.FILE_NAME);
         if (bundled || (SpeechModelInventory.hasRetainedBuiltInModel(filesDir)
                 && hasGgufHeader(retained))) {
-            return withModel(filesDir, ModelCatalog.verifiedDefault(), tag, transfer);
+            return withModel(filesDir, retained, ModelCatalog.verifiedDefault(), tag, transfer);
         }
         return withoutModel(tag, transfer);
     }
@@ -68,7 +71,7 @@ final class RecognitionModelReadiness {
         }
     }
 
-    private static RecognitionModelReadiness withModel(File filesDir, ModelDescriptor model,
+    private static RecognitionModelReadiness withModel(File filesDir, File modelFile, ModelDescriptor model,
             String tag, ModelDescriptor transfer) {
         if (tag != null) {
             if (model.languages.isEmpty()) return result(State.UNKNOWN, tag);
@@ -102,7 +105,7 @@ final class RecognitionModelReadiness {
                 && !model.supportsLanguage(SpokenLanguages.fixedHint(filesDir))) {
             return result(State.SETUP_REQUIRED, tag);
         }
-        return new RecognitionModelReadiness(State.READY, tag, model.fileName);
+        return new RecognitionModelReadiness(State.READY, tag, tag == null ? null : modelFile);
     }
 
     private static RecognitionModelReadiness withoutModel(String tag, ModelDescriptor transfer) {

@@ -25,8 +25,10 @@ public final class RecognitionModelReadinessTest {
         File active = select(root, whisper, true);
         RecognitionModelReadiness german = check(root, null, "DE_de", READY);
         assert german.languageTag.equals("de-DE");
-        assert german.modelName.equals(whisper.fileName);
+        assert german.modelFile.equals(active);
         assert check(root, null, null, READY).languageTag == null;
+        RecognitionModelReadiness defaultRequest = check(root, null, "und", READY);
+        assert defaultRequest.languageTag == null && defaultRequest.modelFile == null;
         check(root, null, "qaa", UNSUPPORTED);
         SpokenLanguages.write(root, Arrays.asList("en", "de"));
         check(root, null, null, SETUP_REQUIRED);
@@ -45,7 +47,7 @@ public final class RecognitionModelReadinessTest {
         RecognitionModelReadiness advisory = RecognitionModelReadiness.evaluateRequest(
                 root, false, whisper, "de-DE", false);
         assert advisory.state == READY && advisory.languageTag == null;
-        assert advisory.modelName.equals(parakeet.fileName);
+        assert advisory.modelFile == null;
         assert RecognitionModelReadiness.evaluateRequest(
                 root, false, whisper, "de-DE", true).state == PENDING;
 
