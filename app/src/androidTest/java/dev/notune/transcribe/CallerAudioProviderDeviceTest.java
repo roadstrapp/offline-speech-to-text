@@ -81,8 +81,11 @@ final class CallerAudioProviderDeviceTest {
                 throw new AssertionError("missing model request did not reject before capture");
 
             if (installModel) {
-                ModelInstaller.installVerified(files, new File(files, "readiness-staged.gguf"),
-                        canary, () -> false);
+                File staged = new File(files, "readiness-staged.gguf");
+                try (InputStream fixtureModel = fixture.getContext().getAssets().open(canary.fileName)) {
+                    Files.copy(fixtureModel, staged.toPath());
+                }
+                ModelInstaller.installVerified(files, staged, canary);
                 Files.write(storedHint.toPath(), java.util.Collections.singletonList("de"));
                 verifyReadiness(fixture, recognizer[0], null, "ready:und");
                 verifyReadiness(fixture, recognizer[0], "en-GB", "ready:en-GB");
