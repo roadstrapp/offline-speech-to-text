@@ -364,20 +364,23 @@ public class VoiceRecognitionService extends RecognitionService {
             ParcelFileDescriptor callerAudio, NativeCallbacks target, String biasingWords) {
         attributeSessionToCaller(callback);
 
+        if (modelMissing()) {
+            closeQuietly(callerAudio);
+            safeError(caller, RecognitionFailure.codeFor(RecognitionFailure.Reason.NO_MODEL),
+                    RecognitionFailure.Reason.NO_MODEL);
+            return;
+        }
+
         int fd;
         try {
             fd = callerAudio.detachFd();
         } catch (Throwable t) {
+            closeQuietly(callerAudio);
             Log.e(TAG, "audio source descriptor unusable", t);
             safeError(caller, SpeechRecognizer.ERROR_AUDIO);
             return;
         }
 
-        if (modelMissing()) {
-            safeError(caller, RecognitionFailure.codeFor(RecognitionFailure.Reason.NO_MODEL),
-                    RecognitionFailure.Reason.NO_MODEL);
-            return;
-        }
         try {
             boolean started = startListeningFromAudioSource(
                     target,

@@ -12,6 +12,9 @@ import android.os.SystemClock;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
+import android.system.Os;
+import android.system.OsConstants;
+import android.system.StructPollfd;
 
 
 import java.io.File;
@@ -198,8 +201,10 @@ final class FileApiDeviceTest {
                 BuildConfig.HAS_BUNDLED_MODEL);
         report.putBoolean("model_installed", model);
         if (!model) {
-            expectError(request(uri(bench), null, false), 13, "no model");
-            report.putString("checks", "admission, no-model ERROR_LANGUAGE_UNAVAILABLE");
+            expectError(request(uri(bench), null, false),
+                    SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE, "file without model");
+            checkCallerAudioWithoutModel();
+            report.putString("checks", "admission, no-model errors, rejected audio pipe closed");
             return;
         }
 
@@ -296,6 +301,23 @@ final class FileApiDeviceTest {
             output.write(block, 0, count);
         }
         return output.toByteArray();
+    }
+
+    private void checkCallerAudioWithoutModel() throws Exception {
+        ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createPipe();
+        try (ParcelFileDescriptor read = pipe[0]; ParcelFileDescriptor write = pipe[1]) {
+            Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, read);
+            expectError(intent, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE, "caller audio without model");
+            read.close();
+
+            StructPollfd writer = new StructPollfd();
+            writer.fd = write.getFileDescriptor();
+            // A pipe writer sees POLLERR as soon as the last reader closes.
+            check(Os.poll(new StructPollfd[]{writer}, 2000) == 1
+                    && (writer.revents & OsConstants.POLLERR) != 0,
+                    "rejected caller audio left a pipe reader open");
+        }
     }
 
     private void close() {
