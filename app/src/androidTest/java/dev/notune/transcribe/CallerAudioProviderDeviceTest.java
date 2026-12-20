@@ -57,7 +57,7 @@ final class CallerAudioProviderDeviceTest {
 
     /** Check the public request contract before and after a verified model install. */
     @android.annotation.TargetApi(33)
-    static Bundle runReadiness(Instrumentation fixture, boolean installModel) throws Exception {
+    static Bundle runReadiness(Instrumentation fixture, String phase) throws Exception {
         android.content.Context context = fixture.getTargetContext();
         if (!context.getPackageName().equals("app.offlinespeechtotext.validation")) {
             throw new AssertionError("readiness fixture requires validation package");
@@ -71,6 +71,24 @@ final class CallerAudioProviderDeviceTest {
         File active = new File(files, "active_model");
         Bundle timings = new Bundle();
         try {
+            if ("advisory".equals(phase)) {
+                if (!active.isFile()) throw new AssertionError("advisory requires the installed fixture");
+                // This phase starts in a fresh process, so the first native job
+                // reads the English preference before it loads the shared engine.
+                Files.write(storedHint.toPath(), java.util.Collections.singletonList("en"));
+                timings.putLong("cold_check_ms", verifyReadiness(fixture, recognizer[0], null, "ready:und"));
+                byte[] audio = benchmarkPcm(fixture);
+                Outcome baseline = attempt(fixture, recognizer[0], audio, false);
+                Outcome advisory = attempt(fixture, recognizer[0], audio, false, null, 0, 0, "qaa", false);
+                if (baseline.error != 0 || baseline.feederFailed || baseline.text == null
+                        || !baseline.text.toLowerCase(java.util.Locale.ROOT).contains("your country"))
+                    throw new AssertionError("saved English did not decode benchmark; error=" + baseline.error);
+                if (advisory.error != 0 || advisory.feederFailed || !baseline.text.equals(advisory.text))
+                    throw new AssertionError("advisory hint changed the provider result; error=" + advisory.error);
+                return timings;
+            }
+            if (!"missing".equals(phase) && !"installed".equals(phase))
+                throw new AssertionError("unknown readiness phase");
             if (active.exists()) throw new AssertionError("start with a fresh validation package");
             timings.putLong("cold_check_ms", verifyReadiness(fixture, recognizer[0], null, "setup:und"));
             verifyReadiness(fixture, recognizer[0], "de-DE", "setup:de-DE");
@@ -80,7 +98,7 @@ final class CallerAudioProviderDeviceTest {
             if (missing.error != SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE)
                 throw new AssertionError("missing model request did not reject before capture");
 
-            if (installModel) {
+            if ("installed".equals(phase)) {
                 File staged = new File(files, "readiness-staged.gguf");
                 try (InputStream fixtureModel = fixture.getContext().getAssets().open(canary.fileName)) {
                     Files.copy(fixtureModel, staged.toPath());
@@ -112,12 +130,6 @@ final class CallerAudioProviderDeviceTest {
                         null, 0, 0, "qaa", true);
                 if (unsupported.error != SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED)
                     throw new AssertionError("required unsupported language did not reject");
-                Files.write(storedHint.toPath(), java.util.Collections.singletonList("en"));
-                Outcome advisory = attempt(fixture, recognizer[0], benchmarkPcm(fixture), false,
-                        null, 0, 0, "qaa", false);
-                if (advisory.error != 0 || advisory.feederFailed || advisory.text == null
-                        || !advisory.text.toLowerCase(java.util.Locale.ROOT).contains("your country"))
-                    throw new AssertionError("advisory language blocked configured model; error=" + advisory.error);
             }
             return timings;
         } finally {

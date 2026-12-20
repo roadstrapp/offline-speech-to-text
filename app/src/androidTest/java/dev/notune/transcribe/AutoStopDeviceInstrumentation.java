@@ -165,8 +165,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         if (recognitionReadiness != null) {
             Bundle result = new Bundle(); int code = Activity.RESULT_OK;
             try {
-                result.putAll(CallerAudioProviderDeviceTest.runReadiness(
-                        this, "installed".equals(recognitionReadiness)));
+                result.putAll(CallerAudioProviderDeviceTest.runReadiness(this, recognitionReadiness));
                 result.putBoolean("recognition_readiness", true);
             } catch (Throwable error) {
                 code = Activity.RESULT_CANCELED;
