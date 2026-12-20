@@ -72,6 +72,8 @@ javac -d "$OUT" \
   "$ROOT/tests/ModelImportTaskTest.java" \
   "$ROOT/tests/CustomTermsStoreTest.java" \
   "$ROOT/tests/PersonalCorrectionsStoreTest.java" \
+  "$ROOT/app/src/main/java/dev/notune/transcribe/ImeCorrectionOffer.java" \
+  "$ROOT/tests/ImeCorrectionOfferTest.java" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/SpokenLanguages.java" \
   "$ROOT/tests/SpokenLanguagesTest.java" \
   "$ROOT/tests/PendingTranscriptRecordTest.java" \
@@ -95,6 +97,7 @@ java -ea -cp "$OUT" dev.notune.transcribe.ModelImportTaskTest
 java -ea -cp "$OUT" dev.notune.transcribe.CustomTermsStoreTest
 java -ea -cp "$OUT" dev.notune.transcribe.BiasingWordsTest
 java -ea -cp "$OUT" dev.notune.transcribe.PersonalCorrectionsStoreTest
+java -ea -cp "$OUT" dev.notune.transcribe.ImeCorrectionOfferTest
 java -ea -cp "$OUT" dev.notune.transcribe.PendingTranscriptRecordTest
 java -ea -cp "$OUT" dev.notune.transcribe.SpokenLanguagesTest
 java -ea -cp "$OUT" dev.notune.transcribe.FileTranscriptionContractTest

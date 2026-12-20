@@ -80,6 +80,9 @@
     <string name="ime_transcribe_switch">Transcribe and insert · switch keyboard</string>
     <string name="ime_switch_keyboard">Switch keyboard</string>
     <string name="ime_sensitive_field">Voice recording is unavailable in password fields</string>
+    <string name="ime_review_correction">Review correction</string>
+    <string name="ime_correction_saved">Correction saved</string>
+    <string name="ime_correction_stale">This correction is no longer available</string>
     <string name="ime_recording_discarded">Recording discarded</string>
     <string name="ime_no_audio_captured">No audio captured</string>
     <string name="ime_waiting_for_composer">Waiting for the text field…</string>

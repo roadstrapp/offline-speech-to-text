@@ -22,6 +22,15 @@ fn exact_rules_are_case_insensitive_bounded_and_longest_first() {
 }
 
 #[test]
+fn confirmed_white_noise_alias_preserves_white_mice() {
+    let rules = personal_corrections::parse("white mise => White Noise\n").unwrap();
+    assert_eq!(
+        personal_corrections::apply("white mise and ordinary white mice", &rules),
+        "White Noise and ordinary white mice"
+    );
+}
+
+#[test]
 fn rules_do_not_chain_or_replace_inside_other_words() {
     let rules =
         personal_corrections::parse("marmot => Marmot Protocol\nprotocol => PROTOCOL\n").unwrap();

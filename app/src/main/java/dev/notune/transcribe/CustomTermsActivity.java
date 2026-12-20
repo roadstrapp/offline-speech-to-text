@@ -204,6 +204,10 @@ public final class CustomTermsActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         updateSupport();
+        if (correctionsLoaded) {
+            loadCorrections();
+            refreshEntries();
+        }
     }
 
     @Override
@@ -651,7 +655,7 @@ public final class CustomTermsActivity extends AppCompatActivity {
         String written = draftWritten.getText().toString();
         try {
             List<PersonalCorrections.Rule> next = PersonalCorrections.editGroup(
-                    correctionRules, saved == null ? null : saved.written, heard, written);
+                    currentCorrectionRules(saved), saved == null ? null : saved.written, heard, written);
             PersonalCorrections.Parsed parsed = PersonalCorrections.writePairs(getFilesDir(), next);
             setCorrectionRows(parsed.rules);
             entryDialog.dismiss();
@@ -686,9 +690,9 @@ public final class CustomTermsActivity extends AppCompatActivity {
                                 group.heard.size(), group.written))
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.personal_corrections_remove, (dialog, which) -> {
-                    List<PersonalCorrections.Rule> next = new ArrayList<>(correctionRules);
-                    next.removeIf(rule -> rule.written.equals(group.written));
                     try {
+                        List<PersonalCorrections.Rule> next = new ArrayList<>(currentCorrectionRules(group));
+                        next.removeIf(rule -> rule.written.equals(group.written));
                         PersonalCorrections.Parsed parsed = PersonalCorrections.writePairs(
                                 getFilesDir(), next);
                         setCorrectionRows(parsed.rules);
@@ -697,6 +701,21 @@ public final class CustomTermsActivity extends AppCompatActivity {
                         input.setError(getString(R.string.personal_corrections_save_failed));
                     }
                 }).show();
+    }
+
+    private List<PersonalCorrections.Rule> currentCorrectionRules(PersonalCorrections.Group opened)
+            throws IOException, PersonalCorrections.InvalidCorrectionsException {
+        List<PersonalCorrections.Rule> current = PersonalCorrections.read(getFilesDir()).rules;
+        if (opened != null) {
+            List<String> heard = new ArrayList<>();
+            for (PersonalCorrections.Rule rule : current) {
+                if (rule.written.equals(opened.written)) heard.add(rule.heard);
+            }
+            if (!heard.equals(opened.heard)) {
+                throw new IOException("Correction changed while its editor was open");
+            }
+        }
+        return current;
     }
 
     private void setCorrectionsSwitch(boolean checked) {
