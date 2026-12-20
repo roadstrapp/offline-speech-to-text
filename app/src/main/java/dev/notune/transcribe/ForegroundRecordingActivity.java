@@ -227,16 +227,7 @@ public final class ForegroundRecordingActivity extends Activity {
     }
 
     static boolean hasUsableModel(Context context) {
-        java.io.File marker = new java.io.File(context.getFilesDir(), "active_model");
-        if (!marker.isFile()) return BuildConfig.HAS_BUNDLED_MODEL;
-        try {
-            String name = new String(java.nio.file.Files.readAllBytes(marker.toPath()),
-                    java.nio.charset.StandardCharsets.UTF_8).trim();
-            if (name.isEmpty()) return BuildConfig.HAS_BUNDLED_MODEL;
-            return new java.io.File(new java.io.File(context.getFilesDir(), "models"), name).isFile();
-        } catch (java.io.IOException ignored) {
-            return false;
-        }
+        return SpeechModelInventory.hasUsableModel(context.getFilesDir(), BuildConfig.HAS_BUNDLED_MODEL);
     }
 
     static void reportStartFailure() {
