@@ -12,9 +12,9 @@ import android.os.SystemClock;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
+import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
-import android.system.StructPollfd;
 
 
 import java.io.File;
@@ -311,12 +311,24 @@ final class FileApiDeviceTest {
             expectError(intent, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE, "caller audio without model");
             read.close();
 
-            StructPollfd writer = new StructPollfd();
-            writer.fd = write.getFileDescriptor();
-            // A pipe writer sees POLLERR as soon as the last reader closes.
-            check(Os.poll(new StructPollfd[]{writer}, 2000) == 1
-                    && (writer.revents & OsConstants.POLLERR) != 0,
-                    "rejected caller audio left a pipe reader open");
+            // SpeechRecognizer passes the pipe through Android's speech broker. Check the
+            // recognizer process we instrument, independent of copies held by system processes.
+            File descriptors = new File("/proc/self/fd");
+            String writer = Integer.toString(write.getFd());
+            String pipeTarget = Os.readlink(new File(descriptors, writer).getPath());
+            check(pipeTarget.startsWith("pipe:["), "expected an audio pipe");
+            String[] open = descriptors.list();
+            check(open != null, "could not list recognizer descriptors");
+            for (String fd : open) {
+                if (fd.equals(writer)) continue;
+                try {
+                    check(!pipeTarget.equals(Os.readlink(new File(descriptors, fd).getPath())),
+                            "rejected caller audio left a pipe reader open in OSTT");
+                } catch (ErrnoException error) {
+                    // A concurrently closed descriptor can disappear between list and readlink.
+                    if (error.errno != OsConstants.ENOENT) throw error;
+                }
+            }
         }
     }
 
