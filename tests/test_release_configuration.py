@@ -71,7 +71,7 @@ class ReleaseConfigurationTest(unittest.TestCase):
         native = (ROOT / "src/voice_session.rs").read_text()
         endpoint = (ROOT / "src/interactive_endpointing.rs").read_text()
         ime = (ROOT / "app/src/main/java/dev/notune/transcribe/RustInputMethodService.java").read_text()
-        self.assertIn("if audio_started {\n                buffer_clone.lock().unwrap().push(data);", native)
+        self.assertIn("if audio_started {\n                let mut buffer = buffer_clone.lock().unwrap();\n                buffer.push(data);", native)
         self.assertIn("let waiting_for_audio = endpoint", native)
         self.assertIn("&& audio_started", endpoint)
         self.assertIn('"onAutoStop", "()V"', native)
@@ -237,7 +237,7 @@ class ReleaseConfigurationTest(unittest.TestCase):
         self.assertIn("stream.0.pause()", native)
         endpoint = (ROOT / "src/interactive_endpointing.rs").read_text()
         self.assertIn("MAX_INTERACTIVE_SESSION_MS", endpoint)
-        self.assertIn("startRecording(isAutoStopEnabled(), AutoStopDelay.get(getFilesDir()))", source)
+        self.assertIn("startRecording(isAutoStopEnabled(), AutoStopDelay.get(getFilesDir()), previewId)", source)
         self.assertNotIn("setKeepScreenOn(recording)", source)
 
         window_hidden = source[
@@ -888,9 +888,9 @@ class ReleaseConfigurationTest(unittest.TestCase):
         self.assertIn("tryLock()", downloader)
         self.assertIn("setRequestProperty(\"Range\"", downloader)
         self.assertIn("setRequestProperty(\"If-Range\"", downloader)
-        # Three Parakeet entries, Granite Speech 5, Granite Speech 4.1 2B, the generic pinned()
-        # builder, and the auxiliary language detector.
-        self.assertEqual(7, catalog.count("ModelDescriptor.Provenance.EXACT_PINNED"))
+        # Three Parakeet entries, Granite Speech 5, Granite Speech 4.1 2B, Rumble 2 Flash,
+        # the generic pinned() builder, and the auxiliary language detector.
+        self.assertEqual(8, catalog.count("ModelDescriptor.Provenance.EXACT_PINNED"))
         self.assertIn("SenseVoice", catalog)
         self.assertIn("Whisper", catalog)
         self.assertIn("parakeet-tdt-1.1b", catalog)
@@ -1042,6 +1042,7 @@ class ReleaseConfigurationTest(unittest.TestCase):
         self.assertIn('Dotprod) arm_arch=armv8.2-a+dotprod+fp16', native_archive)
         self.assertRegex(native_archive, r'Dotprod\)[^\n]+encoder\.patch')
         self.assertNotRegex(native_archive, r'Armv8\)[^\n]+encoder\.patch')
+        self.assertIn('tools.resolve("rumble-controls.patch")', build)
         self.assertIn('tools.resolve("encoder.patch")', build)
         self.assertIn('prefix.resolve("granite-ctc-archives.sha256").readBytes()', build)
         self.assertIn('cargo.environment("CARGO_TARGET_DIR", target.resolve(key))', build)

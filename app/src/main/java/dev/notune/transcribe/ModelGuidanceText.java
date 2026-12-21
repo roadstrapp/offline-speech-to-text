@@ -36,6 +36,7 @@ final class ModelGuidanceText {
             case ModelCatalog.WHISPER_TURBO_FILE: return R.string.guidance_turbo;
             case ModelCatalog.GIGAAM_V4_FILE: return R.string.guidance_russian_english;
             case ModelCatalog.GIGAAM_MULTILINGUAL_FILE: return R.string.guidance_gigaam_multilingual;
+            case ModelCatalog.RUMBLE_2_FLASH_FILE: return R.string.guidance_rumble_2;
         }
         if (model.fileName.startsWith("cohere-transcribe-2.0")) return R.string.guidance_cohere_2;
         if (("Parakeet".equals(model.architecture) || "Nemotron".equals(model.architecture))

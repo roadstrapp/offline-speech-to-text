@@ -94,5 +94,12 @@ public final class ModelPresentationTest {
         assert "Nemotron Unified".equals(ModelPresentation.nameForFile(nemotron.fileName));
         assert ModelGuidance.preferredWords(nemotron) == ModelGuidance.PreferredWords.WORD_BOOST;
         assert ModelGuidance.speed(nemotron) == ModelGuidance.Speed.X3;
+        ModelDescriptor rumble = ModelCatalog.findByFileName(ModelCatalog.RUMBLE_2_FLASH_FILE);
+        assert "Rumble 2 Flash".equals(ModelPresentation.nameForFile(rumble.fileName));
+        assert ModelGuidance.preferredWords(rumble) == ModelGuidance.PreferredWords.TEXT_ONLY;
+        assert ModelGuidance.languageLock(rumble) == ModelDescriptor.Capability.SUPPORTED;
+        assert ModelGuidance.detection(rumble) == ModelDescriptor.Capability.SUPPORTED;
+        assert ModelGuidance.translation(rumble) == ModelDescriptor.Capability.UNSUPPORTED;
+        assert ModelGuidance.speed(rumble) == ModelGuidance.Speed.UNKNOWN;
     }
 }

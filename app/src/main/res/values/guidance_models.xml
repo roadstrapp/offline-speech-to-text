@@ -21,6 +21,7 @@
     <string name="guidance_cohere_2">Detects 14 languages</string>
     <string name="guidance_russian_english">Russian and English</string>
     <string name="guidance_gigaam_multilingual">21 languages, including Russian and Central Asian languages</string>
+    <string name="guidance_rumble_2">Detects 30 languages, including Chinese, Japanese and Arabic</string>
     <string name="guidance_translation">Translates speech to English</string>
     <string name="guidance_english">English only</string>
 </resources>

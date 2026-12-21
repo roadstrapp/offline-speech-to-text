@@ -21,6 +21,7 @@ public final class ModelCatalog {
     static final String GIGAAM_V4_FILE = "gigaam-v4-e2e-rnnt-Q8_0.gguf";
     static final String GIGAAM_MULTILINGUAL_FILE = "gigaam-multilingual-v2-e2e-rnnt-Q8_0.gguf";
     static final String NEMOTRON_UNIFIED_FILE = "nemotron-labs-unified-asr-0.6b-Q4_K_M.gguf";
+    static final String RUMBLE_2_FLASH_FILE = "rumble-2-flash-Q8_0.gguf";
     /** Filename of the pinned Granite Speech 4.1 2B download. */
     static final String GRANITE_4_1_2B_FILE = "granite-speech-4.1-2b-Q4_K_M.gguf";
     private static final LinkedHashSet<String> PARAKEET_V3_LANGUAGES =
@@ -34,6 +35,10 @@ public final class ModelCatalog {
     private static final LinkedHashSet<String> GIGAAM_MULTILINGUAL_LANGUAGES = new LinkedHashSet<>(
             Arrays.asList("ru", "en", "kk", "ky", "uz", "be", "fr", "es", "ba", "ka",
                     "hy", "ro", "tk", "az", "tg", "de", "it", "nl", "pl", "pt", "tt"));
+    private static final LinkedHashSet<String> RUMBLE_2_LANGUAGES = new LinkedHashSet<>(
+            Arrays.asList("zh", "en", "yue", "ar", "de", "fr", "es", "pt", "id", "it",
+                    "ko", "ru", "th", "vi", "ja", "tr", "hi", "ms", "nl", "sv",
+                    "da", "fi", "pl", "cs", "fil", "fa", "el", "ro", "hu", "mk"));
     private static final LinkedHashSet<String> WHISPER_LANGUAGES = new LinkedHashSet<>(
             Arrays.asList("en", "zh", "de", "es", "ru", "ko", "fr", "ja", "pt", "tr",
                     "pl", "ca", "nl", "ar", "sv", "it", "id", "hi", "fi", "vi",
@@ -160,6 +165,26 @@ public final class ModelCatalog {
             false, ModelDescriptor.Capability.UNKNOWN);
 
     /**
+     * Reson8 Rumble 2 Flash (Q8_0), 30-language Qwen3-ASR family model with
+     * automatic language detection and forced language hints.
+     */
+    private static final ModelDescriptor RUMBLE_2_FLASH = new ModelDescriptor(
+            "rumble-2-flash-q8-0", "Rumble 2 Flash · Q8", "Rumble",
+            RUNTIME, RUMBLE_2_FLASH_FILE, 557328064L,
+            "d809f8a914df163104f2ea20c08fa3fa0dc84d8ae578cf4372206fabe1a07c0c",
+            "https://huggingface.co/TalkMate/rumble-2-flash-gguf/resolve/"
+                    + "6a3c0435743af7d01bc2111a1698f4c73b194ab5/" + RUMBLE_2_FLASH_FILE + "?download=true",
+            "https://huggingface.co/TalkMate/rumble-2-flash-gguf",
+            "Apache-2.0", "https://www.apache.org/licenses/LICENSE-2.0",
+            Collections.singleton("arm64-v8a"), false, false,
+            RUMBLE_2_LANGUAGES,
+            ModelDescriptor.Capability.SUPPORTED, ModelDescriptor.Capability.UNSUPPORTED,
+            ModelDescriptor.Capability.UNSUPPORTED, ModelDescriptor.Capability.UNSUPPORTED,
+            Math.max(1024L * MIB, 557328064L * 2L + 512L * MIB), 557328064L + 64L * MIB,
+            ModelDescriptor.Provenance.EXACT_PINNED,
+            false, ModelDescriptor.Capability.SUPPORTED);
+
+    /**
      * Picks which of the user's languages is being spoken (VoxLingua107 ECAPA-TDNN, 107
      * languages). Auxiliary: downloaded on request, kept out of the speech-model list.
      */
@@ -232,6 +257,7 @@ public final class ModelCatalog {
         add(models, "Parakeet", "parakeet-unified-en-0.6b-gguf", "843b1b175ace04f5a89d379c79e2518c0d065b25", "parakeet-unified-en-0.6b-Q4_K_M.gguf", 477274496L, "a8bf3de2b393bd14ead5a858c3748d5e3b07a20fdeabdd3b498fba4f463fa929");
         add(models, "Qwen3-ASR", "Qwen3-ASR-0.6B-gguf", "7e7c69a577fa2725dfedbe34b5e999336e30a19b", "Qwen3-ASR-0.6B-Q4_K_M.gguf", 589560480L, "5b58f32a58ffa2c8783e0b0963485623e286e6272d953dfc9e28bc3447dee0c0");
         add(models, "Qwen3-ASR", "Qwen3-ASR-1.7B-gguf", "0e0a596e3959c3f3f2ab7d443a5b6f0f4a4bba6f", "Qwen3-ASR-1.7B-Q4_K_M.gguf", 1319830496L, "b7afe3674f653fa84f712ed2440353c6e7cf7f93697fef76b05a26538b24844e");
+        models.add(RUMBLE_2_FLASH);
         add(models, "SenseVoice", "SenseVoiceSmall-gguf", "ff8f085a8fa2e5ccae0e849ef19ebc6dc18e608b", "SenseVoiceSmall-Q4_K_M.gguf", 145738304L, "9d775303e6b4e793d049ef226214c400b2b1746c734ed017146a1a085b13d02b");
         add(models, "Voxtral", "Voxtral-Mini-3B-2507-gguf", "3d4e8e74a2ada47b400b2957575b2a9c058efe80", "Voxtral-Mini-3B-2507-Q4_K_M.gguf", 2984721056L, "3a6717aa8f8989108d260cbd237584289eec43cc987e10133c33643515936205");
         add(models, "Voxtral", "Voxtral-Mini-4B-Realtime-2602-gguf", "7fd3d424fc558edca2c53808578b0541ef52a81a", "Voxtral-Mini-4B-Realtime-2602-Q4_K_M.gguf", 2830493984L, "39dc1f65539373a406edea7490505822d77c12edff521744678717eef4da4723");
@@ -281,7 +307,8 @@ public final class ModelCatalog {
                 "whisper-tiny-Q4_K_M.gguf", "whisper-base-Q4_K_M.gguf",
                 "whisper-small-Q4_K_M.gguf", "whisper-medium-Q4_K_M.gguf",
                 WHISPER_TURBO_FILE, "whisper-large-v3-Q4_K_M.gguf",
-                COHERE_2_NANO_FILE, GIGAAM_V4_FILE, GIGAAM_MULTILINGUAL_FILE, NEMOTRON_UNIFIED_FILE));
+                COHERE_2_NANO_FILE, GIGAAM_V4_FILE, GIGAAM_MULTILINGUAL_FILE, NEMOTRON_UNIFIED_FILE,
+                RUMBLE_2_FLASH_FILE));
         List<ModelDescriptor> result = new ArrayList<>();
         for (ModelDescriptor model : DOWNLOADS) {
             if (choices.contains(model.fileName)) result.add(model);

@@ -36,6 +36,15 @@ impl CaptureBuffer {
         self.total_samples
     }
 
+    pub(crate) fn copy_samples(&self, start: usize, output: &mut [f32]) -> bool {
+        let Some(samples) = start.checked_add(output.len())
+            .and_then(|end| self.samples.get(start..end)) else {
+            return false;
+        };
+        output.copy_from_slice(samples);
+        true
+    }
+
     /// Only the bounded prefix copy needs the capture lock. Quiet-point search,
     /// padding and decoding run after it is released. One additional sample
     /// preserves complete_window's strict non-final-window requirement.
@@ -66,6 +75,21 @@ mod tests {
         assert_eq!(capture.total_samples(), input.len() as u64);
         assert_eq!(capture.take_tail(), input);
         assert!(capture.take_tail().is_empty());
+    }
+
+    #[test]
+    fn live_chunks_do_not_consume_or_skip_capture_samples() {
+        let mut capture = CaptureBuffer::default();
+        let mut chunk = [0.0; 3];
+        capture.push(&[1.0, 2.0]);
+        assert!(!capture.copy_samples(0, &mut chunk));
+        capture.push(&[3.0, 4.0, 5.0, 6.0]);
+        assert!(capture.copy_samples(0, &mut chunk));
+        assert_eq!(chunk, [1.0, 2.0, 3.0]);
+        assert!(capture.copy_samples(3, &mut chunk));
+        assert_eq!(chunk, [4.0, 5.0, 6.0]);
+        assert_eq!(capture.take_tail(), [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+        assert!(!capture.copy_samples(0, &mut chunk));
     }
 
     #[test]

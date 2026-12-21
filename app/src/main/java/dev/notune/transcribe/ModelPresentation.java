@@ -31,6 +31,7 @@ public final class ModelPresentation {
             case ModelCatalog.GIGAAM_V4_FILE: return "GigaAM v4";
             case ModelCatalog.GIGAAM_MULTILINGUAL_FILE: return "GigaAM Multilingual v2";
             case ModelCatalog.NEMOTRON_UNIFIED_FILE: return "Nemotron Unified";
+            case ModelCatalog.RUMBLE_2_FLASH_FILE: return "Rumble 2 Flash";
         }
         String label = descriptor.displayName.replaceAll("\\s*·\\s*Q[0-9][A-Za-z0-9_]*$", "");
         return label.trim();

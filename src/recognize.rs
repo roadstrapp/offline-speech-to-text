@@ -54,7 +54,7 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_RecognizeActivity_start
     if let Some(state) = guard.as_mut().filter(|s| {
         env.is_same_object(&s.target_ref, &caller).unwrap_or(false)
     }) {
-        voice_session::start_recording(env, state, auto_stop != 0, trailing_pause_ms);
+        voice_session::start_recording(env, state, auto_stop != 0, trailing_pause_ms, 0);
     }
 }
 

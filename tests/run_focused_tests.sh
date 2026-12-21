@@ -51,6 +51,8 @@ javac -d "$OUT" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/SetupState.java" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/ImeTextEdit.java" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/ImeRecordingSession.java" \
+  "$ROOT/app/src/main/java/dev/notune/transcribe/ImePreviewState.java" \
+  "$ROOT/tests/ImePreviewStateTest.java" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/ImeKeepAliveState.java" \
   "$ROOT/tests/ImeKeepAliveStateTest.java" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/PendingTranscriptRecord.java" \
@@ -86,6 +88,7 @@ java -ea -cp "$OUT" dev.notune.transcribe.ModelPresentationTest
 java -ea -cp "$OUT" dev.notune.transcribe.RecognitionModelReadinessTest
 java -ea -cp "$OUT" dev.notune.transcribe.BehaviorTest
 java -ea -cp "$OUT" dev.notune.transcribe.ImeKeepAliveStateTest
+java -ea -cp "$OUT" dev.notune.transcribe.ImePreviewStateTest
 java -ea -cp "$OUT" dev.notune.transcribe.TroubleshootingLeaseTest
 java -ea -cp "$OUT" dev.notune.transcribe.DiagnosticRegressionTest
 java -ea -cp "$OUT" dev.notune.transcribe.DiagnosticReportTest

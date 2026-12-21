@@ -709,6 +709,27 @@ impl Engine {
         model_filename_basename(&self.speech_model.source.path)
     }
 
+    fn keyboard_preview_model(&self) -> Option<crate::ime_preview::ModelConfig> {
+        let model = &self.speech_model.weights;
+        let caps = model.capabilities().ok()?;
+        if self.loaded_model_basename() != "nemotron-labs-unified-asr-0.6b-Q4_K_M.gguf"
+            || model.variant() != "nemotron-labs-unified-asr-0.6b"
+            || !caps.supports_streaming
+        {
+            return None;
+        }
+        Some(crate::ime_preview::ModelConfig {
+            model: model.clone(),
+            threads: self.threads,
+            options: transcribe_cpp::RunOptions {
+                language: preview_language_hint(self.language.as_deref(), &caps.languages),
+                task: self.task,
+                target_language: self.target_language.clone(),
+                ..Default::default()
+            },
+        })
+    }
+
     pub(crate) fn diagnostic_family(&self) -> i32 {
         self.diagnostic_family
     }
@@ -1044,6 +1065,12 @@ enum LoadState {
 
 pub fn get_engine() -> Option<Arc<Mutex<Engine>>> {
     GLOBAL_ENGINE.lock().unwrap().clone()
+}
+
+pub(crate) fn keyboard_preview_model() -> Option<crate::ime_preview::ModelConfig> {
+    let engine = get_engine()?;
+    let engine = engine.try_lock().ok()?;
+    engine.keyboard_preview_model()
 }
 
 fn install_engine(engine: Engine) {
@@ -1456,10 +1483,104 @@ fn effective_run_language(
     }
 }
 
+fn preview_language_hint(configured: Option<&str>, supported: &[String]) -> Option<String> {
+    let raw = configured?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    if supported.is_empty() {
+        return Some(raw.to_owned());
+    }
+    if let Some(exact) = supported.iter().find(|lang| lang.eq_ignore_ascii_case(raw)) {
+        return Some(exact.clone());
+    }
+    let primary = raw.split(['-', '_']).next().unwrap_or("");
+    supported
+        .iter()
+        .find(|lang| lang.eq_ignore_ascii_case(primary))
+        .cloned()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{balanced_thread_count, effective_run_language, resolve_translation, TranscriptionJob};
+    use super::{
+        balanced_thread_count, effective_run_language, preview_language_hint, resolve_translation,
+        TranscriptionJob,
+    };
     use transcribe_cpp::Task;
+
+    #[test]
+    fn preview_language_hint_normalizes_regional_tags_to_supported_codes() {
+        let supported: Vec<String> = ["en", "de", "es", "fr", "pt"].map(String::from).into();
+        assert_eq!(preview_language_hint(Some("es-ES"), &supported), Some("es".into()));
+        assert_eq!(preview_language_hint(Some("en-GB"), &supported), Some("en".into()));
+        assert_eq!(preview_language_hint(Some("pt-BR"), &supported), Some("pt".into()));
+        assert_eq!(preview_language_hint(Some("de"), &supported), Some("de".into()));
+        assert_eq!(preview_language_hint(Some("ja"), &supported), None);
+        assert_eq!(preview_language_hint(None, &supported), None);
+    }
+
+    #[test]
+    #[ignore = "requires the catalogued Nemotron Unified Q4 model in OSTT_PREVIEW_TEST_MODEL"]
+    fn paced_keyboard_preview_yields_to_the_unchanged_final() {
+        use super::{Engine, INFERENCE_GATE};
+        use crate::background_chunking::CaptureBuffer;
+        use crate::ime_preview::Preview;
+        use std::path::PathBuf;
+        use std::sync::{mpsc, Arc, Mutex};
+        use std::thread;
+        use std::time::Duration;
+
+        let model = PathBuf::from(std::env::var_os("OSTT_PREVIEW_TEST_MODEL").unwrap());
+        let mut engine = Engine::load(
+            &model, Some("en".to_owned()), &[], false, 4,
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures"), None,
+        ).unwrap();
+        let fixture = include_bytes!("../app/src/main/assets/bench.wav");
+        let pcm_start = fixture.windows(4).position(|bytes| bytes == b"data").unwrap() + 8;
+        let audio: Vec<_> = fixture[pcm_start..].chunks_exact(2)
+            .map(|pair| i16::from_le_bytes([pair[0], pair[1]]) as f32 / 32_768.0)
+            .collect();
+        let baseline = engine.transcribe(audio.clone()).unwrap();
+        assert!(!baseline.is_empty());
+
+        let capture = Arc::new(Mutex::new(CaptureBuffer::default()));
+        let preview = Arc::new(Preview::default());
+        let config = engine.keyboard_preview_model().unwrap();
+        let (updates, received) = mpsc::channel();
+        let worker_capture = capture.clone();
+        let worker_preview = preview.clone();
+        let worker = thread::spawn(move || {
+            worker_preview.run(&worker_capture, config, |_, text| {
+                if !text.is_empty() {
+                    let _ = updates.send(text.to_owned());
+                }
+            })
+        });
+        for (index, chunk) in audio[..51_200].chunks(3200).enumerate() {
+            let mut capture = capture.lock().unwrap();
+            capture.push(chunk);
+            if index == 2 {
+                preview.note_speech(capture.total_samples());
+            }
+            drop(capture);
+            thread::sleep(Duration::from_millis(200));
+        }
+        let shown = received.recv_timeout(Duration::from_secs(8)).expect("native preview produced no text");
+        assert!(shown.split_whitespace().count() >= 3);
+
+        // Once the bounded preview finishes or is revoked, final transcription
+        // acquires admission cleanly and matches the final-only baseline.
+        let permit = INFERENCE_GATE.acquire(true);
+        capture.lock().unwrap().push(&audio[51_200..]);
+        let retained = capture.lock().unwrap().take_tail();
+        assert_eq!(retained, audio);
+        let final_text = engine.transcribe(retained).unwrap();
+        drop(permit);
+        assert!(worker.join().unwrap());
+        assert!(received.try_recv().is_err(), "bounded preview should emit at most one update");
+        assert_eq!(final_text, baseline);
+    }
 
     #[test]
     fn only_a_stable_selected_model_can_reuse_weights() {

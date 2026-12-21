@@ -56,6 +56,20 @@
 
     </LinearLayout>
 
+    <TextView
+        android:id="@+id/ime_recording_preview"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="start"
+        android:singleLine="true"
+        android:paddingStart="4dp"
+        android:paddingEnd="4dp"
+        android:paddingBottom="8dp"
+        android:saveEnabled="false"
+        android:textAppearance="?attr/textAppearanceBodyLarge"
+        android:textColor="?attr/colorOnSurface"
+        android:visibility="gone" />
+
     <!-- Record area: pulsing mic-level glow behind a keyboard-key-shaped record button -->
     <TextView
         android:id="@+id/ime_troubleshooting_banner"

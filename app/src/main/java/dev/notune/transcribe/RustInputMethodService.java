@@ -55,6 +55,7 @@ public class RustInputMethodService extends InputMethodService {
     }
 
     private TextView statusView;
+    private TextView previewView;
     private TextView hintView;
     private com.google.android.material.button.MaterialButton micSourceButton;
     private androidx.appcompat.app.AlertDialog micSwitchDialog;
@@ -135,6 +136,7 @@ public class RustInputMethodService extends InputMethodService {
     private boolean windowVisible = false;
     private boolean editorSafeForDictation = false;
     private final ImeRecordingSession recordingSession = new ImeRecordingSession();
+    private final ImePreviewState recordingPreview = new ImePreviewState();
     private IForegroundRecordingService longRecordingService;
     private boolean longRecordingBound;
     private final IForegroundRecordingObserver longRecordingObserver =
@@ -207,6 +209,7 @@ public class RustInputMethodService extends InputMethodService {
 
     @Override
     public View onCreateInputView() {
+        clearRecordingPreview();
         unbindLongRecordingState();
         cancelDeletePreview();
         DiagnosticLog.event(getFilesDir(), "ime_state", "state=created");
@@ -235,6 +238,7 @@ public class RustInputMethodService extends InputMethodService {
             });
 
             statusView = view.findViewById(R.id.ime_status_text);
+            previewView = view.findViewById(R.id.ime_recording_preview);
             view.findViewById(R.id.ime_troubleshooting_banner).setVisibility(
                     DiagnosticLog.isTroubleshootingEnabled(getFilesDir()) ? View.VISIBLE : View.GONE);
             processingRing = view.findViewById(R.id.ime_processing_ring);
@@ -382,7 +386,7 @@ public class RustInputMethodService extends InputMethodService {
                 recordingPaused = false;
                 processingResult = false;
                 updateRecordButtonUI(true);
-                startRecording(isAutoStopEnabled(), AutoStopDelay.get(getFilesDir()));
+                startKeyboardRecording();
                 refreshMicSource();
                 beginKeepAlive();
             });
@@ -438,6 +442,7 @@ public class RustInputMethodService extends InputMethodService {
     public void onWindowHidden() {
         super.onWindowHidden();
         windowVisible = false;
+        clearRecordingPreview();
         clearCorrection();
         unbindLongRecordingState();
         if (isRecording && (isStopOnHideEnabled() || !keepAlive.ready())) {
@@ -454,6 +459,7 @@ public class RustInputMethodService extends InputMethodService {
 
     @Override
     public void onStartInput(EditorInfo attribute, boolean restarting) {
+        clearRecordingPreview();
         cancelDeletePreview();
         boolean sameEditorRestart = restarting && inputActive;
         if (!sameEditorRestart) editorGeneration++;
@@ -538,7 +544,7 @@ public class RustInputMethodService extends InputMethodService {
             recordingSession.begin(getCurrentInputConnection(), editorGeneration, editorPackage());
             recordingPaused = false;
             updateRecordButtonUI(true);
-            startRecording(isAutoStopEnabled(), AutoStopDelay.get(getFilesDir()));
+            startKeyboardRecording();
             refreshMicSource();
             beginKeepAlive();
         } finally {
@@ -548,6 +554,7 @@ public class RustInputMethodService extends InputMethodService {
 
     @Override
     public void onFinishInput() {
+        clearRecordingPreview();
         cancelDeletePreview();
         clearCorrection();
         unbindLongRecordingState();
@@ -567,9 +574,18 @@ public class RustInputMethodService extends InputMethodService {
 
     @Override
     public void onFinishInputView(boolean finishingInput) {
+        clearRecordingPreview();
         unbindLongRecordingState();
         clearCorrection();
         super.onFinishInputView(finishingInput);
+    }
+
+    @Override
+    public void onUpdateSelection(int oldSelStart, int oldSelEnd, int newSelStart, int newSelEnd,
+                                  int candidatesStart, int candidatesEnd) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd,
+                candidatesStart, candidatesEnd);
+        if (oldSelStart != newSelStart || oldSelEnd != newSelEnd) clearRecordingPreview();
     }
 
     private void bindLongRecordingState() {
@@ -619,6 +635,7 @@ public class RustInputMethodService extends InputMethodService {
 
     private void stopAndDiscard() {
         if (!isRecording) return;
+        clearRecordingPreview();
         processingResult = false;
         pendingSwitchBack = false;
         recordingSession.discard();
@@ -640,6 +657,7 @@ public class RustInputMethodService extends InputMethodService {
     private void toggleRecordingPaused() {
         if (!isRecording) return;
         boolean requestedPause = !recordingPaused;
+        if (requestedPause) clearRecordingPreview();
         if (!setRecordingPaused(requestedPause)) {
             // If a vendor backend cannot resume its stream, preserve and
             // transcribe everything captured before Pause. A transport quirk
@@ -677,6 +695,7 @@ public class RustInputMethodService extends InputMethodService {
     }
 
     private void stopForResult(boolean switchKeyboard, boolean lifecycleHandoff) {
+        clearRecordingPreview();
         pendingSwitchBack = switchKeyboard;
         boolean capturedAudio;
         try {
@@ -901,7 +920,10 @@ public class RustInputMethodService extends InputMethodService {
         refreshTroubleshootingBanner();
         boolean wasRecording = isRecording;
         isRecording = recording;
-        if (!recording) endKeepAlive();
+        if (!recording) {
+            clearRecordingPreview();
+            endKeepAlive();
+        }
         if (!recording) recordingPaused = false;
         if (recording && !wasRecording) {
             clearCorrection();
@@ -983,6 +1005,7 @@ public class RustInputMethodService extends InputMethodService {
     private void restartOnMicrophone(boolean bluetooth) {
         micSwitchDialog = null;
         if (!isRecording) return;
+        clearRecordingPreview();
         processingResult = false;
         pendingSwitchBack = false;
         recordingSession.discard();
@@ -1009,7 +1032,7 @@ public class RustInputMethodService extends InputMethodService {
         recordingSession.begin(editor, editorGeneration, editorPackage());
         recordingPaused = false;
         updateRecordButtonUI(true);
-        startRecording(isAutoStopEnabled(), AutoStopDelay.get(getFilesDir()));
+        startKeyboardRecording();
         refreshMicSource();
         beginKeepAlive();
     }
@@ -1042,6 +1065,7 @@ public class RustInputMethodService extends InputMethodService {
 
     @Override
     public void onDestroy() {
+        clearRecordingPreview();
         BluetoothMicRoute.removeListener(micSourceListener);
         clearCorrection();
         dismissMicSwitch();
@@ -1062,11 +1086,47 @@ public class RustInputMethodService extends InputMethodService {
     // Native methods
     private native void initNative(RustInputMethodService service);
     private native void cleanupNative();
-    private native void startRecording(boolean autoStop, int trailingPauseMillis);
+    private native void startRecording(boolean autoStop, int trailingPauseMillis, long previewId);
+    private native void cancelRecordingPreview();
     private native void stopRecording();
     private native boolean finishRecording();
     private native void cancelRecording();
     private native boolean setRecordingPaused(boolean paused);
+
+    private void startKeyboardRecording() {
+        long previewId = windowVisible && editorSafeForDictation
+                && new File(getFilesDir(), ImePreviewState.SETTING).isFile()
+                ? recordingPreview.begin() : 0L;
+        startRecording(isAutoStopEnabled(), AutoStopDelay.get(getFilesDir()), previewId);
+    }
+
+    private void clearRecordingPreview() {
+        if (!recordingPreview.end()) return;
+        showRecordingPreview("");
+        cancelRecordingPreview();
+    }
+
+    private void showRecordingPreview(String text) {
+        if (previewView == null) return;
+        previewView.setText(text);
+        previewView.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    /** A replaceable keyboard snapshot. Final insertion always uses onTextTranscribed. */
+    public void onPreviewText(long id, int revision, String text) {
+        mainHandler.post(() -> {
+            if (!recordingPreview.matches(id)) return;
+            InputConnection current = getCurrentInputConnection();
+            if (!isRecording || recordingPaused || !windowVisible
+                    || current != recordingSession.origin()
+                    || !recordingSession.canCommitTo(
+                            current, editorGeneration, editorSafeForDictation, inputActive)) {
+                clearRecordingPreview();
+                return;
+            }
+            if (recordingPreview.accept(id, revision)) showRecordingPreview(text);
+        });
+    }
 
     // Called from Rust
     public void onStatusUpdate(String status) {

@@ -20,6 +20,7 @@ mod file_audio;
 pub mod foreground_recording;
 mod granite_acoustic;
 pub mod ime;
+mod ime_preview;
 mod inference_gate;
 mod interactive_endpointing;
 mod language_selection;

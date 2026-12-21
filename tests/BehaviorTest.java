@@ -82,11 +82,21 @@ public final class BehaviorTest {
                         && "OpenMDW-1.1".equals(unified.licenseId)
                         && unified.licenseUrl.startsWith("https://github.com/OpenMDW/"),
                 "Nemotron unified is pinned with the Parakeet v3 languages and its OpenMDW license");
+        ModelDescriptor rumble = ModelCatalog.findByFileName(ModelCatalog.RUMBLE_2_FLASH_FILE);
+        assertEquals(true, rumble.byteSize == 557328064L && rumble.languages.size() == 30
+                        && rumble.supportsLanguage("ja") && rumble.supportsLanguage("zh")
+                        && rumble.supportsLanguage("ar") && !rumble.supportsLanguage("uk")
+                        && rumble.supportsLanguage("")
+                        && rumble.languageDetection == ModelDescriptor.Capability.SUPPORTED
+                        && rumble.languageChoice == ModelDescriptor.Capability.SUPPORTED
+                        && rumble.translation == ModelDescriptor.Capability.UNSUPPORTED
+                        && "Apache-2.0".equals(rumble.licenseId),
+                "Rumble 2 Flash is pinned with its 30 runtime languages and Apache-2.0 license");
         ModelDescriptor full = ModelCatalog.findByFileName("cohere-transcribe-2.0-Q4_K_M.gguf");
         assertEquals(true, full.byteSize == 1404711296L && full.languages.equals(nano.languages),
                 "the full Cohere Transcribe 2 shares the Nano language list");
         assertEquals(true, ModelCatalog.curatedDownloads().containsAll(
-                        java.util.Arrays.asList(nano, gigaam, multilingual, unified))
+                        java.util.Arrays.asList(nano, gigaam, multilingual, unified, rumble))
                         && !ModelCatalog.curatedDownloads().contains(full)
                         && ModelCatalog.curatedDownloads().stream()
                                 .filter(m -> "Cohere".equals(m.architecture)).count() == 1,
@@ -179,7 +189,7 @@ public final class BehaviorTest {
         assertEquals(true, model.abis.contains("arm64-v8a")
                         && !model.requiresDotProduct && !model.requiresFp16,
                 "the baseline backend keeps every arm64 model installable");
-        assertEquals(20, ModelCatalog.curatedDownloads().size(), "picker only offers qualified choices");
+        assertEquals(21, ModelCatalog.curatedDownloads().size(), "picker only offers qualified choices");
         ModelDescriptor v2 = ModelCatalog.findByFileName("parakeet-tdt-0.6b-v2-Q4_K_M.gguf");
         assertEquals(true, ModelCatalog.curatedDownloads().contains(v2)
                         && v2.isVerifiedDownload() && v2.byteSize == 475491840L
@@ -234,7 +244,7 @@ public final class BehaviorTest {
                 }
             }
         }
-        assertEquals(62, ModelCatalog.verifiedDownloads().size(),
+        assertEquals(63, ModelCatalog.verifiedDownloads().size(),
                 "every model variant supported by the pinned runtime is downloadable");
         checkTranscribeCpp060Models();
         assertEquals(true, ModelCatalog.verifiedDownloads().stream().allMatch(

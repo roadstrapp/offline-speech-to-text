@@ -103,6 +103,7 @@ pub struct VoiceSessionState {
     owns_session: Arc<AtomicBool>,
     inference_running: Arc<AtomicBool>,
     background: Option<Arc<BackgroundTranscriber>>,
+    preview: Option<Arc<crate::ime_preview::Preview>>,
 }
 
 fn notify_status(env: &mut JNIEnv, obj: &JObject, msg: &str) {
@@ -165,6 +166,7 @@ pub fn init_session(env: JNIEnv, target: JObject, owner: u8) -> VoiceSessionStat
         owns_session: Arc::new(AtomicBool::new(false)),
         inference_running: Arc::new(AtomicBool::new(false)),
         background: None,
+        preview: None,
     };
 
     // Load engine in background
@@ -187,11 +189,12 @@ pub fn start_recording(
     state: &mut VoiceSessionState,
     auto_stop: bool,
     trailing_pause_ms: i32,
+    preview_id: i64,
 ) {
     // Snapshot once for this session. Changing settings cannot stop an active
     // recording unexpectedly, and the audio callback performs no settings I/O.
     let delay = crate::interactive_endpointing::resolve_silence_ms(trailing_pause_ms);
-    let _ = start_recording_impl(env, state, auto_stop, delay, None);
+    let _ = start_recording_impl(env, state, auto_stop, delay, None, preview_id);
 }
 
 /// Start capture for the foreground service with cancellation fences around native setup.
@@ -207,6 +210,7 @@ pub fn start_recording_guarded(
         false,
         crate::interactive_endpointing::AUTO_STOP_SILENCE_MS,
         Some((generation, attempt)),
+        0,
     )
 }
 
@@ -216,6 +220,7 @@ fn start_recording_impl(
     auto_stop: bool,
     trailing_pause_ms: u64,
     gate: Option<(i64, i64)>,
+    preview_id: i64,
 ) -> i32 {
     state.capture_ended = false;
     if start_is_cancelled(&mut env, state, gate) {
@@ -245,7 +250,13 @@ fn start_recording_impl(
         }
     };
 
+    stop_recording_preview(state);
     state.audio_buffer.lock().unwrap().reset();
+    let preview_model = (state.owner == OWNER_IME && preview_id > 0)
+        .then(engine::keyboard_preview_model)
+        .flatten();
+    let preview = preview_model.as_ref()
+        .map(|_| Arc::new(crate::ime_preview::Preview::default()));
     let prepare_long_dictation = state.owner == OWNER_IME
         && crate::assets::files_dir(&mut env, state.target_ref.as_obj())
             .map(|dir| dir.join("background_predecode").is_file())
@@ -294,6 +305,8 @@ fn start_recording_impl(
     let error_inference_running = state.inference_running.clone();
     let error_background = background.clone();
     let error_owner = state.owner;
+    let preview_data = preview.clone();
+    let preview_error = preview.clone();
 
     if start_is_cancelled(&mut env, state, gate) {
         state.session_active.store(false, Ordering::SeqCst);
@@ -348,7 +361,11 @@ fn start_recording_impl(
             // false empty transcription, this prevents needless background
             // inference and memory churn while the OS access prompt is open.
             if audio_started {
-                buffer_clone.lock().unwrap().push(data);
+                let mut buffer = buffer_clone.lock().unwrap();
+                buffer.push(data);
+                if let Some(preview) = preview_data.as_ref().filter(|_| is_speech) {
+                    preview.note_speech(buffer.total_samples());
+                }
             }
 
             if let Some(ep) = &endpoint_cb {
@@ -373,6 +390,9 @@ fn start_recording_impl(
             }
         },
         move |error: String| {
+            if let Some(preview) = &preview_error {
+                preview.cancel.cancel();
+            }
             if let Some(generation) = error_generation {
                 if error_active.swap(false, Ordering::SeqCst) {
                     if let Ok(mut callback_env) = error_jvm.attach_current_thread() {
@@ -426,6 +446,16 @@ fn start_recording_impl(
             }
             state.stream = Some(capture);
             // ManagedCapture publishes Listening only when setup/play actually finishes.
+            if let Some((preview, model)) = preview.zip(preview_model) {
+                state.preview = Some(preview.clone());
+                preview.launch(
+                    preview_id,
+                    state.audio_buffer.clone(),
+                    state.jvm.clone(),
+                    state.target_ref.clone(),
+                    model,
+                );
+            }
 
             if let Some((generation, _)) = gate {
                 let health_callback_count = health_callback_count
@@ -492,6 +522,7 @@ fn start_recording_impl(
                 MANUAL_MONITOR_MS
             };
             let predecode = prepare_long_dictation.then(|| background.clone());
+            let auto_stop_preview = state.preview.clone();
             std::thread::spawn(move || {
                 let mut no_speech_since = Instant::now();
                 loop {
@@ -545,6 +576,9 @@ fn start_recording_impl(
                         // this monitor can't both fire. Auto-stop always
                         // transcribes; it never discards captured speech.
                         if session_active.swap(false, Ordering::SeqCst) {
+                            if let Some(preview) = &auto_stop_preview {
+                                preview.cancel.cancel();
+                            }
                             if let Ok(mut env) = jvm.attach_current_thread() {
                                 let _ =
                                     env.call_method(target_ref.as_obj(), "onAutoStop", "()V", &[]);
@@ -591,6 +625,7 @@ fn start_is_cancelled(
 pub fn end_recording_capture(state: &mut VoiceSessionState) -> bool {
     // Drop the stream to stop recording; end the auto-stop monitor if running.
     state.session_active.store(false, Ordering::SeqCst);
+    stop_recording_preview(state);
     state.capture_paused.store(false, Ordering::SeqCst);
     state.stream = None;
 
@@ -733,6 +768,7 @@ pub fn cancel_recording(mut env: JNIEnv, state: &mut VoiceSessionState) {
 
 pub fn cleanup_session(state: &mut VoiceSessionState) {
     state.session_active.store(false, Ordering::SeqCst);
+    stop_recording_preview(state);
     state.capture_paused.store(false, Ordering::SeqCst);
     state.stream = None;
     state.audio_buffer.lock().unwrap().reset();
@@ -749,6 +785,12 @@ pub fn cleanup_session(state: &mut VoiceSessionState) {
         }
     } else if !state.inference_running.load(Ordering::SeqCst) {
         release_owned_session(state);
+    }
+}
+
+pub(crate) fn stop_recording_preview(state: &mut VoiceSessionState) {
+    if let Some(preview) = state.preview.take() {
+        preview.cancel.cancel();
     }
 }
 

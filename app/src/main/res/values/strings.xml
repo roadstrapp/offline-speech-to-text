@@ -51,6 +51,8 @@
 
     <string name="setting_record_background">Keep recording when keyboard closes</string>
     <string name="setting_record_background_desc">Keep recording when the voice keyboard is hidden; the text is inserted when you return</string>
+    <string name="setting_ime_live_preview">Live dictation preview</string>
+    <string name="setting_ime_live_preview_desc">Show an early preview in the keyboard while recording with Nemotron Unified.</string>
 
     <string name="setting_auto_stop">Stop after silence</string>
     <string name="setting_auto_stop_desc">Stop and transcribe after a pause in the voice keyboard or popup</string>

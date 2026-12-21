@@ -1,0 +1,1 @@
+Add Rumble 2 Flash Q8 to Speech models, supporting 30 languages with automatic detection and fixed language hints. Add an off-by-default Live dictation preview switch in Keyboard settings that shows an early preview while recording with Nemotron Unified before inserting the unchanged final transcript.

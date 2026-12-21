@@ -15,10 +15,11 @@ archive=${5:--}
 script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 app=$(cd -- "$script_dir/../.." && pwd)
 patch_file="$script_dir/observer.patch"
+rumble_patch="$script_dir/rumble-controls.patch"
 version=0.6.0
 name="transcribe-cpp-sys-$version"
 expected_checksum=7f20aca77f01e07a7080ee850286b03518e65514b7478348287d2c7a7c69473e
-patches=("$patch_file")
+patches=("$patch_file" "$rumble_patch")
 
 case "$variant" in
     Armv8) arm_arch=armv8-a ;;

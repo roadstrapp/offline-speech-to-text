@@ -140,6 +140,9 @@
                 <com.google.android.material.materialswitch.MaterialSwitch ns0:id="@+id/switch_auto_record" style="@style/OsttSettingSwitch" ns0:text="@string/setting_auto_record" />
                 <View style="@style/OsttLine" />
                 <com.google.android.material.materialswitch.MaterialSwitch ns0:id="@+id/switch_record_background" style="@style/OsttSettingSwitch" ns0:text="@string/setting_record_background" />
+                <View style="@style/OsttLine" />
+                <com.google.android.material.materialswitch.MaterialSwitch ns0:id="@+id/switch_ime_live_preview" style="@style/OsttSettingSwitch" ns0:text="@string/setting_ime_live_preview" />
+                <TextView style="@style/OsttSettingHint" ns0:text="@string/setting_ime_live_preview_desc" />
                 <TextView style="@style/OsttLabel" ns0:text="@string/settings_keyboard_typing" />
                 <com.google.android.material.materialswitch.MaterialSwitch ns0:id="@+id/switch_select_transcription" style="@style/OsttSettingSwitch" ns0:text="@string/setting_select_transcription" />
             </LinearLayout>

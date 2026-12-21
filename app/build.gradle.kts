@@ -29,8 +29,8 @@ android {
         applicationId = "app.offlinespeechtotext"
         minSdk = 26
         targetSdk = 36
-        versionCode = 91
-        versionName = "0.38.0"
+        versionCode = 92
+        versionName = "0.39.0"
         testInstrumentationRunner = "dev.notune.transcribe.AutoStopDeviceInstrumentation"
         buildConfigField("boolean", "HAS_BUNDLED_MODEL", includeBundledModel.toString())
         manifestPlaceholders["appLabel"] = "@string/app_name"
@@ -205,7 +205,8 @@ fun prepareGraniteCtc(name: String) = tasks.register<Exec>("prepareGraniteCtc$na
     val mode = if (graniteCtcPrebuilt == null) "stage" else "verify"
     commandLine("bash", script.absolutePath, mode, graniteCtcNativeRoot.absolutePath,
         name, ndkDir, graniteCtcCrate?.absolutePath ?: "-")
-    inputs.files(script, tools.resolve("observer.patch"), tools.resolve("encoder.patch"), rootProject.file("Cargo.lock"),
+    inputs.files(script, tools.resolve("observer.patch"), tools.resolve("rumble-controls.patch"),
+        tools.resolve("encoder.patch"), rootProject.file("Cargo.lock"),
         File(ndkDir, "source.properties"))
     if (graniteCtcPrebuilt == null) {
         graniteCtcCrate?.let { inputs.file(it) }

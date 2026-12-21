@@ -62,6 +62,7 @@ final class ModelGuidance {
             case "cohere-transcribe-2.0-Q4_K_M.gguf":
             case ModelCatalog.GIGAAM_V4_FILE:
             case ModelCatalog.GIGAAM_MULTILINGUAL_FILE:
+            case ModelCatalog.RUMBLE_2_FLASH_FILE:
                 return PreferredWords.TEXT_ONLY;
             default:
                 return PreferredWords.UNKNOWN;
