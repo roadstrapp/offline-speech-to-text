@@ -77,8 +77,8 @@
       "id": "keyboard-settings",
       "purpose": "Keyboard settings — Settings → Keyboard",
       "navigation": "Settings → Keyboard",
-      "state": "Enable/select keyboard and recovery entries",
-      "expected": "Enable/select keyboard and recovery entries",
+      "state": "Enable/select keyboard, Live dictation preview off by default, and recovery entries",
+      "expected": "Enable/select keyboard, off-by-default Live dictation preview switch for Nemotron Unified, and recovery entries",
       "capture_role": "Support",
       "sources": [
         "app/src/main/java/dev/notune/transcribe/MainActivity.java"
@@ -264,7 +264,7 @@
       "purpose": "Browse model families.",
       "navigation": "Models → All families and versions",
       "state": "A family index with download choices.",
-      "expected": "The family list includes Cohere alongside Granite, Parakeet, Whisper and Canary.",
+      "expected": "The family list includes Rumble and Cohere alongside Granite, Parakeet, Whisper and Canary.",
       "capture_role": "Support",
       "sources": [
         "app/src/main/java/dev/notune/transcribe/ModelsActivity.java",
