@@ -1615,6 +1615,15 @@ mod tests {
     }
 
     #[test]
+    fn transcripts_are_clean_unless_exact_words_are_wanted() {
+        use transcribe_cpp::TranscriptStyle::{Clean, Default, Verbatim};
+        assert!(matches!(super::transcript_style(true, false), Clean));
+        assert!(matches!(super::transcript_style(true, true), Verbatim));
+        assert!(matches!(super::transcript_style(false, false), Default));
+        assert!(matches!(super::transcript_style(false, true), Default));
+    }
+
+    #[test]
     fn only_a_stable_selected_model_can_reuse_weights() {
         use super::ModelSource;
         use crate::granite_acoustic::ModelFile;

@@ -45,6 +45,7 @@ final class DiagnosticReport {
                 + "Stop on keyboard close = " + setting(filesDir, "stop_on_hide") + "\n"
                 + "Silence threshold (ms) = " + AutoStopDelay.get(filesDir) + "\n"
                 + "Automatic stop = " + setting(filesDir, "auto_stop") + "\n"
+                + "Keep filler words = " + setting(filesDir, "exact_words") + "\n"
                 + "\nActivity and performance events (Unix time in milliseconds)\n"
                 + (events.length == 0 ? "No retained events.\n" : "");
 

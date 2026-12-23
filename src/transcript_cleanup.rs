@@ -281,9 +281,10 @@ fn finish_body(
     };
     let text = if granite {
         let text = granite_initials::repair(text, raw_len, &mut protected, &mut joins, &active);
-        let english = language == OutputLanguage::English || (language == OutputLanguage::Unknown
+        // Matching across "um" would delete it, so exact words keeps such phrases as spoken.
+        let english = !exact_words && (language == OutputLanguage::English || (language == OutputLanguage::Unknown
             && (active.has_rules() || !saved_terms.is_empty()) && (text.contains("um") || text.contains("uh"))
-            && crate::english_fillers::looks_english(&text));
+            && crate::english_fillers::looks_english(&text)));
         active.apply_gaps(text, raw_len, &mut protected, &mut joins, english, saved_terms)
     } else {
         text
@@ -345,6 +346,24 @@ fn finish_body(
 #[cfg(test)]
 mod transcript_diagnostic_tests {
     use super::*;
+
+    #[test]
+    fn exact_words_keeps_a_filler_inside_a_correction_or_preferred_word() {
+        let rules = crate::personal_corrections::parse("my kit => MyKit").unwrap();
+        let terms = ["Offline Speech".into()];
+        for granite in [false, true] {
+            for language in [OutputLanguage::English, OutputLanguage::Unknown] {
+                let finish = |exact_words, text: &str| finish_job(Format { granite, exact_words },
+                    text.into(), language, Some(&terms), Some(&rules), &[], &[], &[]);
+                let spoken = "I got my uh kit today and we use offline um speech with it.";
+                assert_eq!(finish(true, spoken), spoken);
+                assert_eq!(finish(true, "I got my kit today."), "I got MyKit today.");
+                if granite {
+                    assert_eq!(finish(false, spoken), "I got MyKit today and we use Offline Speech with it.");
+                }
+            }
+        }
+    }
 
     #[test]
     fn exact_direction_wins_over_saved_and_caller_suggestions() {
