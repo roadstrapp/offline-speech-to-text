@@ -57,7 +57,7 @@
     <string name="setting_auto_stop">Stop after silence</string>
     <string name="setting_auto_stop_desc">Stop and transcribe after a pause in the voice keyboard or popup</string>
     <string name="setting_exact_words">Keep filler words</string>
-    <string name="setting_exact_words_desc">“Um”, repeats and false starts stay in the text. Some models always leave them out.</string>
+    <string name="setting_exact_words_desc">“Um”, repeats and false starts stay in the text, if the model writes them.</string>
     <string name="setting_auto_stop_delay">Pause before stopping</string>
     <string name="setting_auto_stop_delay_desc">Longer pauses give you more thinking time and delay the result. Applies from the next recording.</string>
     <string name="setting_save_failed">Could not save this setting. Your previous choice is kept.</string>

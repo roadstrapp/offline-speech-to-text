@@ -37,7 +37,7 @@
     <string name="setting_auto_stop">Parada automática após silêncio</string>
     <string name="setting_auto_stop_desc">Parar e transcrever após uma pausa no teclado de voz ou na janela de entrada</string>
     <string name="setting_exact_words">Manter hesitações</string>
-    <string name="setting_exact_words_desc">“Hum”, repetições e frases interrompidas ficam no texto. Alguns modelos sempre as omitem.</string>
+    <string name="setting_exact_words_desc">“Hum”, repetições e frases interrompidas ficam no texto, se o modelo as escrever.</string>
 
     <string name="setting_subtitle_lines">Comprimento das legendas</string>
     <string name="setting_subtitle_lines_desc">Quantas linhas as legendas ao vivo mostram; o texto mais antigo rola para fora</string>

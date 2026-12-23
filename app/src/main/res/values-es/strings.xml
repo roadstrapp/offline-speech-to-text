@@ -37,7 +37,7 @@
     <string name="setting_auto_stop">Parada automática tras silencio</string>
     <string name="setting_auto_stop_desc">Detener y transcribir tras una pausa en el teclado de voz o la ventana emergente</string>
     <string name="setting_exact_words">Conservar muletillas</string>
-    <string name="setting_exact_words_desc">«Eh», repeticiones y frases a medias se quedan en el texto. Algunos modelos siempre las omiten.</string>
+    <string name="setting_exact_words_desc">«Eh», repeticiones y frases a medias se quedan en el texto, si el modelo las escribe.</string>
 
     <string name="setting_subtitle_lines">Longitud de subtítulos</string>
     <string name="setting_subtitle_lines_desc">Cuántas líneas muestran los subtítulos en directo; el texto antiguo se desplaza</string>
