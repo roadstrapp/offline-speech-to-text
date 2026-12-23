@@ -212,7 +212,11 @@ final class SoundAlikeDeviceTest {
         }
         setLanguage("auto");
         File clip = copyTestAsset("sound-alike-fillers.wav");
-        File recording = repeat(clip, 11);
+        File bench = copyMainAsset("bench.wav");
+        File morning = copyTestAsset(CLIPS[1][1]);
+        // About 67 s, so the app joins two of its own windows. "Um" is spoken four times.
+        File recording = join(clip, bench, copyTestAsset(CLIPS[0][1]), clip, morning, bench,
+                copyTestAsset(CLIPS[3][1]), clip, copyTestAsset(CLIPS[2][1]), bench, clip, morning);
         String clean = "I think we should start the server today.";
         try {
             assertText(clean, transcribe(clip, Collections.emptyList()), "default");
@@ -230,9 +234,15 @@ final class SoundAlikeDeviceTest {
             }
             String exactLong = transcribe(recording, Collections.emptyList());
             report.putString("exact_recording", oneLine(exactLong));
-            if (count(cleanLong, "um") != 0 || count(exactLong, "um") < 10
-                    || count(cleanLong, "server") != 11 || count(exactLong, "server") != 11) {
-                throw new AssertionError("long recording lost speech or kept fillers");
+            if (count(cleanLong, "um") != 0 || count(exactLong, "um") != 4) {
+                throw new AssertionError("long recording has the wrong number of fillers");
+            }
+            for (String text : new String[]{cleanLong, exactLong}) {
+                if (count(text, "should start the server today") != 4 || count(text, "fellow Americans") != 3
+                        || count(text, "protocol this morning") != 2 || count(text, "on the server today") != 1
+                        || count(text, "of the fish") != 1 || count(text, "well for the team") != 1) {
+                    throw new AssertionError("long recording lost or repeated speech");
+                }
             }
             Files.delete(exact.toPath());
             assertText(clean, transcribe(clip, Collections.emptyList()), "switched back");
@@ -256,14 +266,19 @@ final class SoundAlikeDeviceTest {
         return found;
     }
 
-    /** Repeats the samples of a canonical 44-byte-header WAV to pass the model's window limit. */
-    private File repeat(File wav, int times) throws Exception {
-        byte[] bytes = Files.readAllBytes(wav.toPath());
-        int length = bytes.length - 44;
-        java.nio.ByteBuffer out = java.nio.ByteBuffer.allocate(44 + length * times)
+    /** Joins 16 kHz mono PCM16 clips into one recording. */
+    private File join(File... clips) throws Exception {
+        java.io.ByteArrayOutputStream samples = new java.io.ByteArrayOutputStream();
+        for (File clip : clips) {
+            byte[] bytes = Files.readAllBytes(clip.toPath());
+            int data = new String(bytes, 0, 200, StandardCharsets.ISO_8859_1).indexOf("data") + 8;
+            if (data < 44) throw new AssertionError("unexpected WAV header: " + clip.getName());
+            samples.write(bytes, data, bytes.length - data);
+        }
+        byte[] header = Files.readAllBytes(clips[0].toPath());
+        java.nio.ByteBuffer out = java.nio.ByteBuffer.allocate(44 + samples.size())
                 .order(java.nio.ByteOrder.LITTLE_ENDIAN);
-        out.put(bytes, 0, 44).putInt(4, 36 + length * times).putInt(40, length * times);
-        for (int i = 0; i < times; i++) out.put(bytes, 44, length);
+        out.put(header, 0, 44).putInt(4, 36 + samples.size()).putInt(40, samples.size()).put(samples.toByteArray());
         File file = new File(directory, "sound-alike-recording.wav");
         Files.write(file.toPath(), out.array());
         return file;
