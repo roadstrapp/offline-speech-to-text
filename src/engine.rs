@@ -39,6 +39,8 @@ const MODEL_TRANSLATE_FILE: &str = "model_translate";
 /// Optional file in filesDir with the CPU thread count for inference.
 /// Absent/invalid/0 = default (all cores).
 const MODEL_THREADS_FILE: &str = "model_threads";
+/// Written by Settings while "Keep every word" is on. Read for each transcription.
+const EXACT_WORDS_FILE: &str = "exact_words";
 pub(crate) static INFERENCE_GATE: Lazy<crate::inference_gate::Gate> =
     Lazy::new(crate::inference_gate::Gate::default);
 static NEXT_ENGINE_GENERATION: AtomicU64 = AtomicU64::new(1);
@@ -48,7 +50,8 @@ static ACTIVE_THREADS: AtomicI32 = AtomicI32::new(0);
 #[derive(Clone)]
 pub(crate) struct TranscriptionJob {
     requested_language: Option<String>,
-    granite: bool,
+    format: crate::transcript_cleanup::Format,
+    style: transcribe_cpp::TranscriptStyle,
     run_ext: Option<transcribe_cpp::RunExtension>,
     /// Phrase-boosting terms for models with the runtime's vocabulary feature
     /// (Parakeet); empty otherwise, which keeps decoding unchanged.
@@ -84,12 +87,8 @@ pub(crate) struct RecognitionRequest {
 
 impl TranscriptionJob {
     pub(crate) fn finish(self) -> String {
-        let finish = if self.granite {
-            crate::transcript_cleanup::finish_granite_request
-        } else {
-            crate::transcript_cleanup::finish_request_with_acoustic
-        };
-        finish(
+        crate::transcript_cleanup::finish_job(
+            self.format,
             self.text,
             self.output_language,
             self.preferred_terms.as_deref(),
@@ -109,7 +108,7 @@ impl TranscriptionJob {
         let request_terms = self.request_terms.len();
         let vocabulary = self.vocabulary.len();
         let (text, stages) = crate::transcript_cleanup::trace_request(
-            self.granite,
+            self.format,
             self.text,
             output_language,
             self.preferred_terms.as_deref(),
@@ -173,7 +172,8 @@ mod transcript_diagnostic_tests {
     #[test]
     fn finish_file_job_with_trace_matches_untraced_and_records_counts() {
         let job = TranscriptionJob {
-            granite: false,
+            format: Default::default(),
+            style: Default::default(),
             run_ext: None,
             vocabulary: vec!["boosted".to_string()],
             preferred_terms: Some(vec!["OpenAI".to_string(), "GitHub".to_string()]),
@@ -197,7 +197,7 @@ mod transcript_diagnostic_tests {
         let initials = "m.d.k. p.r. v.p. n.";
         assert_eq!(Engine::finish_file_job(job.clone(), initials.into()), initials);
         let mut granite = job.clone();
-        granite.granite = true;
+        granite.format.granite = true;
         assert_eq!(Engine::finish_file_job(granite.clone(), initials.into()), "MDK PR VPN");
         let (formatted, diagnostic) = Engine::finish_file_job_with_trace(
             granite, initials.into(), "granite.gguf".into(),
@@ -351,6 +351,10 @@ pub struct Engine {
     /// models that don't take the whisper run extension.
     run_ext: Option<transcribe_cpp::RunExtension>,
     supports_initial_prompt: bool,
+    /// Whether the model can leave out fillers, repeats and false starts itself.
+    supports_transcript_style: bool,
+    /// Word times cost Cohere 2 two extra output heads and an alignment; no feature uses them.
+    timestamps: transcribe_cpp::TimestampKind,
     /// Whether runs take preferred words as phrase-boosting terms.
     supports_vocabulary: bool,
     /// Granite speech-LLM family (`granite_speech`) puts keywords in its LLM prompt.
@@ -461,6 +465,13 @@ impl Engine {
         // into a decoder prompt this app has not measured.
         let supports_vocabulary = (model.arch() == "parakeet" || is_granite_llm)
             && model.supports(transcribe_cpp::Feature::Vocabulary);
+        let supports_transcript_style = model.supports(transcribe_cpp::Feature::TranscriptStyle);
+        // Whisper picks its decoding rules from this option, so other families keep theirs.
+        let timestamps = if model.arch() == "cohere_v2" {
+            transcribe_cpp::TimestampKind::None
+        } else {
+            transcribe_cpp::TimestampKind::Auto
+        };
         let writes_control_markers = model.arch() == "granite_speech5_ctc";
         let acoustic = if writes_control_markers {
             crate::granite_acoustic::Spotter::bound_to_model(acoustic_model, model_path)
@@ -543,6 +554,8 @@ impl Engine {
             translates_to_english,
             run_ext,
             supports_initial_prompt,
+            supports_transcript_style,
+            timestamps,
             supports_vocabulary,
             is_granite_llm,
             writes_control_markers,
@@ -596,11 +609,16 @@ impl Engine {
             None
         };
         let vocabulary = self.vocabulary(preferred_terms.as_deref(), request_terms);
+        let exact_words = self.files_dir.join(EXACT_WORDS_FILE).is_file();
         // Exact personal corrections are model-independent, including for
         // Parakeet. Snapshot them beside the Whisper prompt.
         TranscriptionJob {
             requested_language: language.map(str::to_owned),
-            granite: self.diagnostic_family == GRANITE_FAMILY,
+            format: crate::transcript_cleanup::Format {
+                granite: self.diagnostic_family == GRANITE_FAMILY,
+                exact_words,
+            },
+            style: transcript_style(self.supports_transcript_style, exact_words),
             vocabulary,
             corrections,
             preferred_terms,
@@ -664,7 +682,7 @@ impl Engine {
             } else {
                 samples
             };
-            let transcript = self.run(samples, &job.run_ext, &job.vocabulary, job.requested_language.as_deref())?;
+            let transcript = self.run(samples, &job.run_ext, job.style, &job.vocabulary, job.requested_language.as_deref())?;
             if !transcript.text.trim().is_empty() {
                 job.output_language = job.output_language.combine(self.output_language(transcript.language.as_deref(), job.requested_language.as_deref()));
             }
@@ -795,7 +813,7 @@ impl Engine {
         } else {
             &job.vocabulary
         };
-        let transcript = self.run(audio, &job.run_ext, vocab, job.requested_language.as_deref())?;
+        let transcript = self.run(audio, &job.run_ext, job.style, vocab, job.requested_language.as_deref())?;
         Ok(transcript.text.trim().to_owned())
     }
 
@@ -817,9 +835,9 @@ impl Engine {
         };
         let terms = job.preferred_terms.as_deref().unwrap_or_default();
         let (transcript, observed) = if self.writes_control_markers && !terms.is_empty() {
-            self.run_once_observed(audio, &job.run_ext, &job.vocabulary, terms, job.requested_language.as_deref())?
+            self.run_once_observed(audio, &job.run_ext, job.style, &job.vocabulary, terms, job.requested_language.as_deref())?
         } else {
-            (self.run(audio, &job.run_ext, &job.vocabulary, job.requested_language.as_deref())?, Default::default())
+            (self.run(audio, &job.run_ext, job.style, &job.vocabulary, job.requested_language.as_deref())?, Default::default())
         };
         let next = transcript.text.trim();
         let language = self.output_language(transcript.language.as_deref(), job.requested_language.as_deref());
@@ -911,10 +929,11 @@ impl Engine {
         &mut self,
         samples: &[f32],
         run_ext: &Option<transcribe_cpp::RunExtension>,
+        style: transcribe_cpp::TranscriptStyle,
         vocabulary: &[String],
         requested: Option<&str>,
     ) -> Result<transcribe_cpp::Transcript, String> {
-        let mut transcript = self.run_once(samples, run_ext, vocabulary, requested)?;
+        let mut transcript = self.run_once(samples, run_ext, style, vocabulary, requested)?;
         if self.punctuates_keyword_runs_separately
             && !vocabulary.is_empty()
             && !crate::punctuation_transfer::has_sentence_punctuation(&transcript.text)
@@ -923,7 +942,7 @@ impl Engine {
             // The keyword prompt gives the listed names but no sentence punctuation. A plain
             // decode of the same audio supplies the punctuation; if it fails the keyword
             // text stands as it is.
-            match self.run_once(samples, run_ext, &[], requested) {
+            match self.run_once(samples, run_ext, style, &[], requested) {
                 Ok(plain) => {
                     transcript.text = crate::punctuation_transfer::transfer(&transcript.text, &plain.text);
                 }
@@ -937,10 +956,11 @@ impl Engine {
         &mut self,
         samples: &[f32],
         run_ext: &Option<transcribe_cpp::RunExtension>,
+        style: transcribe_cpp::TranscriptStyle,
         vocabulary: &[String],
         requested: Option<&str>,
     ) -> Result<transcribe_cpp::Transcript, String> {
-        self.run_once_observed(samples, run_ext, vocabulary, &[], requested)
+        self.run_once_observed(samples, run_ext, style, vocabulary, &[], requested)
             .map(|(transcript, _)| transcript)
     }
 
@@ -948,6 +968,7 @@ impl Engine {
         &mut self,
         samples: &[f32],
         run_ext: &Option<transcribe_cpp::RunExtension>,
+        style: transcribe_cpp::TranscriptStyle,
         vocabulary: &[String],
         terms: &[String],
         requested: Option<&str>,
@@ -986,6 +1007,8 @@ impl Engine {
                 task,
                 family: run_ext.clone(),
                 vocabulary: vocabulary.to_vec(),
+                timestamps: self.timestamps,
+                transcript_style: style,
                 ..Default::default()
             };
             let markers = self.writes_control_markers;
@@ -1034,6 +1057,15 @@ impl Engine {
                 Err(e) => return Err(e.to_string()),
             }
         }
+    }
+}
+
+/// Models that can write a cleaned transcript do, unless the user wants the exact words.
+fn transcript_style(supported: bool, exact_words: bool) -> transcribe_cpp::TranscriptStyle {
+    match (supported, exact_words) {
+        (false, _) => transcribe_cpp::TranscriptStyle::Default,
+        (true, false) => transcribe_cpp::TranscriptStyle::Clean,
+        (true, true) => transcribe_cpp::TranscriptStyle::Verbatim,
     }
 }
 
@@ -1665,7 +1697,8 @@ mod tests {
     fn final_text_removes_fillers_only_from_known_english_output() {
         let job = |english_output| TranscriptionJob {
             requested_language: None,
-            granite: false,
+            format: Default::default(),
+            style: Default::default(),
             run_ext: None,
             vocabulary: Vec::new(),
             preferred_terms: None,
@@ -1683,5 +1716,8 @@ mod tests {
         };
         assert_eq!(job(true).finish(), "I think so");
         assert_eq!(job(false).finish(), "I uh think so");
+        let mut exact = job(true);
+        exact.format.exact_words = true;
+        assert_eq!(exact.finish(), "I uh think so");
     }
 }

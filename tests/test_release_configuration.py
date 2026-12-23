@@ -556,7 +556,7 @@ class ReleaseConfigurationTest(unittest.TestCase):
             "btn_ime_picker", "btn_ime_settings", "btn_subs_start",
             "btn_subs_advanced", "btn_benchmark", "switch_auto_record",
             "switch_select_transcription", "switch_pause_audio",
-            "switch_record_background", "switch_auto_stop", "rg_subtitle_lines",
+            "switch_record_background", "switch_auto_stop", "switch_exact_words", "rg_subtitle_lines",
             "rg_theme", "switch_diagnostic_logging", "btn_clear_diagnostic_log",
             "btn_source", "btn_license",
         ):

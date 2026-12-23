@@ -21,6 +21,21 @@ impl OutputLanguage {
         }
     }
 }
+
+/// How a job's text is finished, whatever its words.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Format {
+    /// The text came from a Granite model.
+    pub(crate) granite: bool,
+    /// The user asked for the words as spoken: "um" and "uh" stay.
+    pub(crate) exact_words: bool,
+}
+
+impl Format {
+    #[cfg(test)]
+    pub(crate) const GRANITE: Self = Self { granite: true, exact_words: false };
+}
+
 #[cfg(test)]
 pub(crate) fn finish(
     raw_text: String,
@@ -41,7 +56,7 @@ pub(crate) fn finish_with_joins(
     corrections: Option<&[crate::personal_corrections::Rule]>,
     joins: &[usize],
 ) -> String {
-    finish_body(false, raw_text, language, preferred_terms, corrections, joins, &[], &[], |_, _| {})
+    finish_body(Format::default(), raw_text, language, preferred_terms, corrections, joins, &[], &[], |_, _| {})
 }
 
 /// The cleanup of every job. `joins` are byte offsets in `raw_text` where two
@@ -49,6 +64,7 @@ pub(crate) fn finish_with_joins(
 /// spans one. `request_terms` are the words the caller of a recognition-service
 /// request sent for it (`RecognizerIntent.EXTRA_BIASING_STRINGS`), empty otherwise;
 /// they apply after the user's list.
+#[cfg(test)]
 pub(crate) fn finish_request(
     raw_text: String,
     language: OutputLanguage,
@@ -57,9 +73,10 @@ pub(crate) fn finish_request(
     joins: &[usize],
     request_terms: &[String],
 ) -> String {
-    finish_body(false, raw_text, language, preferred_terms, corrections, joins, request_terms, &[], |_, _| {})
+    finish_body(Format::default(), raw_text, language, preferred_terms, corrections, joins, request_terms, &[], |_, _| {})
 }
 
+#[cfg(test)]
 pub(crate) fn finish_request_with_acoustic(
     raw_text: String,
     language: OutputLanguage,
@@ -72,10 +89,11 @@ pub(crate) fn finish_request_with_acoustic(
     if acoustic.is_empty() {
         return finish_request(raw_text, language, preferred_terms, corrections, joins, request_terms);
     }
-    finish_body(false, raw_text, language, preferred_terms, corrections, joins, request_terms, acoustic, |_, _| {})
+    finish_body(Format::default(), raw_text, language, preferred_terms, corrections, joins, request_terms, acoustic, |_, _| {})
 }
 
-pub(crate) fn finish_granite_request(
+pub(crate) fn finish_job(
+    format: Format,
     raw_text: String,
     language: OutputLanguage,
     preferred_terms: Option<&[String]>,
@@ -84,7 +102,7 @@ pub(crate) fn finish_granite_request(
     request_terms: &[String],
     acoustic: &[crate::granite_acoustic::Edit],
 ) -> String {
-    finish_body(true, raw_text, language, preferred_terms, corrections, joins, request_terms, acoustic, |_, _| {})
+    finish_body(format, raw_text, language, preferred_terms, corrections, joins, request_terms, acoustic, |_, _| {})
 }
 
 /// Per-stage UTF-8 byte ceiling for opt-in caller-audio transcript diagnostics.
@@ -148,7 +166,7 @@ pub(crate) fn finish_request_with_trace(
     joins: &[usize],
     request_terms: &[String],
 ) -> (String, CleanupTrace) {
-    trace_request(false, raw_text, language, preferred_terms, corrections, joins, request_terms, &[])
+    trace_request(Format::default(), raw_text, language, preferred_terms, corrections, joins, request_terms, &[])
 }
 
 pub(crate) fn trace_request_with_acoustic(
@@ -163,11 +181,11 @@ pub(crate) fn trace_request_with_acoustic(
     if acoustic.is_empty() {
         return finish_request_with_trace(raw_text, language, preferred_terms, corrections, joins, request_terms);
     }
-    trace_request(false, raw_text, language, preferred_terms, corrections, joins, request_terms, acoustic)
+    trace_request(Format::default(), raw_text, language, preferred_terms, corrections, joins, request_terms, acoustic)
 }
 
 pub(crate) fn trace_request(
-    granite: bool,
+    format: Format,
     raw_text: String,
     language: OutputLanguage,
     preferred_terms: Option<&[String]>,
@@ -181,7 +199,7 @@ pub(crate) fn trace_request(
     let mut after_preferred = String::new();
     let mut after_request = String::new();
     let final_text = finish_body(
-        granite,
+        format,
         raw_text,
         language,
         preferred_terms,
@@ -220,7 +238,7 @@ pub(crate) fn finish_snapshots(
     joins: &[usize],
 ) -> (String, Vec<String>) {
     let mut snapshots = Vec::new();
-    let text = finish_body(false, raw_text, language, preferred_terms, corrections, joins, &[], &[], |stage, text| {
+    let text = finish_body(Format::default(), raw_text, language, preferred_terms, corrections, joins, &[], &[], |stage, text| {
         if matches!(stage, CleanupStage::AfterCorrections | CleanupStage::AfterPreferred) {
             snapshots.push(text.to_string());
         }
@@ -229,7 +247,7 @@ pub(crate) fn finish_snapshots(
 }
 
 fn finish_body(
-    granite: bool,
+    format: Format,
     raw_text: String,
     language: OutputLanguage,
     preferred_terms: Option<&[String]>,
@@ -239,6 +257,7 @@ fn finish_body(
     acoustic: &[crate::granite_acoustic::Edit],
     mut snapshot: impl FnMut(CleanupStage, &str),
 ) -> String {
+    let Format { granite, exact_words } = format;
     snapshot(CleanupStage::RawBeforeCleanup, &raw_text);
     let raw_len = raw_text.len();
     let mut joins = joins.to_vec();
@@ -313,7 +332,11 @@ fn finish_body(
         || (language == OutputLanguage::Unknown
             && *english_looking.get_or_insert_with(|| crate::english_fillers::looks_english(&text))) {
         let (text, protected) = crate::dictation_artifacts::repair(text, &protected);
-        crate::english_fillers::remove_with_protected_owned(text, &protected)
+        if exact_words {
+            text
+        } else {
+            crate::english_fillers::remove_with_protected_owned(text, &protected)
+        }
     } else {
         text
     }

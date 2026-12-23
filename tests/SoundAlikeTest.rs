@@ -945,11 +945,12 @@ fn granite_case(
 ) -> String {
     let names = terms(names);
     let rules = personal_corrections::parse(rows).unwrap();
-    let result = transcript_cleanup::finish_granite_request(
+    let result = transcript_cleanup::finish_job(
+        transcript_cleanup::Format::GRANITE,
         text.into(), lang, Some(&names), Some(&rules), joins, &[], &[],
     );
     let (observed, trace) = transcript_cleanup::trace_request(
-        true, text.into(), lang, Some(&names), Some(&rules), joins, &[], &[],
+        transcript_cleanup::Format::GRANITE, text.into(), lang, Some(&names), Some(&rules), joins, &[], &[],
     );
     assert_eq!(trace.raw_before_cleanup, text);
     assert_eq!(result, observed);

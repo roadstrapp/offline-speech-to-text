@@ -184,11 +184,12 @@ pub(super) fn repair(
 
 #[cfg(test)]
 mod tests {
-    use super::super::{finish_granite_request, finish_request, trace_request, OutputLanguage};
+    use super::super::{finish_job, finish_request, trace_request, Format, OutputLanguage};
     use super::*;
 
     fn granite(raw: &str) -> String {
-        finish_granite_request(
+        finish_job(
+            Format::GRANITE,
             raw.to_owned(),
             OutputLanguage::Unknown,
             None,
@@ -274,7 +275,8 @@ mod tests {
         ).unwrap();
         let raw = "m.d.k. open p.r. custom vpn v.p. n. now";
         let expected = "MyKit open Pull Request v.p.n. VpnName VpnName now";
-        let normal = finish_granite_request(
+        let normal = finish_job(
+            Format::GRANITE,
             raw.into(),
             OutputLanguage::Unknown,
             None,
@@ -284,7 +286,7 @@ mod tests {
             &[],
         );
         let (traced, stages) = trace_request(
-            true,
+            Format::GRANITE,
             raw.into(),
             OutputLanguage::Unknown,
             None,
@@ -311,7 +313,8 @@ mod tests {
         .unwrap();
         let raw = "Use m.d.k. Then use v.p.n.";
         assert_eq!(
-            finish_granite_request(
+            finish_job(
+            Format::GRANITE,
                 raw.into(),
                 OutputLanguage::English,
                 None,
@@ -392,7 +395,8 @@ mod tests {
         ] {
             let rules = crate::personal_corrections::parse(rules).unwrap();
             assert_eq!(
-                finish_granite_request(
+                finish_job(
+            Format::GRANITE,
                     raw.into(),
                     OutputLanguage::Unknown,
                     None,
@@ -421,7 +425,8 @@ mod tests {
             term: "PinePark".into(),
         }];
         let joins = [raw.find("v.p.n.").unwrap()];
-        let result = finish_granite_request(
+        let result = finish_job(
+            Format::GRANITE,
             raw.into(),
             OutputLanguage::Unknown,
             Some(&terms),
@@ -469,7 +474,8 @@ mod tests {
         let raw = "one ".repeat(35) + &"p.r. ".repeat(35);
         let expected = format!("{replacement} ").repeat(35) + &"PR ".repeat(34) + "PR. ";
         assert_eq!(
-            finish_granite_request(
+            finish_job(
+            Format::GRANITE,
                 raw,
                 OutputLanguage::Other,
                 None,
