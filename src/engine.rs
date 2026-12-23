@@ -432,6 +432,8 @@ pub struct Engine {
     is_granite_llm: bool,
     /// Granite Speech 5 writes `<|nospeech|>` into its text for silence.
     writes_control_markers: bool,
+    /// Cohere Transcribe 2.0 Nano: listed terms are checked by its own decoder.
+    checks_terms_in_decoder: bool,
     acoustic: crate::granite_acoustic::Spotter,
     /// The keyword-biased decode of this model drops sentence punctuation, so it is paired
     /// with a plain decode that supplies it.
@@ -549,6 +551,7 @@ impl Engine {
             transcribe_cpp::TimestampKind::Auto
         };
         let writes_control_markers = model.arch() == "granite_speech5_ctc";
+        let checks_terms_in_decoder = model.arch() == "cohere_v2";
         let acoustic = if writes_control_markers {
             crate::granite_acoustic::Spotter::bound_to_model(acoustic_model, model_path)
         } else {
@@ -637,6 +640,7 @@ impl Engine {
             supports_vocabulary,
             is_granite_llm,
             writes_control_markers,
+            checks_terms_in_decoder,
             acoustic,
             punctuates_keyword_runs_separately,
             custom_terms_path: files_dir.join(crate::custom_terms::FILE_NAME),
@@ -1030,7 +1034,7 @@ impl Engine {
             audio
         };
         let terms = job.preferred_terms.as_deref().unwrap_or_default();
-        let (transcript, observed) = if self.writes_control_markers && !terms.is_empty() {
+        let (transcript, observed) = if (self.writes_control_markers || self.checks_terms_in_decoder) && !terms.is_empty() {
             self.run_once_observed(audio, &job.run_ext, job.style, &job.vocabulary, terms, job.requested_language.as_deref())?
         } else {
             (self.run(audio, &job.run_ext, job.style, &job.vocabulary, job.requested_language.as_deref())?, Default::default())
@@ -1052,7 +1056,7 @@ impl Engine {
                 join
             }
         };
-        if language != crate::transcript_cleanup::OutputLanguage::Other {
+        if self.checks_terms_in_decoder || language != crate::transcript_cleanup::OutputLanguage::Other {
             let edits = observed.for_text(next);
             job.window_edits.extend(crate::granite_acoustic::retained_edits(
                 next, &assembled[next_start..], next_start, edits,
@@ -1239,7 +1243,11 @@ impl Engine {
             };
             let markers = self.writes_control_markers;
             let session = self.session.as_mut().ok_or("speech model not loaded")?;
-            let (decoded, observed) = self.acoustic.run(acoustic_terms, || session.run(samples, &opts));
+            let (decoded, observed) = if self.checks_terms_in_decoder {
+                crate::nano_terms::run(terms, || session.run(samples, &opts))
+            } else {
+                self.acoustic.run(acoustic_terms, || session.run(samples, &opts))
+            };
             match decoded.map(|t| without_control_markers(t, markers)) {
                 Ok(mut transcript) => {
                     // Most models do not report a language when given one; the cleanup stage

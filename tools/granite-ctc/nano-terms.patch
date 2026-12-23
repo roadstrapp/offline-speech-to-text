@@ -1,0 +1,168 @@
+--- a/src/arch/cohere_v2/model.cpp
++++ b/src/arch/cohere_v2/model.cpp
+@@ -37,6 +37,7 @@
+ #include <functional>
+ #include <initializer_list>
+ #include <memory>
++#include <numeric>
+ #include <string>
+ #include <type_traits>
+ #include <utility>
+@@ -87,6 +88,26 @@
+     caches.clear();  // frees the KV buffers before the base frees sched / compute_ctx
+ }
+ 
++// OSTT's pinned-build term check. After the greedy decode, the observer may ask
++// how much more or less likely the decoder finds edited wordings of that text.
++// Registration belongs to the calling thread and covers one run; the text and
++// the score context are borrowed for the synchronous callback.
++using TermScore    = int32_t (*)(void * ctx, const char * const * edited, int32_t n, float * gain);
++using TermCallback = void (*)(void * data, const char * text, size_t bytes, TermScore score, void * ctx);
++struct TermObserver {
++    TermCallback callback;
++    void *       data;
++};
++static thread_local TermObserver term_observer{};
++
++extern "C" int32_t ostt_nano_terms_observe_v1(TermCallback callback, void * data) noexcept {
++    if (callback != nullptr && term_observer.callback != nullptr) {
++        return 0;
++    }
++    term_observer = { callback, data };
++    return 1;
++}
++
+ namespace {
+ 
+ constexpr const char * kTag = "cohere_v2";
+@@ -1215,6 +1236,118 @@
+ // Single utterance
+ // ---------------------------------------------------------------------------
+ 
++struct TermContext {
++    CohereV2Session *            s;
++    CohereV2Model *              m;
++    const RunConfig *            rc;
++    int                          T_valid;
++    const std::vector<int32_t> * generated;
++    const std::string *          text;
++};
++
++// Log-probabilities of seq[from..] after seq[..from), whose first from - 1
++// cache rows are already filled.
++bool forced_logprobs(const TermContext & c, KvCache * cache, const std::vector<int32_t> & seq, int from,
++                     std::vector<float> & out) {
++    const HParams &        hp = c.m->hparams;
++    const int              n  = static_cast<int>(seq.size()) - from;
++    std::vector<DecStream> stream{ DecStream{ cache, from - 1 } };
++    DecodeOptions          opt;
++    opt.n_tok = n;
++    if (new_compute_ctx(c.s, 65536, 16384) != TRANSCRIBE_OK) {
++        return false;
++    }
++    DecodeGraph          dg = build_decode_graph(c.s->compute_ctx, c.m->weights, hp, stream, opt);
++    std::vector<int32_t> in(seq.begin() + (from - 1), seq.end() - 1);
++    if (alloc_and_compute(c.s, dg.graph, [&]() { fill_decode_inputs(dg, hp, stream, n, in); }, "terms") !=
++        TRANSCRIBE_OK) {
++        return false;
++    }
++    std::vector<float> logits(static_cast<size_t>(hp.vocab_size) * n);
++    ggml_backend_tensor_get(dg.logits, logits.data(), 0, logits.size() * sizeof(float));
++    out.resize(n);
++    for (int i = 0; i < n; ++i) {
++        const float * row = logits.data() + static_cast<size_t>(i) * hp.vocab_size;
++        const float   top = *std::max_element(row, row + hp.vocab_size);
++        double        sum = 0;
++        for (int v = 0; v < hp.vocab_size; ++v) {
++            sum += std::exp(static_cast<double>(row[v] - top));
++        }
++        out[i] = static_cast<float>(row[seq[from + i]] - top - std::log(sum));
++    }
++    return true;
++}
++
++// gain[i] = log P(edited[i]) - log P(text) over the changed tokens and the three
++// after them, or -infinity when that cannot be scored.
++int32_t score_terms(void * ctx, const char * const * edited, int32_t n, float * gain) {
++    const TermContext & c = *static_cast<const TermContext *>(ctx);
++    constexpr int       kAfter = 3;
++    std::fill(gain, gain + n, -INFINITY);
++    if (c.m->text.encode(*c.text) != *c.generated) {
++        return 0;
++    }
++    KvCache * cache = ensure_cache(c.s, c.m, 0, c.rc->cap, c.T_valid, c.rc->kv_type);
++    if (cache == nullptr) {
++        return 0;
++    }
++    const int            P    = static_cast<int>(c.rc->prompt.size());
++    std::vector<int32_t> base = c.rc->prompt;
++    base.insert(base.end(), c.generated->begin(), c.generated->end());
++    base.push_back(c.m->hparams.eos_id);
++    struct Edited {
++        int                  index, from, base_end;
++        std::vector<int32_t> seq;
++    };
++    std::vector<Edited> list;
++    int                 first = static_cast<int>(base.size()), last = 0;
++    for (int32_t i = 0; i < n; ++i) {
++        Edited e{ i, P, 0, c.rc->prompt };
++        const auto ids = c.m->text.encode(edited[i]);
++        e.seq.insert(e.seq.end(), ids.begin(), ids.end());
++        e.seq.push_back(base.back());
++        const int shorter = static_cast<int>(std::min(base.size(), e.seq.size()));
++        while (e.from < shorter && base[e.from] == e.seq[e.from]) {
++            ++e.from;
++        }
++        int same = 0;
++        while (same < shorter - e.from && base[base.size() - 1 - same] == e.seq[e.seq.size() - 1 - same]) {
++            ++same;
++        }
++        const int cut = std::max(0, same - kAfter);
++        e.base_end    = static_cast<int>(base.size()) - cut;
++        e.seq.resize(e.seq.size() - cut);
++        if (e.from >= static_cast<int>(e.seq.size()) || e.from >= e.base_end ||
++            static_cast<int>(e.seq.size()) > c.rc->cap) {
++            continue;
++        }
++        first = std::min(first, e.from);
++        last  = std::max(last, e.base_end);
++        list.push_back(std::move(e));
++    }
++    if (list.empty()) {
++        return 0;
++    }
++    // Each pass overwrites the cache from its first changed token on, so the
++    // edits run from the end of the text to the start.
++    std::sort(list.begin(), list.end(), [](const Edited & a, const Edited & b) { return a.from > b.from; });
++    std::vector<float> before, after;
++    base.resize(last);
++    if (!forced_logprobs(c, cache, base, first, before)) {
++        return 0;
++    }
++    int32_t scored = 0;
++    for (const auto & e : list) {
++        if (!forced_logprobs(c, cache, e.seq, e.from, after)) {
++            break;
++        }
++        gain[e.index] = std::accumulate(after.begin(), after.end(), 0.0f) -
++                        std::accumulate(before.begin() + (e.from - first), before.begin() + (e.base_end - first), 0.0f);
++        ++scored;
++    }
++    return scored;
++}
++
+ // Transcribes one recording (chunked when long) into the session's result
+ // slot. Returns OK, ABORTED (partial result kept), OUTPUT_TRUNCATED (result
+ // kept), or an error.
+@@ -1304,6 +1437,11 @@
+             pr.text      = m->text.decode(outs[0].generated.data(), outs[0].generated.size());
+             pr.truncated = outs[0].truncated;
+         }
++        if (const auto observer = term_observer;
++            observer.callback != nullptr && st == TRANSCRIBE_OK && !pr.truncated && !pr.text.empty()) {
++            TermContext context{ s, m, &rc, enc.T_valid, &outs[0].generated, &pr.text };
++            observer.callback(observer.data, pr.text.data(), pr.text.size(), score_terms, &context);
++        }
+         if (st == TRANSCRIBE_OK && rc.want_words()) {
+             align_piece(m, rc, enc, !long_form && dump >= DumpLevel::Light, pr);
+         }

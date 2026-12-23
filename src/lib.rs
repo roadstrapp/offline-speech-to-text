@@ -19,6 +19,7 @@ mod english_fillers;
 mod file_audio;
 pub mod foreground_recording;
 mod granite_acoustic;
+mod nano_terms;
 pub mod ime;
 mod ime_preview;
 mod inference_gate;

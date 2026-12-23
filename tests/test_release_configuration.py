@@ -1049,6 +1049,7 @@ class ReleaseConfigurationTest(unittest.TestCase):
         self.assertNotRegex(native_archive, r'Armv8\)[^\n]+encoder\.patch')
         self.assertIn('tools.resolve("rumble-controls.patch")', build)
         self.assertIn('tools.resolve("encoder.patch")', build)
+        self.assertIn('tools.resolve("nano-terms.patch")', build)
         self.assertIn('prefix.resolve("granite-ctc-archives.sha256").readBytes()', build)
         self.assertIn('cargo.environment("CARGO_TARGET_DIR", target.resolve(key))', build)
         self.assertIn("compileCpuProbe", build)

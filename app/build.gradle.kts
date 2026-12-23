@@ -206,7 +206,7 @@ fun prepareGraniteCtc(name: String) = tasks.register<Exec>("prepareGraniteCtc$na
     commandLine("bash", script.absolutePath, mode, graniteCtcNativeRoot.absolutePath,
         name, ndkDir, graniteCtcCrate?.absolutePath ?: "-")
     inputs.files(script, tools.resolve("observer.patch"), tools.resolve("rumble-controls.patch"),
-        tools.resolve("encoder.patch"), rootProject.file("Cargo.lock"),
+        tools.resolve("encoder.patch"), tools.resolve("nano-terms.patch"), rootProject.file("Cargo.lock"),
         File(ndkDir, "source.properties"))
     if (graniteCtcPrebuilt == null) {
         graniteCtcCrate?.let { inputs.file(it) }

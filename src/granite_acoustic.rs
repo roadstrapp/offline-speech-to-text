@@ -740,6 +740,11 @@ pub(crate) struct Observed {
 }
 
 impl Observed {
+    #[cfg(feature = "granite-ctc-emissions")]
+    pub(crate) fn new(text: String, edits: Vec<Edit>) -> Self {
+        Self { text, edits }
+    }
+
     pub(crate) fn for_text(self, baseline: &str) -> Vec<Edit> {
         if self.text == baseline {
             self.edits
