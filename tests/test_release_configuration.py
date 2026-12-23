@@ -561,6 +561,11 @@ class ReleaseConfigurationTest(unittest.TestCase):
             "btn_source", "btn_license",
         ):
             self.assertIn(f'@+id/{action}', layout_text)
+        # The engine reads the switch's marker file for each transcription.
+        self.assertIn('bindMarkerSwitch(R.id.switch_exact_words, "exact_words", false);',
+                      (ROOT / "app/src/main/java/dev/notune/transcribe/MainActivity.java").read_text())
+        self.assertIn('const EXACT_WORDS_FILE: &str = "exact_words";',
+                      (ROOT / "src/engine.rs").read_text())
 
         root = ET.fromstring(layout_text)
         android = "{http://schemas.android.com/apk/res/android}"
@@ -661,7 +666,7 @@ class ReleaseConfigurationTest(unittest.TestCase):
         self.assertNotIn("trailing_silence_samples", capture)
         self.assertNotIn("Command::Chunk", background)
         self.assertNotIn("active_chunk_plan", voice + recognizer + engine)
-        self.assertIn("self.run(samples, &job.run_ext, &job.vocabulary,", engine)
+        self.assertIn("self.run(samples, &job.run_ext, job.style, &job.vocabulary,", engine)
         self.assertIn("job.output_language.combine(self.output_language(transcript.language.as_deref(),", engine)
         self.assertIn("if let Some(max_window_samples) = self.bounded_window_samples", engine)
         self.assertIn("crate::long_audio::stitch", engine)

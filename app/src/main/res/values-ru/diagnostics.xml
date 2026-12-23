@@ -39,6 +39,7 @@
     <string name="settings_keyboard_recording">Запись</string>
     <string name="settings_recording_audio">Аудио</string>
     <string name="settings_recording_pause">Тишина</string>
+    <string name="settings_recording_text">Текст</string>
     <string name="settings_advanced_test">Тестирование</string>
     <string name="settings_theme">Тема</string>
     <string name="settings_more">О приложении</string>

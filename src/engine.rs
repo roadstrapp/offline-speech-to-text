@@ -39,7 +39,7 @@ const MODEL_TRANSLATE_FILE: &str = "model_translate";
 /// Optional file in filesDir with the CPU thread count for inference.
 /// Absent/invalid/0 = default (all cores).
 const MODEL_THREADS_FILE: &str = "model_threads";
-/// Written by Settings while "Keep every word" is on. Read for each transcription.
+/// Written by Settings while "Keep filler words" is on. Read for each transcription.
 const EXACT_WORDS_FILE: &str = "exact_words";
 pub(crate) static INFERENCE_GATE: Lazy<crate::inference_gate::Gate> =
     Lazy::new(crate::inference_gate::Gate::default);

@@ -18,7 +18,7 @@
     <string name="guidance_german">Tuned for German</string>
     <string name="guidance_turbo">Uses a 30-second window even for short messages</string>
     <string name="guidance_parakeet">Detects 25 European languages</string>
-    <string name="guidance_cohere_2">Detects 14 languages</string>
+    <string name="guidance_cohere_2">14 languages, skips filler words</string>
     <string name="guidance_russian_english">Russian and English</string>
     <string name="guidance_gigaam_multilingual">21 languages, including Russian and Central Asian languages</string>
     <string name="guidance_rumble_2">Detects 30 languages, including Chinese, Japanese and Arabic</string>

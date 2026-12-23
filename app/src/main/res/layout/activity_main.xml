@@ -163,6 +163,9 @@
                     <TextView ns0:id="@+id/label_auto_stop_delay" ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:labelFor="@id/spinner_auto_stop_delay" ns0:text="@string/setting_auto_stop_delay" ns0:textAppearance="?attr/textAppearanceBodyMedium" />
                     <Spinner ns0:id="@+id/spinner_auto_stop_delay" ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:minHeight="48dp" />
                 </LinearLayout>
+                <TextView style="@style/OsttLabel" ns0:text="@string/settings_recording_text" />
+                <com.google.android.material.materialswitch.MaterialSwitch ns0:id="@+id/switch_exact_words" style="@style/OsttSettingSwitch" ns0:text="@string/setting_exact_words" />
+                <TextView style="@style/OsttSettingHint" ns0:text="@string/setting_exact_words_desc" />
                 <TextView ns0:labelFor="@id/spinner_recognize_panel_position" style="@style/OsttLabel" ns0:text="@string/setting_recognize_panel_position" />
                 <Spinner ns0:id="@+id/spinner_recognize_panel_position" ns0:layout_width="match_parent" ns0:layout_height="wrap_content" ns0:layout_marginTop="4dp" ns0:minHeight="48dp" />
             </LinearLayout>

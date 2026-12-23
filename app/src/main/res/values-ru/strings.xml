@@ -36,6 +36,8 @@
 
     <string name="setting_auto_stop">Автостоп при тишине</string>
     <string name="setting_auto_stop_desc">Остановить и расшифровать после паузы в голосовой клавиатуре или окне ввода</string>
+    <string name="setting_exact_words">Сохранять слова-паузы</string>
+    <string name="setting_exact_words_desc">«Э-э», повторы и оговорки остаются в тексте. Некоторые модели всегда их пропускают.</string>
 
     <string name="setting_subtitle_lines">Длина субтитров</string>
     <string name="setting_subtitle_lines_desc">Сколько строк показывают субтитры; более старый текст прокручивается</string>

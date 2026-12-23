@@ -31,7 +31,7 @@
     <string name="ostt_input">Entrada de voz</string>
     <string name="ostt_input_help">Elegir OSTT en Android</string>
     <string name="ostt_keyboard_settings">Distribución e inserción de texto</string>
-    <string name="ostt_recording_detail">Micrófono y detección de silencio</string>
+    <string name="ostt_recording_detail">Micrófono, silencio y muletillas</string>
     <string name="ostt_language">Idiomas</string>
     <string name="ostt_app">Aplicación</string>
     <string name="ostt_advanced_detail">Pruebas de rendimiento y vista previa de la corrección</string>

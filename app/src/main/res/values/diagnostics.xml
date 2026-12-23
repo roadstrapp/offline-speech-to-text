@@ -39,6 +39,7 @@
     <string name="settings_keyboard_recording">Recording</string>
     <string name="settings_recording_audio">Audio</string>
     <string name="settings_recording_pause">Silence</string>
+    <string name="settings_recording_text">Text</string>
     <string name="settings_advanced_test">Testing</string>
     <string name="settings_theme">Theme</string>
     <string name="settings_more">App information</string>

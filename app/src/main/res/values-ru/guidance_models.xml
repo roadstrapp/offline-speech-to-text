@@ -12,7 +12,7 @@
     <string name="guidance_german">Оптимизирована для немецкого</string>
     <string name="guidance_turbo">Обрабатывает отрезки по 30 секунд даже для коротких сообщений</string>
     <string name="guidance_parakeet">Распознаёт 25 европейских языков</string>
-    <string name="guidance_cohere_2">Распознаёт 14 языков</string>
+    <string name="guidance_cohere_2">14 языков, без слов-пауз</string>
     <string name="guidance_russian_english">Русский и английский</string>
     <string name="guidance_gigaam_multilingual">21 язык, включая русский и языки Центральной Азии</string>
     <string name="guidance_translation">Переводит речь на английский</string>

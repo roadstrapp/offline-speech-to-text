@@ -227,6 +227,7 @@ public class MainActivity extends AppCompatActivity {
         setupAutoStopDelay();
         bindMarkerSwitch(R.id.switch_auto_stop, "auto_stop", false,
                 findViewById(R.id.auto_stop_delay_controls));
+        bindMarkerSwitch(R.id.switch_exact_words, "exact_words", false);
         setupRecognizePanelPosition();
 
         CompoundButton diagnosticSwitch = findViewById(R.id.switch_diagnostic_logging);

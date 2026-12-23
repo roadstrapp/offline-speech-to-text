@@ -36,6 +36,8 @@
 
     <string name="setting_auto_stop">Arrêt automatique après un silence</string>
     <string name="setting_auto_stop_desc">Arrêter et transcrire après une pause dans le clavier vocal ou la fenêtre de saisie</string>
+    <string name="setting_exact_words">Garder les hésitations</string>
+    <string name="setting_exact_words_desc">Les « euh », répétitions et faux départs restent dans le texte. Certains modèles les omettent toujours.</string>
 
     <string name="setting_subtitle_lines">Longueur des sous-titres</string>
     <string name="setting_subtitle_lines_desc">Nombre de lignes affichées par les sous-titres en direct ; le texte plus ancien défile</string>
