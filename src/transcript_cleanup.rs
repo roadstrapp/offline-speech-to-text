@@ -246,6 +246,12 @@ pub(crate) fn finish_snapshots(
     (text, snapshots)
 }
 
+fn has_disfluency(heard: &str) -> bool {
+    let heard = heard.to_lowercase();
+    let words: Vec<_> = heard.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).collect();
+    words.iter().any(|word| matches!(*word, "um" | "uh")) || words.windows(2).any(|pair| pair[0] == pair[1])
+}
+
 fn finish_body(
     format: Format,
     raw_text: String,
@@ -267,6 +273,15 @@ fn finish_body(
     // Joins exist only where long audio fell back to concatenation.
     let saved_terms = preferred_terms.unwrap_or_default();
     let active = crate::personal_corrections::ActiveRules::new(corrections, granite);
+    // A saved name can sound like a phrase with an "um" or a repeat in it.
+    // Writing the name would delete that word, so exact words keeps the phrase.
+    let spoken;
+    let acoustic = if exact_words {
+        spoken = acoustic.iter().filter(|edit| !has_disfluency(&edit.heard)).cloned().collect::<Vec<_>>();
+        &spoken
+    } else {
+        acoustic
+    };
     let (text, mut protected) = if acoustic.is_empty() || saved_terms.is_empty() {
         let exact = match corrections {
             Some(_) => active.apply_exact(&raw_text, &mut joins),
@@ -363,6 +378,28 @@ mod transcript_diagnostic_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn exact_words_rejects_a_sound_match_that_would_delete_a_spoken_word() {
+        let finish = |exact_words, text: &str, heard: &str, term: &str| {
+            let start = text.find(heard).unwrap();
+            let edit = crate::granite_acoustic::Edit {
+                span: start..start + heard.len(), heard: heard.into(), term: term.into(),
+            };
+            finish_job(Format { granite: true, exact_words }, text.into(), OutputLanguage::English,
+                Some(&[term.into()]), None, &[], &[], &[edit])
+        };
+        for (text, heard, term, clean) in [
+            ("Open um note today.", "um note", "UpNote", "Open UpNote today."),
+            ("Load data um today.", "data um", "DataUnion", "Load DataUnion today."),
+            ("Ask Alex Alex Chan today.", "Alex Alex Chan", "Alexander Chan", "Ask Alexander Chan today."),
+        ] {
+            assert_eq!(finish(false, text, heard, term), clean);
+            assert_eq!(finish(true, text, heard, term), text);
+        }
+        // Other sound matches still work.
+        assert_eq!(finish(true, "Ask Sanpec today.", "Sanpec", "Sinopec"), "Ask Sinopec today.");
     }
 
     #[test]

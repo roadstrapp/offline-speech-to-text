@@ -1,1 +1,1 @@
-Cohere Transcribe 2 Nano now leaves out filler words, repeated words and false starts. To keep every word, turn on Keep filler words under Settings, Recording & pauses.
+Cohere Transcribe 2 Nano now leaves out filler words, repeated words and false starts. To keep them, turn on Keep filler words under Settings, Recording & pauses.
