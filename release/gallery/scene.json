@@ -18,11 +18,11 @@
       "replacement": "IPF"
     },
     "model_choices": [
-      "Granite Speech 5 is active and Parakeet v3 Q8 is installed. Cohere Transcribe 2 Nano detects 14 languages and takes 528 MB to download."
+      "Granite Speech 5 is active and Parakeet v3 Q8 is installed. Cohere Transcribe 2 Nano supports 14 languages, skips filler words and takes 528 MB to download."
     ],
     "settings": "Dictation controls appear above Appearance, Diagnostics, Advanced and About OSTT.",
     "diagnostics": "Log activity and Transcript text are off. Export report and Clear logs appear below them."
   },
-  "provenance": "Native screenshots from the 0.37.1 release qualification on a Pixel 6a.",
+  "provenance": "Native screenshots from the 0.37.1 and 0.40.0 release qualifications on a Pixel 6a.",
   "capture_relationship": "The Android validation build shows the model picker, grouped corrections, Settings and Diagnostics. The correction examples use fictional names."
 }

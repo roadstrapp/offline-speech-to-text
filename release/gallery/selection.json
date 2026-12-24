@@ -1,5 +1,5 @@
 {
-  "release": "0.39.0",
+  "release": "0.40.0",
   "images": [
     {
       "screen": "home-ready",
@@ -11,7 +11,7 @@
       "screen": "installed-models",
       "image": "images/granite-installed-models.png",
       "caption": "Compare speech models before downloading.",
-      "sha256": "2eab993b25fc06205de96e7bdecb362a4d8f1e9b9eaa245c2443307ee6f44aa7"
+      "sha256": "f30bde44df94bea0ffa1805f6735544dbc19cf2b656ffc933c1c7654e9e6dbaa"
     },
     {
       "screen": "personal-corrections",
@@ -23,7 +23,7 @@
       "screen": "settings",
       "image": "images/settings.png",
       "caption": "Find dictation tools and app settings in separate groups.",
-      "sha256": "04943d32370dfbb1400047369f0537c79aa1fb6971bd5c68400ce8806f871b50"
+      "sha256": "4716d5df1d563c66874a68173adc3740a4a90b8b34486088f3d1da96517d1cfa"
     },
     {
       "screen": "diagnostics",
