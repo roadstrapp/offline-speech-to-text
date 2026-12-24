@@ -37,7 +37,7 @@
     <string name="setting_auto_stop">Arresto automatico dopo il silenzio</string>
     <string name="setting_auto_stop_desc">Interrompi e trascrivi dopo una pausa nella tastiera vocale o nella finestra di immissione</string>
     <string name="setting_exact_words">Mantieni le esitazioni</string>
-    <string name="setting_exact_words_desc">«Ehm», ripetizioni e false partenze restano nel testo, se il modello le scrive.</string>
+    <string name="setting_exact_words_desc">«Ehm», ripetizioni e frasi interrotte restano nel testo se il modello le scrive.</string>
 
     <string name="setting_subtitle_lines">Lunghezza sottotitoli</string>
     <string name="setting_subtitle_lines_desc">Quante righe mostrano i sottotitoli in tempo reale; il testo più vecchio scorre via</string>

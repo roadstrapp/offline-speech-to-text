@@ -12,7 +12,7 @@
     <string name="guidance_german">Optimisé pour l’allemand</string>
     <string name="guidance_turbo">Utilise une fenêtre de 30 secondes même pour les messages courts</string>
     <string name="guidance_parakeet">Détecte 25 langues européennes</string>
-    <string name="guidance_cohere_2">14 langues, sans hésitations</string>
+    <string name="guidance_cohere_2">14 langues, omet les hésitations</string>
     <string name="guidance_russian_english">Russe et anglais</string>
     <string name="guidance_gigaam_multilingual">21 langues, dont le russe et des langues d’Asie centrale</string>
     <string name="guidance_translation">Traduit la parole en anglais</string>
