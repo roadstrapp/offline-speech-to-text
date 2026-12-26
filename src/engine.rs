@@ -17,6 +17,8 @@ use jni::JNIEnv;
 
 use crate::assets;
 
+const GRANITE_FAMILY: i32 = 6;
+
 /// File in filesDir naming the imported GGUF (a file under `models/`) to use
 /// instead of the bundled model. Absent or empty = bundled model.
 const ACTIVE_MODEL_FILE: &str = "active_model";
@@ -37,6 +39,8 @@ const MODEL_TRANSLATE_FILE: &str = "model_translate";
 /// Optional file in filesDir with the CPU thread count for inference.
 /// Absent/invalid/0 = default (all cores).
 const MODEL_THREADS_FILE: &str = "model_threads";
+/// Written by Settings while "Keep filler words" is on. Read for each transcription.
+const EXACT_WORDS_FILE: &str = "exact_words";
 pub(crate) static INFERENCE_GATE: Lazy<crate::inference_gate::Gate> =
     Lazy::new(crate::inference_gate::Gate::default);
 static NEXT_ENGINE_GENERATION: AtomicU64 = AtomicU64::new(1);
@@ -45,6 +49,9 @@ static ACTIVE_THREADS: AtomicI32 = AtomicI32::new(0);
 /// Settings captured once for a complete user transcription.
 #[derive(Clone)]
 pub(crate) struct TranscriptionJob {
+    requested_language: Option<String>,
+    format: crate::transcript_cleanup::Format,
+    style: transcribe_cpp::TranscriptStyle,
     run_ext: Option<transcribe_cpp::RunExtension>,
     /// Phrase-boosting terms for models with the runtime's vocabulary feature
     /// (Parakeet); empty otherwise, which keeps decoding unchanged.
@@ -65,18 +72,154 @@ pub(crate) struct TranscriptionJob {
     window_joins: Vec<usize>,
     /// The same offsets in `text`.
     joins: Vec<usize>,
+    /// Proposed Preferred words replacements in the corresponding raw text.
+    window_edits: Vec<crate::granite_acoustic::Edit>,
+    acoustic_edits: Vec<crate::granite_acoustic::Edit>,
+}
+
+/// Options admitted by the Android recognition service for a single request.
+#[derive(Default)]
+pub(crate) struct RecognitionRequest {
+    pub(crate) terms: Vec<String>,
+    pub(crate) language: Option<String>,
+    pub(crate) model_identity: Option<String>,
 }
 
 impl TranscriptionJob {
     pub(crate) fn finish(self) -> String {
-        crate::transcript_cleanup::finish_request(
+        crate::transcript_cleanup::finish_job(
+            self.format,
             self.text,
             self.output_language,
             self.preferred_terms.as_deref(),
             self.corrections.as_deref(),
             &self.joins,
             &self.request_terms,
+            &self.acoustic_edits,
         )
+    }
+
+    /// As `finish`, also capturing an opt-in bounded diagnostic trace for a
+    /// caller-audio request. Output text is unchanged.
+    pub(crate) fn finish_with_trace(self, model: String) -> (String, TranscriptDiagnosticTrace) {
+        let output_language = self.output_language;
+        let corrections = self.corrections.as_ref().map_or(0, Vec::len);
+        let preferred = self.preferred_terms.as_ref().map_or(0, Vec::len);
+        let request_terms = self.request_terms.len();
+        let vocabulary = self.vocabulary.len();
+        let (text, stages) = crate::transcript_cleanup::trace_request(
+            self.format,
+            self.text,
+            output_language,
+            self.preferred_terms.as_deref(),
+            self.corrections.as_deref(),
+            &self.joins,
+            &self.request_terms,
+            &self.acoustic_edits,
+        );
+        let trace = TranscriptDiagnosticTrace {
+            model,
+            output_language,
+            corrections,
+            preferred,
+            request_terms,
+            vocabulary,
+            stages,
+        };
+        (text, trace)
+    }
+}
+
+/// Opt-in diagnostic trace of one caller-audio transcription's cleanup pass.
+/// Holds only the loaded model filename basename, output language, term counts,
+/// and bounded stage text — never file paths, dictionary contents, prompts, or audio.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct TranscriptDiagnosticTrace {
+    pub(crate) model: String,
+    pub(crate) output_language: crate::transcript_cleanup::OutputLanguage,
+    pub(crate) corrections: usize,
+    pub(crate) preferred: usize,
+    pub(crate) request_terms: usize,
+    pub(crate) vocabulary: usize,
+    pub(crate) stages: crate::transcript_cleanup::CleanupTrace,
+}
+
+fn model_filename_basename(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "unknown".to_string())
+}
+
+#[cfg(test)]
+mod transcript_diagnostic_tests {
+    use super::*;
+
+    #[test]
+    fn model_filename_basename_strips_directory_path() {
+        assert_eq!(
+            model_filename_basename(Path::new(
+                "/data/user/0/dev.notune.transcribe/files/models/ggml-small.en-q5_1.gguf"
+            )),
+            "ggml-small.en-q5_1.gguf"
+        );
+        assert_eq!(model_filename_basename(Path::new("bundled.gguf")), "bundled.gguf");
+        assert_eq!(model_filename_basename(Path::new("")), "unknown");
+        assert_eq!(model_filename_basename(Path::new("/")), "unknown");
+        assert_eq!(model_filename_basename(Path::new("/files/models/..")), "unknown");
+    }
+
+    #[test]
+    fn finish_file_job_with_trace_matches_untraced_and_records_counts() {
+        let job = TranscriptionJob {
+            format: Default::default(),
+            style: Default::default(),
+            run_ext: None,
+            vocabulary: vec!["boosted".to_string()],
+            preferred_terms: Some(vec!["OpenAI".to_string(), "GitHub".to_string()]),
+            request_terms: vec![
+                "Alpha".to_string(),
+                "Beta".to_string(),
+                "Gamma".to_string(),
+            ],
+            corrections: None,
+            text: String::new(),
+            requested_language: None,
+            output_language: crate::transcript_cleanup::OutputLanguage::Other,
+            prepared_windows: 0,
+            prepared_text: String::new(),
+            window_joins: Vec::new(),
+            joins: Vec::new(),
+            window_edits: Vec::new(),
+            acoustic_edits: Vec::new(),
+        };
+
+        let initials = "m.d.k. p.r. v.p. n.";
+        assert_eq!(Engine::finish_file_job(job.clone(), initials.into()), initials);
+        let mut granite = job.clone();
+        granite.format.granite = true;
+        assert_eq!(Engine::finish_file_job(granite.clone(), initials.into()), "MDK PR VPN");
+        let (formatted, diagnostic) = Engine::finish_file_job_with_trace(
+            granite, initials.into(), "granite.gguf".into(),
+        );
+        assert_eq!(formatted, "MDK PR VPN");
+        assert_eq!(diagnostic.stages.raw_before_cleanup, initials);
+        assert_eq!(diagnostic.stages.result, formatted);
+
+        let raw = "hello openai alpha".to_string();
+        let untraced = Engine::finish_file_job(job.clone(), raw.clone());
+        let (traced, trace) =
+            Engine::finish_file_job_with_trace(job, raw.clone(), "ggml-base.gguf".to_string());
+
+        assert_eq!(traced, untraced);
+        assert_eq!(trace.model, "ggml-base.gguf");
+        assert_eq!(trace.output_language, crate::transcript_cleanup::OutputLanguage::Other);
+        assert_eq!(trace.corrections, 0);
+        assert_eq!(trace.preferred, 2);
+        assert_eq!(trace.request_terms, 3);
+        assert_eq!(trace.vocabulary, 1);
+        assert_eq!(trace.stages.raw_before_cleanup, raw);
+        assert_eq!(trace.stages.result, traced);
     }
 }
 
@@ -134,9 +277,64 @@ impl LanguageDetector {
 
 const CANARY_FLASH_LANGUAGE_REQUIRED: &str = "Choose a supported language for Canary 180M Flash in Speech models.";
 
+/// A download or import can replace a GGUF under the same name. Require a
+/// stable file identity across the original load and the new open.
+struct ModelSource {
+    path: PathBuf,
+    identity: Option<crate::granite_acoustic::Identity>,
+}
+
+impl ModelSource {
+    fn after_load(path: &Path, file: Option<&crate::granite_acoustic::ModelFile>) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            identity: file.filter(|f| f.identity.matches(path)).map(|f| f.identity.clone()),
+        }
+    }
+
+    fn accepts_identity(&self, expected: Option<&str>) -> bool {
+        self.identity.as_ref().is_some_and(|identity| Some(identity.request_key().as_str()) == expected)
+    }
+
+    fn matches(&self, path: &Path, file: Option<&crate::granite_acoustic::ModelFile>) -> bool {
+        self.path == path && file.is_some_and(|f| {
+            self.identity.as_ref() == Some(&f.identity) && f.identity.matches(path)
+        })
+    }
+}
+
+/// Only immutable weights can survive a settings change. A new session, language
+/// detector, decoder settings and acoustic spotter are built on every reload.
+struct SpeechModel {
+    source: ModelSource,
+    weights: transcribe_cpp::Model,
+}
+
+impl SpeechModel {
+    fn open(
+        path: &Path,
+        file: Option<&crate::granite_acoustic::ModelFile>,
+        previous: Option<Self>,
+    ) -> Result<Self, String> {
+        // Drop mismatched weights before allocating a different model.
+        if let Some(model) = previous.filter(|old| old.source.matches(path, file)) {
+            return Ok(model);
+        }
+        let weights = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            transcribe_cpp::Model::load_with(path, &model_load_options())
+        }))
+        .map_err(|_| "model loader rejected this file".to_string())?
+        .map_err(|e| e.to_string())?;
+        Ok(Self {
+            source: ModelSource::after_load(path, file),
+            weights,
+        })
+    }
+}
+
 /// A loaded transcribe.cpp session plus the options applied to every run.
 pub struct Engine {
-    model_path: PathBuf,
+    speech_model: SpeechModel,
     generation: u64,
     threads: i32,
     diagnostic_family: i32,
@@ -146,16 +344,27 @@ pub struct Engine {
     /// Present when the user speaks several languages and the language-ID model is installed.
     detector: Option<LanguageDetector>,
     task: transcribe_cpp::Task,
+    target_language: Option<String>,
     english_only_model: bool,
     translates_to_english: bool,
     /// Family-specific decode options attached to every run; `None` for
     /// models that don't take the whisper run extension.
     run_ext: Option<transcribe_cpp::RunExtension>,
     supports_initial_prompt: bool,
+    /// Whether the model can leave out fillers, repeats and false starts itself.
+    supports_transcript_style: bool,
+    /// Word times cost Cohere 2 two extra output heads and an alignment; no feature uses them.
+    timestamps: transcribe_cpp::TimestampKind,
     /// Whether runs take preferred words as phrase-boosting terms.
     supports_vocabulary: bool,
+    /// Granite speech-LLM family (`granite_speech`) puts keywords in its LLM prompt.
+    is_granite_llm: bool,
     /// Granite Speech 5 writes `<|nospeech|>` into its text for silence.
     writes_control_markers: bool,
+    acoustic: crate::granite_acoustic::Spotter,
+    /// The keyword-biased decode of this model drops sentence punctuation, so it is paired
+    /// with a plain decode that supplies it.
+    punctuates_keyword_runs_separately: bool,
     custom_terms_path: PathBuf,
     files_dir: PathBuf,
     /// `None` means the runtime preserves long-input context itself (Whisper).
@@ -175,27 +384,31 @@ impl Engine {
         translate: bool,
         threads: i32,
         files_dir: PathBuf,
+        previous: Option<SpeechModel>,
     ) -> Result<Engine, String> {
         if !model_path.is_file() {
             return Err(format!("model file not found: {}", model_path.display()));
         }
-        let model = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            transcribe_cpp::Model::load_with(model_path, &model_load_options())
-        }))
-        .map_err(|_| "model loader rejected this file".to_string())?
-        .map_err(|e| e.to_string())?;
+        let acoustic_model = crate::granite_acoustic::ModelFile::snapshot(model_path);
+        let speech_model = SpeechModel::open(model_path, acoustic_model.as_ref(), previous)?;
+        let model = &speech_model.weights;
         // Translation is gated on the model's capabilities: models without it
         // (e.g. Parakeet) silently keep transcribing, so the setting can stay
         // on while switching models.
         let capabilities = model.capabilities().ok();
-        let task = if translate && capabilities.as_ref().is_some_and(|c| c.supports_translate) {
-            transcribe_cpp::Task::Translate
-        } else {
-            if translate {
-                log::info!("translate requested but unsupported by this model; transcribing");
-            }
-            transcribe_cpp::Task::Transcribe
-        };
+        let is_granite_llm = model.arch() == "granite_speech";
+        let (task, target_language) = resolve_translation(
+            is_granite_llm,
+            translate,
+            capabilities.as_ref().is_some_and(|c| c.supports_translate),
+            capabilities
+                .as_ref()
+                .map(|c| c.translate_target_languages.as_slice())
+                .unwrap_or(&[]),
+        );
+        if translate && task != transcribe_cpp::Task::Translate {
+            log::info!("translate requested but unsupported by this model; transcribing");
+        }
         // Silently doing something other than what the translate switch says
         // looks like a bug (still-untranslated subtitles), so say it in the
         // status. Whisper Turbo is special-cased: it advertises translation
@@ -247,11 +460,25 @@ impl Engine {
         );
         let supports_initial_prompt =
             is_whisper && model.supports(transcribe_cpp::Feature::InitialPrompt);
-        // Phrase boosting is limited to Parakeet: other families that accept
-        // terms put them into a decoder prompt, which this app has not measured.
-        let supports_vocabulary =
-            model.arch() == "parakeet" && model.supports(transcribe_cpp::Feature::Vocabulary);
+        // Phrase boosting is limited to Parakeet and the Granite speech-LLM models, whose
+        // keyword prompt was measured on a Pixel: other families that accept terms put them
+        // into a decoder prompt this app has not measured.
+        let supports_vocabulary = (model.arch() == "parakeet" || is_granite_llm)
+            && model.supports(transcribe_cpp::Feature::Vocabulary);
+        let supports_transcript_style = model.supports(transcribe_cpp::Feature::TranscriptStyle);
+        // Whisper picks its decoding rules from this option, so other families keep theirs.
+        let timestamps = if model.arch() == "cohere_v2" {
+            transcribe_cpp::TimestampKind::None
+        } else {
+            transcribe_cpp::TimestampKind::Auto
+        };
         let writes_control_markers = model.arch() == "granite_speech5_ctc";
+        let acoustic = if writes_control_markers {
+            crate::granite_acoustic::Spotter::bound_to_model(acoustic_model, model_path)
+        } else {
+            Default::default()
+        };
+        let punctuates_keyword_runs_separately = is_granite_llm;
         // Whisper Turbo advertises translation despite being unreliable at
         // producing English output; don't apply English-only cleanup there.
         let translates_to_english =
@@ -304,7 +531,6 @@ impl Engine {
         } else { None };
         ACTIVE_THREADS.store(threads, Ordering::Relaxed);
         Ok(Engine {
-            model_path: model_path.to_path_buf(),
             generation: NEXT_ENGINE_GENERATION.fetch_add(1, Ordering::Relaxed),
             threads,
             diagnostic_family: match model.arch().as_str() {
@@ -313,20 +539,28 @@ impl Engine {
                 "moonshine" => 3,
                 "gigaam" => 4,
                 "medasr" => 5,
-                "granite_speech5_ctc" => 6,
+                "cohere_asr" | "cohere_v2" => 7,
+                "granite_speech5_ctc" | "granite_speech" | "granite_speech_nar" => GRANITE_FAMILY,
                 _ => 0,
             },
+            speech_model,
             session,
             language,
             requires_language,
             detector,
             task,
+            target_language,
             english_only_model,
             translates_to_english,
             run_ext,
             supports_initial_prompt,
+            supports_transcript_style,
+            timestamps,
             supports_vocabulary,
+            is_granite_llm,
             writes_control_markers,
+            acoustic,
+            punctuates_keyword_runs_separately,
             custom_terms_path: files_dir.join(crate::custom_terms::FILE_NAME),
             files_dir,
             bounded_window_samples,
@@ -345,12 +579,25 @@ impl Engine {
     }
 
     pub(crate) fn begin_transcription(&self) -> TranscriptionJob {
-        self.begin_request_transcription(&[])
+        self.begin_job(&[], None)
     }
 
-    /// As `begin_transcription`, for a recognition-service request whose caller sent
-    /// words of its own. They join the user's list for this job only.
-    pub(crate) fn begin_request_transcription(&self, request_terms: &[String]) -> TranscriptionJob {
+    /// Validate the model picked at admission against the loaded engine. A transfer,
+    /// settings change or fallback between admission and decoding must not silently
+    /// use a different model for this request.
+    pub(crate) fn begin_request_transcription(
+        &self,
+        request: &RecognitionRequest,
+    ) -> Result<TranscriptionJob, String> {
+        let language_is_pinned = request.language.is_some()
+            && self.speech_model.source.accepts_identity(request.model_identity.as_deref());
+        if (request.language.is_some() || request.model_identity.is_some()) && !language_is_pinned {
+            return Err("The speech model changed; try again".into());
+        }
+        Ok(self.begin_job(&request.terms, request.language.as_deref()))
+    }
+
+    fn begin_job(&self, request_terms: &[String], language: Option<&str>) -> TranscriptionJob {
         // Snapshot once per complete transcription. Only models with prompt
         // support receive a recognition hint, but every model can restore the
         // spelling of a recognized preferred term after decoding. A prompt is
@@ -362,9 +609,16 @@ impl Engine {
             None
         };
         let vocabulary = self.vocabulary(preferred_terms.as_deref(), request_terms);
+        let exact_words = self.files_dir.join(EXACT_WORDS_FILE).is_file();
         // Exact personal corrections are model-independent, including for
         // Parakeet. Snapshot them beside the Whisper prompt.
         TranscriptionJob {
+            requested_language: language.map(str::to_owned),
+            format: crate::transcript_cleanup::Format {
+                granite: self.diagnostic_family == GRANITE_FAMILY,
+                exact_words,
+            },
+            style: transcript_style(self.supports_transcript_style, exact_words),
             vocabulary,
             corrections,
             preferred_terms,
@@ -376,6 +630,8 @@ impl Engine {
             prepared_text: String::new(),
             window_joins: Vec::new(),
             joins: Vec::new(),
+            window_edits: Vec::new(),
+            acoustic_edits: Vec::new(),
         }
     }
 
@@ -395,6 +651,7 @@ impl Engine {
                 job.prepared_windows = 0;
                 job.prepared_text.clear();
                 job.window_joins.clear();
+                job.window_edits.clear();
                 job.output_language = crate::transcript_cleanup::OutputLanguage::English;
             }
             let prepared_windows = std::mem::take(&mut job.prepared_windows);
@@ -411,7 +668,11 @@ impl Engine {
                 )?;
             }
             let window_joins = std::mem::take(&mut job.window_joins);
-            append_joined_piece(&mut job.text, &mut job.joins, &assembled, &window_joins);
+            let start = append_joined_piece(&mut job.text, &mut job.joins, &assembled, &window_joins);
+            let window_edits = std::mem::take(&mut job.window_edits);
+            job.acoustic_edits.extend(crate::granite_acoustic::retained_edits(
+                &assembled, &job.text[start..], start, window_edits,
+            ));
         } else {
             let mut audio;
             let samples = if pad_final {
@@ -421,9 +682,9 @@ impl Engine {
             } else {
                 samples
             };
-            let transcript = self.run(samples, &job.run_ext, &job.vocabulary)?;
+            let transcript = self.run(samples, &job.run_ext, job.style, &job.vocabulary, job.requested_language.as_deref())?;
             if !transcript.text.trim().is_empty() {
-                job.output_language = job.output_language.combine(self.output_language(transcript.language.as_deref()));
+                job.output_language = job.output_language.combine(self.output_language(transcript.language.as_deref(), job.requested_language.as_deref()));
             }
             append_piece(&mut job.text, transcript.text.trim());
         }
@@ -443,8 +704,48 @@ impl Engine {
     pub(crate) fn finish_file_job(mut job: TranscriptionJob, text: String) -> String {
         job.joins = std::mem::take(&mut job.window_joins);
         job.joins.retain(|&join| join < text.len());
+        job.acoustic_edits = std::mem::take(&mut job.window_edits);
         job.text = text;
         job.finish()
+    }
+
+    /// As `finish_file_job`, also capturing an opt-in diagnostic trace for caller-audio requests.
+    pub(crate) fn finish_file_job_with_trace(
+        mut job: TranscriptionJob,
+        text: String,
+        model: String,
+    ) -> (String, TranscriptDiagnosticTrace) {
+        job.joins = std::mem::take(&mut job.window_joins);
+        job.joins.retain(|&join| join < text.len());
+        job.acoustic_edits = std::mem::take(&mut job.window_edits);
+        job.text = text;
+        job.finish_with_trace(model)
+    }
+
+    /// Filename basename of this engine's actually loaded model, without any directory path.
+    pub(crate) fn loaded_model_basename(&self) -> String {
+        model_filename_basename(&self.speech_model.source.path)
+    }
+
+    fn keyboard_preview_model(&self) -> Option<crate::ime_preview::ModelConfig> {
+        let model = &self.speech_model.weights;
+        let caps = model.capabilities().ok()?;
+        if self.loaded_model_basename() != "nemotron-labs-unified-asr-0.6b-Q4_K_M.gguf"
+            || model.variant() != "nemotron-labs-unified-asr-0.6b"
+            || !caps.supports_streaming
+        {
+            return None;
+        }
+        Some(crate::ime_preview::ModelConfig {
+            model: model.clone(),
+            threads: self.threads,
+            options: transcribe_cpp::RunOptions {
+                language: preview_language_hint(self.language.as_deref(), &caps.languages),
+                task: self.task,
+                target_language: self.target_language.clone(),
+                ..Default::default()
+            },
+        })
     }
 
     pub(crate) fn diagnostic_family(&self) -> i32 {
@@ -480,10 +781,12 @@ impl Engine {
     }
 
     fn vocabulary(&self, own: Option<&[String]>, request: &[String]) -> Vec<String> {
-        if self.supports_vocabulary {
-            crate::custom_terms::compile_vocabulary(own, request)
-        } else {
+        if !self.supports_vocabulary {
             Vec::new()
+        } else if self.is_granite_llm {
+            crate::custom_terms::compile_granite_vocabulary(own, request)
+        } else {
+            crate::custom_terms::compile_vocabulary(own, request)
         }
     }
 
@@ -503,7 +806,14 @@ impl Engine {
     /// The request's own text, language and join offsets are untouched.
     pub(crate) fn probe(&mut self, job: &TranscriptionJob, audio: &mut Vec<f32>) -> Result<String, String> {
         crate::audio_finalization::append_final_decode_silence(audio);
-        let transcript = self.run(audio, &job.run_ext, &job.vocabulary)?;
+        // Seam probes inspect sentence punctuation across a cut; on models whose
+        // keyword prompt drops punctuation, a single plain decode is both faster and exact.
+        let vocab = if self.punctuates_keyword_runs_separately {
+            &[][..]
+        } else {
+            &job.vocabulary
+        };
+        let transcript = self.run(audio, &job.run_ext, job.style, vocab, job.requested_language.as_deref())?;
         Ok(transcript.text.trim().to_owned())
     }
 
@@ -523,23 +833,41 @@ impl Engine {
         } else {
             audio
         };
-        let transcript = self.run(audio, &job.run_ext, &job.vocabulary)?;
-        if !transcript.text.trim().is_empty() {
-            job.output_language = job.output_language.combine(self.output_language(transcript.language.as_deref()));
+        let terms = job.preferred_terms.as_deref().unwrap_or_default();
+        let (transcript, observed) = if self.writes_control_markers && !terms.is_empty() {
+            self.run_once_observed(audio, &job.run_ext, job.style, &job.vocabulary, terms, job.requested_language.as_deref())?
+        } else {
+            (self.run(audio, &job.run_ext, job.style, &job.vocabulary, job.requested_language.as_deref())?, Default::default())
+        };
+        let next = transcript.text.trim();
+        let language = self.output_language(transcript.language.as_deref(), job.requested_language.as_deref());
+        if !next.is_empty() {
+            job.output_language = job.output_language.combine(language);
         }
-        let outcome = crate::long_audio::stitch_into(assembled, transcript.text.trim());
-        match outcome {
+        let outcome = crate::long_audio::stitch_into(assembled, next);
+        let next_start = match outcome {
             crate::long_audio::StitchOutcome::Aligned { truncated_at } => {
-                job.window_joins.retain(|&join| join < truncated_at)
+                job.window_joins.retain(|&join| join < truncated_at);
+                job.window_edits.retain(|edit| edit.span.end <= truncated_at);
+                (truncated_at + usize::from(truncated_at > 0 && !next.is_empty())).min(assembled.len())
             }
-            crate::long_audio::StitchOutcome::Fallback { join } => job.window_joins.push(join),
+            crate::long_audio::StitchOutcome::Fallback { join } => {
+                job.window_joins.push(join);
+                join
+            }
+        };
+        if language != crate::transcript_cleanup::OutputLanguage::Other {
+            let edits = observed.for_text(next);
+            job.window_edits.extend(crate::granite_acoustic::retained_edits(
+                next, &assembled[next_start..], next_start, edits,
+            ));
         }
         Ok(())
     }
 }
 
 /// Appends like `append_piece` and moves the piece's join offsets into `target_joins`.
-fn append_joined_piece(target: &mut String, target_joins: &mut Vec<usize>, piece: &str, joins: &[usize]) {
+fn append_joined_piece(target: &mut String, target_joins: &mut Vec<usize>, piece: &str, joins: &[usize]) -> usize {
     let leading = piece.len() - piece.trim_start().len();
     let trimmed = piece.trim();
     append_piece(target, trimmed);
@@ -550,6 +878,7 @@ fn append_joined_piece(target: &mut String, target_joins: &mut Vec<usize>, piece
             .filter(|&&join| join > leading && join < leading + trimmed.len())
             .map(|&join| start + join - leading),
     );
+    start
 }
 
 fn append_piece(target: &mut String, piece: &str) {
@@ -563,20 +892,20 @@ fn append_piece(target: &mut String, piece: &str) {
 }
 
 impl Engine {
-    fn output_language(&self, detected: Option<&str>) -> crate::transcript_cleanup::OutputLanguage {
+    fn output_language(&self, detected: Option<&str>, requested: Option<&str>)
+        -> crate::transcript_cleanup::OutputLanguage
+    {
         use crate::transcript_cleanup::OutputLanguage;
-        if self.output_is_english(detected) { OutputLanguage::English }
-        else if detected.is_some() || self.language.is_some() { OutputLanguage::Other }
-        else { OutputLanguage::Unknown }
-    }
-
-    fn output_is_english(&self, detected: Option<&str>) -> bool {
-        crate::english_fillers::known_english_output(
+        let known_english = crate::english_fillers::known_english_output(
             detected,
-            self.language.as_deref(),
+            requested.or(self.language.as_deref()),
             self.english_only_model,
-            self.translates_to_english,
-        )
+            requested.is_none() && self.translates_to_english,
+        );
+        if known_english { OutputLanguage::English }
+        else if detected.is_some() || requested.is_some() || self.language.is_some() {
+            OutputLanguage::Other
+        } else { OutputLanguage::Unknown }
     }
 
     fn run_extension(&self, prompt: Option<String>) -> Option<transcribe_cpp::RunExtension> {
@@ -600,34 +929,98 @@ impl Engine {
         &mut self,
         samples: &[f32],
         run_ext: &Option<transcribe_cpp::RunExtension>,
+        style: transcribe_cpp::TranscriptStyle,
         vocabulary: &[String],
+        requested: Option<&str>,
     ) -> Result<transcribe_cpp::Transcript, String> {
+        let mut transcript = self.run_once(samples, run_ext, style, vocabulary, requested)?;
+        if self.punctuates_keyword_runs_separately
+            && !vocabulary.is_empty()
+            && !crate::punctuation_transfer::has_sentence_punctuation(&transcript.text)
+            && transcript.text.split_whitespace().count() >= 3
+        {
+            // The keyword prompt gives the listed names but no sentence punctuation. A plain
+            // decode of the same audio supplies the punctuation; if it fails the keyword
+            // text stands as it is.
+            match self.run_once(samples, run_ext, style, &[], requested) {
+                Ok(plain) => {
+                    transcript.text = crate::punctuation_transfer::transfer(&transcript.text, &plain.text);
+                }
+                Err(error) => log::warn!("punctuation pass failed: {error}"),
+            }
+        }
+        Ok(transcript)
+    }
+
+    fn run_once(
+        &mut self,
+        samples: &[f32],
+        run_ext: &Option<transcribe_cpp::RunExtension>,
+        style: transcribe_cpp::TranscriptStyle,
+        vocabulary: &[String],
+        requested: Option<&str>,
+    ) -> Result<transcribe_cpp::Transcript, String> {
+        self.run_once_observed(samples, run_ext, style, vocabulary, &[], requested)
+            .map(|(transcript, _)| transcript)
+    }
+
+    fn run_once_observed(
+        &mut self,
+        samples: &[f32],
+        run_ext: &Option<transcribe_cpp::RunExtension>,
+        style: transcribe_cpp::TranscriptStyle,
+        vocabulary: &[String],
+        terms: &[String],
+        requested: Option<&str>,
+    ) -> Result<(transcribe_cpp::Transcript, crate::granite_acoustic::Observed), String> {
         let range = crate::endpoint::speech_range(samples);
         let samples = &samples[range];
         if samples.is_empty() {
-            return Ok(transcribe_cpp::Transcript::default());
+            return Ok((transcribe_cpp::Transcript::default(), Default::default()));
         }
         let samples = &*crate::model_output::padded_for_run(samples);
-        // The detected language is per run: it never replaces the user's fixed hint, and a model
-        // that rejects it must fail rather than silently leave the allowed set.
-        let mut detected = self.detector.as_mut().map(|detector| detector.detect(samples));
+        // An explicit request bypasses the configured detector. Neither this language nor
+        // a detected language may degrade the user's fixed hint on rejection.
+        let mut detected = requested.map(str::to_owned)
+            .or_else(|| self.detector.as_mut().map(|detector| detector.detect(samples)));
+        let (task, target_language) = if requested.is_some() {
+            // The Android language request is for transcription in that language.
+            (transcribe_cpp::Task::Transcribe, None)
+        } else {
+            (self.task, self.target_language.clone())
+        };
         loop {
+            let run_language = effective_run_language(
+                self.is_granite_llm,
+                task,
+                detected.as_deref(),
+                self.language.as_deref(),
+            );
+            let acoustic_terms = if run_language.as_deref().is_none_or(crate::english_fillers::is_english_tag) {
+                terms
+            } else {
+                &[]
+            };
             let opts = transcribe_cpp::RunOptions {
-                language: detected.clone().or_else(|| self.language.clone()),
-                task: self.task,
+                language: run_language,
+                target_language: target_language.clone(),
+                task,
                 family: run_ext.clone(),
                 vocabulary: vocabulary.to_vec(),
+                timestamps: self.timestamps,
+                transcript_style: style,
                 ..Default::default()
             };
             let markers = self.writes_control_markers;
-            match self.session.run(samples, &opts).map(|t| without_control_markers(t, markers)) {
+            let (decoded, observed) = self.acoustic.run(acoustic_terms, || self.session.run(samples, &opts));
+            match decoded.map(|t| without_control_markers(t, markers)) {
                 Ok(mut transcript) => {
                     // Most models do not report a language when given one; the cleanup stage
                     // needs to know which language this was.
-                    if transcript.language.is_none() {
+                    if requested.is_some() || transcript.language.is_none() {
                         transcript.language = detected.take();
                     }
-                    return Ok(transcript);
+                    return Ok((transcript, observed));
                 }
                 Err(transcribe_cpp::Error::OutputTruncated {
                     partial: Some(transcript),
@@ -638,8 +1031,10 @@ impl Engine {
                     ..
                 }) => {
                     let mut transcript = without_control_markers(*transcript, markers);
-                    if transcript.language.is_none() { transcript.language = detected.take(); }
-                    return Ok(transcript);
+                    if requested.is_some() || transcript.language.is_none() {
+                        transcript.language = detected.take();
+                    }
+                    return Ok((transcript, Default::default()));
                 }
                 Err(transcribe_cpp::Error::Unsupported(msg)) if detected.is_some() => {
                     return Err(format!("The speech model rejected the chosen language: {msg}"));
@@ -665,6 +1060,15 @@ impl Engine {
     }
 }
 
+/// Models that can write a cleaned transcript do, unless the user wants the exact words.
+fn transcript_style(supported: bool, exact_words: bool) -> transcribe_cpp::TranscriptStyle {
+    match (supported, exact_words) {
+        (false, _) => transcribe_cpp::TranscriptStyle::Default,
+        (true, false) => transcribe_cpp::TranscriptStyle::Clean,
+        (true, true) => transcribe_cpp::TranscriptStyle::Verbatim,
+    }
+}
+
 fn without_control_markers(mut transcript: transcribe_cpp::Transcript, markers: bool) -> transcribe_cpp::Transcript {
     if !markers {
         return transcript;
@@ -680,22 +1084,25 @@ static GLOBAL_ENGINE: Lazy<Mutex<Option<Arc<Mutex<Engine>>>>> = Lazy::new(|| Mut
 
 /// Loading coordination state + condvar for waiters.
 static LOAD_STATE: Lazy<(Mutex<LoadState>, Condvar)> =
-    Lazy::new(|| (Mutex::new(LoadState::Idle), Condvar::new()));
+    Lazy::new(|| (Mutex::new(LoadState::Idle(None)), Condvar::new()));
 
-#[derive(Debug, Clone, PartialEq)]
 enum LoadState {
-    /// No load in progress
-    Idle,
+    /// A manual reset hands off at most one model to the next load.
+    Idle(Option<SpeechModel>),
     /// A thread is currently loading the model
     Loading,
     /// Loading completed successfully
     Done,
-    /// Loading failed
-    Failed(String),
 }
 
 pub fn get_engine() -> Option<Arc<Mutex<Engine>>> {
     GLOBAL_ENGINE.lock().unwrap().clone()
+}
+
+pub(crate) fn keyboard_preview_model() -> Option<crate::ime_preview::ModelConfig> {
+    let engine = get_engine()?;
+    let engine = engine.try_lock().ok()?;
+    engine.keyboard_preview_model()
 }
 
 fn install_engine(engine: Engine) {
@@ -735,7 +1142,7 @@ pub fn transcribe_shared(engine: &Arc<Mutex<Engine>>, samples: Vec<f32>) -> Resu
 pub fn loaded_model_path() -> Option<PathBuf> {
     let engine = get_engine()?;
     let guard = engine.try_lock().ok()?;
-    Some(guard.model_path.clone())
+    Some(guard.speech_model.source.path.clone())
 }
 
 /// Content-free, read-only qualification identity; never blocks inference or logs settings.
@@ -745,7 +1152,15 @@ pub fn loaded_model_configuration() -> Option<String> {
     let languages = guard.detector.as_ref().map(|detector| detector.allowed.iter()
         .map(|code| crate::language_selection::recognition_code(code)).collect::<Vec<_>>().join(","))
         .unwrap_or_default();
-    Some(format!("generation={};threads={};detector={}", guard.generation, guard.threads, languages))
+    let task = match guard.task {
+        transcribe_cpp::Task::Translate => "translate",
+        _ => "transcribe",
+    };
+    let target = guard.target_language.as_deref().unwrap_or("");
+    Some(format!(
+        "generation={};threads={};task={};target={};detector={}",
+        guard.generation, guard.threads, task, target, languages
+    ))
 }
 
 pub fn is_engine_loaded() -> bool {
@@ -759,12 +1174,32 @@ pub fn is_engine_loaded() -> bool {
 pub fn reset() {
     let (lock, cvar) = &*LOAD_STATE;
     let mut state = lock.lock().unwrap();
-    while *state == LoadState::Loading {
+    while matches!(*state, LoadState::Loading) {
         state = cvar.wait(state).unwrap();
     }
-    *GLOBAL_ENGINE.lock().unwrap() = None;
+    let old = GLOBAL_ENGINE.lock().unwrap().take();
+    // Never take a model from a pinned job or a poisoned session. An active
+    // transcription can keep using its own engine to completion.
+    let previous = old
+        .and_then(|engine| Arc::try_unwrap(engine).ok())
+        .and_then(|engine| engine.into_inner().ok())
+        .map(|engine| engine.speech_model);
     ACTIVE_THREADS.store(0, Ordering::Relaxed);
-    *state = LoadState::Idle;
+    *state = LoadState::Idle(previous);
+}
+
+/// Non-blocking invalidation for background model installation. The caller
+/// holds the capture-idle reservation; don't hold it while a native load finishes.
+pub(crate) fn try_reset() -> bool {
+    let Ok(mut state) = LOAD_STATE.0.try_lock() else { return false };
+    if matches!(*state, LoadState::Loading) {
+        return false;
+    }
+    let Ok(mut engine) = GLOBAL_ENGINE.try_lock() else { return false };
+    *engine = None;
+    ACTIVE_THREADS.store(0, Ordering::Relaxed);
+    *state = LoadState::Idle(None);
+    true
 }
 
 /// Thread count used by the loaded session. Exposed only for content-free,
@@ -828,11 +1263,11 @@ pub fn ensure_loaded_from_thread(
         return Ok(());
     }
 
-    match &*state {
+    match &mut *state {
         LoadState::Loading => {
             // Another thread is loading — wait for it
             notify("Waiting for model...");
-            while *state == LoadState::Loading {
+            while matches!(*state, LoadState::Loading) {
                 state = cvar.wait(state).unwrap();
             }
             drop(state);
@@ -850,13 +1285,13 @@ pub fn ensure_loaded_from_thread(
             notify("Ready");
             Ok(())
         }
-        LoadState::Idle | LoadState::Failed(_) => {
-            // We take ownership of loading (retry on previous failure)
+        LoadState::Idle(previous) => {
+            let previous = previous.take();
             *state = LoadState::Loading;
             drop(state);
 
             let result = if let Ok(mut env) = jvm.attach_current_thread() {
-                do_load(&mut env, target_ref.as_obj())
+                do_load(&mut env, target_ref.as_obj(), previous)
             } else {
                 Err("Failed to attach JNI thread".to_string())
             };
@@ -864,7 +1299,7 @@ pub fn ensure_loaded_from_thread(
             let mut state = lock.lock().unwrap();
             match &result {
                 Ok(()) => *state = LoadState::Done,
-                Err(msg) => *state = LoadState::Failed(msg.clone()),
+                Err(_) => *state = LoadState::Idle(None),
             }
             cvar.notify_all();
             result
@@ -957,7 +1392,11 @@ fn open_detector(files_dir: &Path, languages: &[String], threads: i32) -> Result
 
 /// Performs the model load: the selected imported GGUF if any (falling back
 /// to the bundled model on failure), otherwise the bundled model.
-fn do_load(env: &mut JNIEnv, context: &JObject) -> Result<(), String> {
+fn do_load(
+    env: &mut JNIEnv,
+    context: &JObject,
+    mut previous: Option<SpeechModel>,
+) -> Result<(), String> {
     let files_dir = assets::files_dir(env, context).map_err(|e| {
         let msg = format!("Failed to resolve filesDir: {}", e);
         notify_status(env, context, &format!("Error: {}", msg));
@@ -986,6 +1425,7 @@ fn do_load(env: &mut JNIEnv, context: &JObject) -> Result<(), String> {
             translate,
             threads,
             files_dir.clone(),
+            previous.take(),
         ) {
             Ok(engine) => {
                 let status = engine.ready_status;
@@ -1025,7 +1465,7 @@ fn do_load(env: &mut JNIEnv, context: &JObject) -> Result<(), String> {
 
     notify_status(env, context, "Loading model...");
 
-    match Engine::load(&path, language, &allowed_languages, translate, threads, files_dir) {
+    match Engine::load(&path, language, &allowed_languages, translate, threads, files_dir, previous) {
         Ok(engine) => {
             let status = engine.ready_status;
             install_engine(engine);
@@ -1043,9 +1483,215 @@ fn do_load(env: &mut JNIEnv, context: &JObject) -> Result<(), String> {
     }
 }
 
+fn resolve_translation(
+    is_granite_llm: bool,
+    translate: bool,
+    supports_translate: bool,
+    target_languages: &[String],
+) -> (transcribe_cpp::Task, Option<String>) {
+    let can_translate_to_english = supports_translate
+        && (target_languages.is_empty()
+            || target_languages
+                .iter()
+                .any(|l| l.eq_ignore_ascii_case("en")));
+    if translate && can_translate_to_english {
+        let target = (is_granite_llm || !target_languages.is_empty()).then(|| "en".to_string());
+        (transcribe_cpp::Task::Translate, target)
+    } else {
+        (transcribe_cpp::Task::Transcribe, None)
+    }
+}
+
+fn effective_run_language(
+    is_granite_llm: bool,
+    task: transcribe_cpp::Task,
+    detected: Option<&str>,
+    configured: Option<&str>,
+) -> Option<String> {
+    if is_granite_llm && task == transcribe_cpp::Task::Translate {
+        None
+    } else {
+        detected.or(configured).map(str::to_owned)
+    }
+}
+
+fn preview_language_hint(configured: Option<&str>, supported: &[String]) -> Option<String> {
+    let raw = configured?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    if supported.is_empty() {
+        return Some(raw.to_owned());
+    }
+    if let Some(exact) = supported.iter().find(|lang| lang.eq_ignore_ascii_case(raw)) {
+        return Some(exact.clone());
+    }
+    let primary = raw.split(['-', '_']).next().unwrap_or("");
+    supported
+        .iter()
+        .find(|lang| lang.eq_ignore_ascii_case(primary))
+        .cloned()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{balanced_thread_count, TranscriptionJob};
+    use super::{
+        balanced_thread_count, effective_run_language, preview_language_hint, resolve_translation,
+        TranscriptionJob,
+    };
+    use transcribe_cpp::Task;
+
+    #[test]
+    fn preview_language_hint_normalizes_regional_tags_to_supported_codes() {
+        let supported: Vec<String> = ["en", "de", "es", "fr", "pt"].map(String::from).into();
+        assert_eq!(preview_language_hint(Some("es-ES"), &supported), Some("es".into()));
+        assert_eq!(preview_language_hint(Some("en-GB"), &supported), Some("en".into()));
+        assert_eq!(preview_language_hint(Some("pt-BR"), &supported), Some("pt".into()));
+        assert_eq!(preview_language_hint(Some("de"), &supported), Some("de".into()));
+        assert_eq!(preview_language_hint(Some("ja"), &supported), None);
+        assert_eq!(preview_language_hint(None, &supported), None);
+    }
+
+    #[test]
+    #[ignore = "requires the catalogued Nemotron Unified Q4 model in OSTT_PREVIEW_TEST_MODEL"]
+    fn paced_keyboard_preview_yields_to_the_unchanged_final() {
+        use super::{Engine, INFERENCE_GATE};
+        use crate::background_chunking::CaptureBuffer;
+        use crate::ime_preview::Preview;
+        use std::path::PathBuf;
+        use std::sync::{mpsc, Arc, Mutex};
+        use std::thread;
+        use std::time::Duration;
+
+        let model = PathBuf::from(std::env::var_os("OSTT_PREVIEW_TEST_MODEL").unwrap());
+        let mut engine = Engine::load(
+            &model, Some("en".to_owned()), &[], false, 4,
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures"), None,
+        ).unwrap();
+        let fixture = include_bytes!("../app/src/main/assets/bench.wav");
+        let pcm_start = fixture.windows(4).position(|bytes| bytes == b"data").unwrap() + 8;
+        let audio: Vec<_> = fixture[pcm_start..].chunks_exact(2)
+            .map(|pair| i16::from_le_bytes([pair[0], pair[1]]) as f32 / 32_768.0)
+            .collect();
+        let baseline = engine.transcribe(audio.clone()).unwrap();
+        assert!(!baseline.is_empty());
+
+        let capture = Arc::new(Mutex::new(CaptureBuffer::default()));
+        let preview = Arc::new(Preview::default());
+        let config = engine.keyboard_preview_model().unwrap();
+        let (updates, received) = mpsc::channel();
+        let worker_capture = capture.clone();
+        let worker_preview = preview.clone();
+        let worker = thread::spawn(move || {
+            worker_preview.run(&worker_capture, config, |_, text| {
+                if !text.is_empty() {
+                    let _ = updates.send(text.to_owned());
+                }
+            })
+        });
+        for (index, chunk) in audio[..51_200].chunks(3200).enumerate() {
+            let mut capture = capture.lock().unwrap();
+            capture.push(chunk);
+            if index == 2 {
+                preview.note_speech(capture.total_samples());
+            }
+            drop(capture);
+            thread::sleep(Duration::from_millis(200));
+        }
+        let shown = received.recv_timeout(Duration::from_secs(8)).expect("native preview produced no text");
+        assert!(shown.split_whitespace().count() >= 3);
+
+        // Once the bounded preview finishes or is revoked, final transcription
+        // acquires admission cleanly and matches the final-only baseline.
+        let permit = INFERENCE_GATE.acquire(true);
+        capture.lock().unwrap().push(&audio[51_200..]);
+        let retained = capture.lock().unwrap().take_tail();
+        assert_eq!(retained, audio);
+        let final_text = engine.transcribe(retained).unwrap();
+        drop(permit);
+        assert!(worker.join().unwrap());
+        assert!(received.try_recv().is_err(), "bounded preview should emit at most one update");
+        assert_eq!(final_text, baseline);
+    }
+
+    #[test]
+    fn transcripts_are_clean_unless_exact_words_are_wanted() {
+        use transcribe_cpp::TranscriptStyle::{Clean, Default, Verbatim};
+        assert!(matches!(super::transcript_style(true, false), Clean));
+        assert!(matches!(super::transcript_style(true, true), Verbatim));
+        assert!(matches!(super::transcript_style(false, false), Default));
+        assert!(matches!(super::transcript_style(false, true), Default));
+    }
+
+    #[test]
+    fn only_a_stable_selected_model_can_reuse_weights() {
+        use super::ModelSource;
+        use crate::granite_acoustic::ModelFile;
+        use std::{fs, time::SystemTime};
+
+        let dir = std::env::temp_dir().join(format!(
+            "speech-reload-{}-{}",
+            std::process::id(),
+            SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("selected.gguf");
+        let alias = dir.join("other.gguf");
+        fs::write(&path, b"old").unwrap();
+        fs::hard_link(&path, &alias).unwrap();
+        let file = ModelFile::snapshot(&path);
+        let source = ModelSource::after_load(&path, file.as_ref());
+        let admitted = file.as_ref().unwrap().identity.request_key();
+        assert!(source.accepts_identity(Some(&admitted)));
+        assert!(!source.accepts_identity(None));
+        assert!(source.matches(&path, ModelFile::snapshot(&path).as_ref()));
+        assert!(!source.matches(&alias, ModelFile::snapshot(&alias).as_ref()));
+        assert!(!source.matches(&path, None));
+        assert!(!ModelSource::after_load(&path, None).matches(&path, file.as_ref()));
+
+        // Atomic replacement, even with the same length and an open old handle.
+        let staged = dir.join("staged.gguf");
+        fs::write(&staged, b"new").unwrap();
+        fs::rename(staged, &path).unwrap();
+        let replaced = ModelFile::snapshot(&path);
+        let replacement = ModelSource::after_load(&path, replaced.as_ref());
+        assert!(!replacement.accepts_identity(Some(&admitted)));
+        assert!(!source.matches(&path, replaced.as_ref()));
+        assert!(!source.matches(&path, file.as_ref()));
+        let raced = ModelSource::after_load(&path, file.as_ref());
+        assert!(!raced.matches(&path, replaced.as_ref()));
+
+        // In-place edits change the metadata even if the inode is unchanged.
+        let source = ModelSource::after_load(&path, replaced.as_ref());
+        fs::write(&path, b"edit").unwrap();
+        assert!(!source.matches(&path, ModelFile::snapshot(&path).as_ref()));
+        fs::remove_dir_all(dir).unwrap();
+        assert!(!source.matches(&path, replaced.as_ref()));
+    }
+
+    #[test]
+    fn translation_contract_matches_whisper_canary_parakeet_and_granite() {
+        let targets = |list: &[&str]| list.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
+        // Whisper multilingual: implicit English target (empty list) keeps target_language None.
+        assert_eq!(resolve_translation(false, true, true, &[]), (Task::Translate, None));
+        assert_eq!(effective_run_language(false, Task::Translate, None, Some("de")), Some("de".into()));
+        // Parakeet / Whisper .en: unsupported translate falls back to Transcribe with no target.
+        assert_eq!(resolve_translation(false, true, false, &[]), (Task::Transcribe, None));
+        // Canary v2: explicit target set containing "en" sends target_language = "en" and keeps source hint.
+        let canary_targets = targets(&["en", "de", "fr", "es"]);
+        assert_eq!(resolve_translation(false, true, true, &canary_targets), (Task::Translate, Some("en".into())));
+        assert_eq!(effective_run_language(false, Task::Translate, None, Some("de")), Some("de".into()));
+        assert_eq!(effective_run_language(false, Task::Translate, None, Some("en")), Some("en".into()));
+        // Granite 4.1 2B: always passes target_language = "en" on Translate and omits source hint.
+        assert_eq!(resolve_translation(true, true, true, &[]), (Task::Translate, Some("en".into())));
+        assert_eq!(resolve_translation(true, true, true, &canary_targets), (Task::Translate, Some("en".into())));
+        assert_eq!(effective_run_language(true, Task::Translate, Some("de"), Some("en")), None);
+        assert_eq!(effective_run_language(true, Task::Transcribe, None, Some("de")), Some("de".into()));
+        // Any model advertising targets that exclude English falls back safely to Transcribe.
+        let non_en = targets(&["de", "fr"]);
+        assert_eq!(resolve_translation(true, true, true, &non_en), (Task::Transcribe, None));
+        assert_eq!(resolve_translation(false, false, true, &canary_targets), (Task::Transcribe, None));
+    }
 
     #[test]
     fn automatic_inference_balances_latency_and_battery() {
@@ -1059,6 +1705,9 @@ mod tests {
     #[test]
     fn final_text_removes_fillers_only_from_known_english_output() {
         let job = |english_output| TranscriptionJob {
+            requested_language: None,
+            format: Default::default(),
+            style: Default::default(),
             run_ext: None,
             vocabulary: Vec::new(),
             preferred_terms: None,
@@ -1071,8 +1720,13 @@ mod tests {
             prepared_text: String::new(),
             window_joins: Vec::new(),
             joins: Vec::new(),
+            window_edits: Vec::new(),
+            acoustic_edits: Vec::new(),
         };
         assert_eq!(job(true).finish(), "I think so");
         assert_eq!(job(false).finish(), "I uh think so");
+        let mut exact = job(true);
+        exact.format.exact_words = true;
+        assert_eq!(exact.finish(), "I uh think so");
     }
 }

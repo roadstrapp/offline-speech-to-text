@@ -21,43 +21,64 @@
   "screens": [
     {
       "id": "home-ready",
-      "purpose": "Home, ready — Launch with a usable installed model",
-      "navigation": "Launch with a usable installed model",
-      "state": "Microphone access granted and Granite Speech 5 selected after installation.",
-      "expected": "The model row names Granite Speech 5 and the voice-input and keyboard actions are available.",
+      "purpose": "Start a private dictation.",
+      "navigation": "Launch after setup.",
+      "state": "Granite Speech 5 and Auto appear above Voice keyboard, Transcribe a file and Live subtitles.",
+      "expected": "Home offers the microphone, file transcription and subtitle actions.",
       "capture_role": "Hero candidate",
       "sources": [
-        "app/src/main/java/dev/notune/transcribe/MainActivity.java"
+        "app/src/main/java/dev/notune/transcribe/MainActivity.java",
+        "app/src/main/java/dev/notune/transcribe/HomeSetup.java"
       ]
     },
     {
       "id": "home-setup-needed",
-      "purpose": "Home, setup needed — Launch with the model inventory empty",
-      "navigation": "Launch with the model inventory empty",
-      "state": "Honest setup prompt and model entry",
-      "expected": "Honest setup prompt and model entry",
+      "purpose": "Choose a first speech model.",
+      "navigation": "Launch without an installed model.",
+      "state": "Compatible phone with English selected.",
+      "expected": "Granite Speech 5 is suggested. Download requires a tap.",
       "capture_role": "Support",
       "sources": [
-        "app/src/main/java/dev/notune/transcribe/MainActivity.java"
+        "app/src/main/java/dev/notune/transcribe/MainActivity.java",
+        "app/src/main/java/dev/notune/transcribe/HomeSetup.java"
       ]
     },
     {
       "id": "settings",
-      "purpose": "Settings — Bottom Settings tab",
+      "purpose": "Choose a group of settings.",
       "navigation": "Bottom Settings tab",
-      "state": "Navigation to individual settings pages",
-      "expected": "Navigation to individual settings pages",
+      "state": "Dictation controls appear above Appearance, Diagnostics, Advanced and About OSTT.",
+      "expected": "Open Diagnostics from the Settings tab.",
       "capture_role": "Support",
       "sources": [
-        "app/src/main/java/dev/notune/transcribe/MainActivity.java"
+        "app/src/main/java/dev/notune/transcribe/MainActivity.java",
+        "app/src/main/res/layout/activity_main.xml",
+        "app/src/main/res/values/strings.xml",
+        "app/src/main/res/values/strings_home_navigation.xml",
+        "app/src/main/res/values/diagnostics.xml"
+      ]
+    },
+    {
+      "id": "cleanup-preview",
+      "purpose": "Compare an original English transcript with a local AI cleanup suggestion.",
+      "navigation": "Settings → Advanced → AI cleanup preview",
+      "state": "The first use offers a separate download. The original stays editable beside the suggestion.",
+      "expected": "People can cancel the download, retry it or remove the installed files. Copy suggestion is available after cleanup.",
+      "capture_role": "Omitted from public gallery because the transcript screen is intentionally protected against screenshot capture.",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/CleanupPreviewActivity.java",
+        "app/src/main/res/layout/activity_cleanup_preview.xml",
+        "app/src/main/java/dev/notune/transcribe/CleanupPack.java",
+        "app/src/main/java/dev/notune/transcribe/ModelDownloadDialog.java",
+        "app/src/main/java/dev/notune/transcribe/CleanupPreviewModel.java"
       ]
     },
     {
       "id": "keyboard-settings",
       "purpose": "Keyboard settings — Settings → Keyboard",
       "navigation": "Settings → Keyboard",
-      "state": "Enable/select keyboard and recovery entries",
-      "expected": "Enable/select keyboard and recovery entries",
+      "state": "Enable/select keyboard, Live dictation preview off by default, and recovery entries",
+      "expected": "Enable/select keyboard, off-by-default Live dictation preview switch for Nemotron Unified, and recovery entries",
       "capture_role": "Support",
       "sources": [
         "app/src/main/java/dev/notune/transcribe/MainActivity.java"
@@ -109,25 +130,37 @@
       ]
     },
     {
-      "id": "privacy",
-      "purpose": "Privacy — Settings → Privacy",
-      "navigation": "Settings → Privacy",
-      "state": "Current privacy options and explanations",
-      "expected": "Current privacy options and explanations",
+      "id": "diagnostics",
+      "purpose": "Manage local logs and export a troubleshooting report.",
+      "navigation": "Settings → Diagnostics",
+      "state": "Log activity and Transcript text are off. Export report and Clear logs appear below them.",
+      "expected": "Choose Export report to review the available contents.",
       "capture_role": "Support",
       "sources": [
-        "app/src/main/java/dev/notune/transcribe/MainActivity.java"
+        "app/src/main/java/dev/notune/transcribe/MainActivity.java",
+        "app/src/main/res/layout/activity_main.xml",
+        "app/src/main/res/values/strings.xml",
+        "app/src/main/res/values/strings_home_navigation.xml",
+        "app/src/main/res/values/diagnostics.xml",
+        "app/src/main/java/dev/notune/transcribe/DiagnosticLog.java",
+        "app/src/main/java/dev/notune/transcribe/DiagnosticReport.java",
+        "app/src/main/java/dev/notune/transcribe/TranscriptDiagnostics.java",
+        "app/src/main/res/layout/dialog_diagnostic_export.xml"
       ]
     },
     {
       "id": "advanced",
       "purpose": "Advanced — Settings → Advanced",
       "navigation": "Settings → Advanced",
-      "state": "Diagnostic and benchmark controls with measured values identified",
-      "expected": "Diagnostic and benchmark controls with measured values identified",
+      "state": "Testing controls are available.",
+      "expected": "Open the available tests and return to Settings.",
       "capture_role": "Support",
       "sources": [
-        "app/src/main/java/dev/notune/transcribe/MainActivity.java"
+        "app/src/main/java/dev/notune/transcribe/MainActivity.java",
+        "app/src/main/res/layout/activity_main.xml",
+        "app/src/main/res/values/strings.xml",
+        "app/src/main/res/values/strings_home_navigation.xml",
+        "app/src/main/res/values/diagnostics.xml"
       ]
     },
     {
@@ -212,46 +245,59 @@
     },
     {
       "id": "installed-models",
-      "purpose": "Installed models — Home → Models",
-      "navigation": "Home → Models",
-      "state": "Granite Speech 5 is active and Parakeet v3 is also installed.",
-      "expected": "Both models appear in Installed and the active model is marked In use.",
+      "purpose": "Check installed models and alternatives.",
+      "navigation": "Open Models.",
+      "state": "Granite Speech 5 is active and Parakeet v3 Q8 is installed. Cohere Transcribe 2 Nano supports 14 languages, skips filler words and takes 528 MB to download.",
+      "expected": "Choose Parakeet TDT 0.6B v2 for English or compare the available speech models.",
       "capture_role": "Hero candidate",
       "sources": [
-        "app/src/main/java/dev/notune/transcribe/ModelsActivity.java"
+        "app/src/main/java/dev/notune/transcribe/ModelsActivity.java",
+        "app/src/main/java/dev/notune/transcribe/ModelsUi.java",
+        "app/src/main/java/dev/notune/transcribe/ModelGuidance.java",
+        "app/src/main/java/dev/notune/transcribe/ModelCatalog.java",
+        "app/src/main/java/dev/notune/transcribe/ModelGuidanceText.java",
+        "app/src/main/java/dev/notune/transcribe/ModelPresentation.java"
       ]
     },
     {
       "id": "browse-models",
-      "purpose": "Browse models — Models → Browse",
-      "navigation": "Models → Browse",
-      "state": "Current curated choices and language/size information",
-      "expected": "Current curated choices and language/size information",
+      "purpose": "Browse model families.",
+      "navigation": "Models → All families and versions",
+      "state": "A family index with download choices.",
+      "expected": "The family list includes Rumble and Cohere alongside Granite, Parakeet, Whisper and Canary.",
       "capture_role": "Support",
       "sources": [
-        "app/src/main/java/dev/notune/transcribe/ModelsActivity.java"
+        "app/src/main/java/dev/notune/transcribe/ModelsActivity.java",
+        "app/src/main/java/dev/notune/transcribe/ModelsUi.java",
+        "app/src/main/java/dev/notune/transcribe/ModelGuidance.java"
       ]
     },
     {
       "id": "model-details",
       "purpose": "Model details — Open a model details entry",
       "navigation": "Open a model details entry",
-      "state": "Actual size, family and download/import information",
-      "expected": "Actual size, family and download/import information",
+      "state": "Parakeet TDT 0.6B v2 selected.",
+      "expected": "The details show English support and the download or installation controls.",
       "capture_role": "Support",
       "sources": [
-        "app/src/main/java/dev/notune/transcribe/ModelsActivity.java"
+        "app/src/main/java/dev/notune/transcribe/ModelsActivity.java",
+        "app/src/main/java/dev/notune/transcribe/ModelsUi.java",
+        "app/src/main/java/dev/notune/transcribe/ModelCatalog.java",
+        "app/src/main/java/dev/notune/transcribe/ModelGuidance.java",
+        "app/src/main/java/dev/notune/transcribe/ModelGuidanceText.java",
+        "app/src/main/java/dev/notune/transcribe/ModelPresentation.java"
       ]
     },
     {
       "id": "download-import-active",
       "purpose": "Show progress and cancellation during a model download or import.",
       "navigation": "Choose a model to download or import a local model file.",
-      "state": "Actual progress, cancellation and leave guard",
-      "expected": "Actual progress, cancellation and leave guard",
-      "capture_role": "Support; requires separate transfer authorization",
+      "state": "Actual model download progress and cancellation; transfer can continue outside the screen.",
+      "expected": "Reopening Speech models shows current progress. A foreground notification offers cancellation.",
+      "capture_role": "Support; download progress is transient, omit if no stable captured transfer.",
       "sources": [
-        "app/src/main/java/dev/notune/transcribe/ModelsActivity.java"
+        "app/src/main/java/dev/notune/transcribe/ModelsActivity.java",
+        "app/src/main/java/dev/notune/transcribe/ModelDownloadService.java"
       ]
     },
     {
@@ -269,8 +315,8 @@
       "id": "dictionary-words",
       "purpose": "Add preferred spellings for names and phrases.",
       "navigation": "Open Dictionary and select Preferred words.",
-      "state": "Two fictional preferred phrases have been saved automatically.",
-      "expected": "The list shows both phrases, with Clear and no separate Save button.",
+      "state": "The Preferred words tab lists North Ridge and Copper Fern.",
+      "expected": "Both terms appear as editable rows.",
       "capture_role": "Hero candidate",
       "sources": [
         "app/src/main/java/dev/notune/transcribe/CustomTermsActivity.java"
@@ -280,7 +326,7 @@
       "id": "personal-corrections",
       "purpose": "Group misheard phrases by the spelling they should become.",
       "navigation": "Open Dictionary and select Corrections.",
-      "state": "Exact corrections are enabled and two replacement groups are saved.",
+      "state": "Corrections shows three heard forms for Cobalt Field and a rule that changes ipf to IPF.",
       "expected": "The list shows each replacement and its number of heard forms.",
       "capture_role": "Support",
       "sources": [
@@ -351,6 +397,223 @@
       "capture_role": "Document the handoff; payments require separate authorization",
       "sources": [
         "app/src/main/java/dev/notune/transcribe/MainActivity.java"
+      ]
+    },
+    {
+      "id": "home-result",
+      "capture_role": "Support",
+      "purpose": "Copy a dictation from Home.",
+      "navigation": "Tap the Home microphone, dictate and stop.",
+      "state": "A transcription is ready.",
+      "expected": "Copy sends the selected result to the clipboard. Done dismisses it.",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/MainActivity.java",
+        "app/src/main/java/dev/notune/transcribe/HomeSetup.java"
+      ]
+    },
+    {
+      "id": "compare-models",
+      "capture_role": "Support",
+      "purpose": "Compare two speech models.",
+      "navigation": "Models → Compare",
+      "state": "Granite Speech 5 and Parakeet TDT v2 appear side by side. The table shows English only for v2 and distinguishes audio checks from word boosts.",
+      "expected": "The comparison shows languages and dictionary support for both models.",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/ModelsActivity.java",
+        "app/src/main/java/dev/notune/transcribe/ModelsUi.java",
+        "app/src/main/java/dev/notune/transcribe/ModelGuidance.java",
+        "app/src/main/java/dev/notune/transcribe/ModelCatalog.java",
+        "app/src/main/java/dev/notune/transcribe/ModelGuidanceText.java",
+        "app/src/main/java/dev/notune/transcribe/ModelPresentation.java"
+      ]
+    },
+    {
+      "id": "compare-chooser",
+      "capture_role": "Support",
+      "purpose": "Choose a comparison column.",
+      "navigation": "Tap either column heading.",
+      "state": "One model picker is open.",
+      "expected": "Shows available versions except the model in the opposite column.",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/ModelsActivity.java",
+        "app/src/main/java/dev/notune/transcribe/ModelsUi.java",
+        "app/src/main/java/dev/notune/transcribe/ModelGuidance.java",
+        "app/src/main/java/dev/notune/transcribe/ModelCatalog.java",
+        "app/src/main/java/dev/notune/transcribe/ModelGuidanceText.java",
+        "app/src/main/java/dev/notune/transcribe/ModelPresentation.java"
+      ]
+    },
+    {
+      "id": "model-versions",
+      "capture_role": "Support",
+      "purpose": "Choose a version within a family.",
+      "navigation": "Select a family under Models.",
+      "state": "Parakeet versions available.",
+      "expected": "The Parakeet choices include TDT 0.6B v2 for English.",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/ModelsActivity.java",
+        "app/src/main/java/dev/notune/transcribe/ModelsUi.java",
+        "app/src/main/java/dev/notune/transcribe/ModelGuidance.java",
+        "app/src/main/java/dev/notune/transcribe/ModelCatalog.java",
+        "app/src/main/java/dev/notune/transcribe/ModelGuidanceText.java",
+        "app/src/main/java/dev/notune/transcribe/ModelPresentation.java"
+      ]
+    },
+    {
+      "id": "model-preferences",
+      "capture_role": "Support",
+      "purpose": "Change model preferences.",
+      "navigation": "Settings → Advanced → Model preferences",
+      "state": "A model is installed.",
+      "expected": "Translation, CPU and advanced model options remain reachable.",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/ModelsActivity.java",
+        "app/src/main/java/dev/notune/transcribe/ModelsUi.java",
+        "app/src/main/java/dev/notune/transcribe/ModelGuidance.java"
+      ]
+    },
+    {
+      "id": "model-language",
+      "capture_role": "Support",
+      "purpose": "Select spoken languages.",
+      "navigation": "Settings → Languages",
+      "state": "Automatic detection or a saved list.",
+      "expected": "The list describes the limits of each compatible model.",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/ModelsActivity.java",
+        "app/src/main/java/dev/notune/transcribe/ModelsUi.java",
+        "app/src/main/java/dev/notune/transcribe/ModelGuidance.java"
+      ]
+    },
+    {
+      "id": "transfer-recovery",
+      "capture_role": "Support",
+      "purpose": "Resume or cancel an interrupted download.",
+      "navigation": "Reopen Models after an interrupted transfer.",
+      "state": "Partial model present.",
+      "expected": "Current version remains usable while a new model is pending.",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/ModelsActivity.java",
+        "app/src/main/java/dev/notune/transcribe/ModelsUi.java",
+        "app/src/main/java/dev/notune/transcribe/ModelGuidance.java"
+      ]
+    },
+    {
+      "id": "word-editor",
+      "capture_role": "Support",
+      "purpose": "Edit a saved phrase.",
+      "navigation": "Select a row in Dictionary.",
+      "state": "One preferred phrase selected.",
+      "expected": "Edit or delete the selected phrase.",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/CustomTermsActivity.java"
+      ]
+    },
+    {
+      "id": "voice-input",
+      "capture_role": "Support",
+      "purpose": "Manage voice input.",
+      "navigation": "Settings → Voice input",
+      "state": "Microphone access may be missing.",
+      "expected": "Android voice input setup and permission actions are reachable.",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/MainActivity.java",
+        "app/src/main/java/dev/notune/transcribe/HomeSetup.java"
+      ]
+    },
+    {
+      "id": "diagnostics-info",
+      "purpose": "Review the contents of the activity log.",
+      "navigation": "Settings → Diagnostics → What gets logged?",
+      "state": "The app explains local storage and limits.",
+      "expected": "Activity logs exclude speech, audio and dictionary entries.",
+      "capture_role": "Support",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/MainActivity.java",
+        "app/src/main/res/layout/activity_main.xml",
+        "app/src/main/res/values/strings.xml",
+        "app/src/main/res/values/strings_home_navigation.xml",
+        "app/src/main/res/values/diagnostics.xml",
+        "app/src/main/java/dev/notune/transcribe/DiagnosticLog.java",
+        "app/src/main/java/dev/notune/transcribe/DiagnosticReport.java",
+        "app/src/main/java/dev/notune/transcribe/TranscriptDiagnostics.java",
+        "app/src/main/res/layout/dialog_diagnostic_export.xml"
+      ]
+    },
+    {
+      "id": "diagnostics-performance",
+      "purpose": "Choose how long to record performance details.",
+      "navigation": "Settings → Diagnostics → Performance details",
+      "state": "Logging may affect speed and battery life.",
+      "expected": "Select one hour, 24 hours or until switched off.",
+      "capture_role": "Support",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/MainActivity.java",
+        "app/src/main/res/layout/activity_main.xml",
+        "app/src/main/res/values/strings.xml",
+        "app/src/main/res/values/strings_home_navigation.xml",
+        "app/src/main/res/values/diagnostics.xml",
+        "app/src/main/java/dev/notune/transcribe/DiagnosticLog.java",
+        "app/src/main/java/dev/notune/transcribe/DiagnosticReport.java",
+        "app/src/main/java/dev/notune/transcribe/TranscriptDiagnostics.java",
+        "app/src/main/res/layout/dialog_diagnostic_export.xml"
+      ]
+    },
+    {
+      "id": "diagnostics-consent",
+      "purpose": "Review the warning before capturing private speech.",
+      "navigation": "Settings → Diagnostics → Transcript text",
+      "state": "A confirmation explains which text will be stored.",
+      "expected": "After confirmation a visible banner links to the stop control.",
+      "capture_role": "Support",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/MainActivity.java",
+        "app/src/main/res/layout/activity_main.xml",
+        "app/src/main/res/values/strings.xml",
+        "app/src/main/res/values/strings_home_navigation.xml",
+        "app/src/main/res/values/diagnostics.xml",
+        "app/src/main/java/dev/notune/transcribe/DiagnosticLog.java",
+        "app/src/main/java/dev/notune/transcribe/DiagnosticReport.java",
+        "app/src/main/java/dev/notune/transcribe/TranscriptDiagnostics.java",
+        "app/src/main/res/layout/dialog_diagnostic_export.xml"
+      ]
+    },
+    {
+      "id": "diagnostics-export",
+      "purpose": "Choose what goes into a diagnostic report.",
+      "navigation": "Settings → Diagnostics → Export report",
+      "state": "The switch to include transcript text starts off for each report.",
+      "expected": "Audio stays out of the report. Including transcript text requires a separate choice.",
+      "capture_role": "Support",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/MainActivity.java",
+        "app/src/main/res/layout/activity_main.xml",
+        "app/src/main/res/values/strings.xml",
+        "app/src/main/res/values/strings_home_navigation.xml",
+        "app/src/main/res/values/diagnostics.xml",
+        "app/src/main/java/dev/notune/transcribe/DiagnosticLog.java",
+        "app/src/main/java/dev/notune/transcribe/DiagnosticReport.java",
+        "app/src/main/java/dev/notune/transcribe/TranscriptDiagnostics.java",
+        "app/src/main/res/layout/dialog_diagnostic_export.xml"
+      ]
+    },
+    {
+      "id": "diagnostics-clear",
+      "purpose": "Review which logs and saved text will be removed.",
+      "navigation": "Settings → Diagnostics → Clear logs",
+      "state": "A confirmation appears before deletion.",
+      "expected": "Clearing stops text capture and preserves any files already exported.",
+      "capture_role": "Support",
+      "sources": [
+        "app/src/main/java/dev/notune/transcribe/MainActivity.java",
+        "app/src/main/res/layout/activity_main.xml",
+        "app/src/main/res/values/strings.xml",
+        "app/src/main/res/values/strings_home_navigation.xml",
+        "app/src/main/res/values/diagnostics.xml",
+        "app/src/main/java/dev/notune/transcribe/DiagnosticLog.java",
+        "app/src/main/java/dev/notune/transcribe/DiagnosticReport.java",
+        "app/src/main/java/dev/notune/transcribe/TranscriptDiagnostics.java",
+        "app/src/main/res/layout/dialog_diagnostic_export.xml"
       ]
     }
   ]

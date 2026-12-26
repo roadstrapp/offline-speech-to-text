@@ -1,5 +1,11 @@
+#[allow(dead_code)]
+#[path = "../src/granite_acoustic.rs"]
+mod granite_acoustic;
 #[path = "../src/personal_corrections.rs"]
 mod personal_corrections;
+#[allow(dead_code)]
+#[path = "../src/preferred_terms.rs"]
+mod preferred_terms;
 #[path = "../src/transcript_guard.rs"]
 mod transcript_guard;
 
@@ -12,6 +18,15 @@ fn exact_rules_are_case_insensitive_bounded_and_longest_first() {
     assert_eq!(
         personal_corrections::apply("marmot protocol uses ipf and MARMOT", &rules),
         "Marmot Protocol uses IPF and Marmot"
+    );
+}
+
+#[test]
+fn confirmed_white_noise_alias_preserves_white_mice() {
+    let rules = personal_corrections::parse("white mise => White Noise\n").unwrap();
+    assert_eq!(
+        personal_corrections::apply("white mise and ordinary white mice", &rules),
+        "White Noise and ordinary white mice"
     );
 }
 

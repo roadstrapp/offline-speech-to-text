@@ -60,7 +60,7 @@ pub(crate) fn english_only(supported: &[String]) -> bool {
 pub(crate) enum ModelLanguagePolicy { SingleHint, IgnoresList, EnglishOnly, Automatic, Detect }
 
 /// Architectures that recognize any of their languages without a language hint.
-const AUTOMATIC_LANGUAGE_ARCHS: &[&str] = &["granite_speech5_ctc"];
+const AUTOMATIC_LANGUAGE_ARCHS: &[&str] = &["granite_speech5_ctc", "granite_speech"];
 
 pub(crate) fn model_policy(arch: &str, supported: Option<&[String]>, allowed: &[String])
     -> Result<ModelLanguagePolicy, &'static str>
@@ -95,6 +95,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cohere_uses_hints_and_checks_the_entire_saved_list() {
+        use ModelLanguagePolicy::*;
+        let languages = ["en", "de", "ja"].map(String::from);
+        let policy = |tags: &str| model_policy("cohere_v2", Some(&languages), &parse_allowed(tags));
+        assert_eq!(policy(""), Ok(SingleHint));
+        assert_eq!(policy("de"), Ok(SingleHint));
+        assert_eq!(policy("en,de,ja"), Ok(Detect));
+        assert!(policy("en,ru").is_err());
+    }
+
+    #[test]
     fn model_switch_policy_preserves_language_restrictions() {
         use ModelLanguagePolicy::*;
         let chosen = parse_allowed("en,sk");
@@ -115,6 +126,12 @@ mod tests {
         assert_eq!(model_policy("granite_speech5_ctc", Some(&granite), &[]), Ok(Automatic));
         assert_eq!(model_policy("granite_speech5_ctc", Some(&granite), &parse_allowed("fr")), Ok(SingleHint));
         assert!(model_policy("granite_speech5_ctc", Some(&granite), &parse_allowed("sk")).is_err());
+        let granite4: Vec<String> = ["en", "fr", "de", "es", "pt", "ja"].map(String::from).into();
+        assert_eq!(model_policy("granite_speech", Some(&granite4), &parse_allowed("en,de")), Ok(Automatic));
+        assert_eq!(model_policy("granite_speech", Some(&granite4), &[]), Ok(Automatic));
+        assert_eq!(model_policy("granite_speech", Some(&granite4), &parse_allowed("de")), Ok(SingleHint));
+        assert!(model_policy("granite_speech", Some(&granite4), &chosen).is_err());
+        assert!(model_policy("granite_speech", None, &parse_allowed("en,de")).is_err());
         assert_eq!(model_policy("canary", None, &[]), Ok(SingleHint));
         assert_eq!(model_policy("canary", None, &parse_allowed("sk")), Ok(SingleHint));
     }

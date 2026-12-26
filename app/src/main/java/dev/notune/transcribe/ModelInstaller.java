@@ -31,7 +31,8 @@ final class ModelInstaller {
         checkCancelled(cancelled);
         if (!staged.isFile()) throw new IOException("staged model is missing");
         if (descriptor == null || !descriptor.isVerifiedDownload()
-                || !isSafeModelName(descriptor.fileName)) {
+                || !(isSafeModelName(descriptor.fileName)
+                    || descriptor.auxiliary && isSafeArchiveName(descriptor.fileName))) {
             throw new IOException("verified model descriptor is invalid");
         }
         if (staged.length() != descriptor.byteSize
@@ -78,8 +79,17 @@ final class ModelInstaller {
     }
 
     static boolean isSafeModelName(String name) {
+        return isSafeName(name, ".gguf");
+    }
+
+    /** Auxiliary downloads may be one pinned zip archive, such as the AI cleanup pack. */
+    static boolean isSafeArchiveName(String name) {
+        return isSafeName(name, ".zip");
+    }
+
+    private static boolean isSafeName(String name, String extension) {
         return name != null && name.length() <= 200 && name.equals(name.trim())
-                && name.toLowerCase(Locale.ROOT).endsWith(".gguf")
+                && name.toLowerCase(Locale.ROOT).endsWith(extension)
                 && new File(name).getName().equals(name)
                 && name.indexOf('\0') < 0;
     }

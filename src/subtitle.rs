@@ -104,6 +104,17 @@ struct LiveSubtitleState {
 
 static LIVE_STATE: Lazy<Mutex<Option<LiveSubtitleState>>> = Lazy::new(|| Mutex::new(None));
 
+/// Live subtitle decoding obtains the global engine for each window. Keep
+/// it published until the subtitle session has ended.
+pub(crate) fn with_inactive_subtitles(action: impl FnOnce() -> bool) -> Option<bool> {
+    let state = LIVE_STATE.try_lock().ok()?;
+    if state.is_some() {
+        return None;
+    }
+    Some(action())
+}
+
+
 #[no_mangle]
 pub unsafe extern "system" fn Java_dev_notune_transcribe_LiveSubtitleService_initNative(
     env: JNIEnv,

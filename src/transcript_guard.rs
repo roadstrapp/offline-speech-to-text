@@ -4,10 +4,23 @@ use std::ops::Range;
 
 pub(crate) struct ProtectedText {
     ranges: Vec<Range<usize>>,
+    // Only populated when matching Granite initialisms. A rule may
+    // replace a whole dotted token, never just one of its letters.
+    initials: Vec<Range<usize>>,
 }
 
 impl ProtectedText {
     pub(crate) fn new(text: &str, explicit: &[Range<usize>]) -> Self {
+        Self::scan(text, explicit, true)
+    }
+
+    /// Admit only whole dotted initials for Granite and its exact rules.
+    /// Quotes, code, addresses and earlier writes remain off limits.
+    pub(crate) fn for_initials(text: &str, explicit: &[Range<usize>]) -> Self {
+        Self::scan(text, explicit, false)
+    }
+
+    fn scan(text: &str, explicit: &[Range<usize>], protect_dotted: bool) -> Self {
         let mut ranges = explicit.to_vec();
         let mut quote: Option<(char, usize)> = None;
         let mut previous = None;
@@ -39,10 +52,18 @@ impl ProtectedText {
         if let Some((_, start)) = quote {
             ranges.push(start..text.len());
         }
+        let mut initials = Vec::new();
         let mut offset = 0;
         for token in text.split_inclusive(char::is_whitespace) {
             if protected_token(token) {
-                ranges.push(offset..offset + token.len());
+                let body = token.trim_start_matches(['(', '[', '{']);
+                let core = initials_core(body.trim_end());
+                if !protect_dotted && core.contains('.') && is_letter_sequence(core) {
+                    let start = offset + token.len() - body.len();
+                    initials.push(start..start + core.len());
+                } else {
+                    ranges.push(offset..offset + token.len());
+                }
             }
             offset += token.len();
         }
@@ -55,10 +76,18 @@ impl ProtectedText {
                 merged.push(range);
             }
         }
-        Self { ranges: merged }
+        Self { ranges: merged, initials }
     }
 
     pub(crate) fn allows(&self, start: usize, end: usize) -> bool {
+        if !self.initials.is_empty() {
+            for at in [start, end] {
+                let index = self.initials.partition_point(|range| range.end <= at);
+                if self.initials.get(index).is_some_and(|range| range.start < at) {
+                    return false;
+                }
+            }
+        }
         let index = self.ranges.partition_point(|range| range.end <= start);
         self.ranges
             .get(index)
@@ -102,6 +131,18 @@ pub(crate) fn match_folded(text: &str, start: usize, folded: &str) -> Option<usi
         }
     }
     None
+}
+
+pub(crate) fn initials_core(token: &str) -> &str {
+    let token = token.trim_end_matches([')', ']', '}', ',', ';', ':', '?', '!']);
+    token.strip_suffix('.').unwrap_or(token)
+}
+
+pub(crate) fn is_letter_sequence(core: &str) -> bool {
+    (1..=19).contains(&core.len()) && core.len() % 2 == 1
+        && core.bytes().enumerate().all(|(i, b)| {
+            if i % 2 == 0 { b.is_ascii_alphabetic() } else { b == b'.' }
+        })
 }
 
 fn protected_token(token: &str) -> bool {

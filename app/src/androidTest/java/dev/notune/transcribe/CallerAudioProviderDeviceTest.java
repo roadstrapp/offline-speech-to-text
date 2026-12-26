@@ -7,6 +7,8 @@ import android.media.AudioFormat;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 import android.speech.RecognitionListener;
+import android.speech.RecognitionSupport;
+import android.speech.RecognitionSupportCallback;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import java.io.ByteArrayOutputStream;
@@ -53,6 +55,120 @@ final class CallerAudioProviderDeviceTest {
         }
     }
 
+    /** Check the public request contract before and after a verified model install. */
+    @android.annotation.TargetApi(33)
+    static Bundle runReadiness(Instrumentation fixture, String phase) throws Exception {
+        android.content.Context context = fixture.getTargetContext();
+        if (!context.getPackageName().equals("app.offlinespeechtotext.validation")) {
+            throw new AssertionError("readiness fixture requires validation package");
+        }
+        SpeechRecognizer[] recognizer = new SpeechRecognizer[1];
+        fixture.runOnMainSync(() -> recognizer[0] = SpeechRecognizer.createSpeechRecognizer(
+                context, new ComponentName(context, VoiceRecognitionService.class)));
+        ModelDescriptor canary = ModelCatalog.findByFileName(ModelCatalog.CANARY_FLASH_FILE);
+        File files = context.getFilesDir();
+        File storedHint = new File(files, "model_language");
+        File active = new File(files, "active_model");
+        Bundle timings = new Bundle();
+        try {
+            if ("advisory".equals(phase)) {
+                if (!active.isFile()) throw new AssertionError("advisory requires the installed fixture");
+                // This phase starts in a fresh process, so the first native job
+                // reads the English preference before it loads the shared engine.
+                Files.write(storedHint.toPath(), java.util.Collections.singletonList("en"));
+                timings.putLong("cold_check_ms", verifyReadiness(fixture, recognizer[0], null, "ready:und"));
+                byte[] audio = benchmarkPcm(fixture);
+                Outcome baseline = attempt(fixture, recognizer[0], audio, false);
+                Outcome advisory = attempt(fixture, recognizer[0], audio, false, null, 0, 0, "qaa", false);
+                if (baseline.error != 0 || baseline.feederFailed || baseline.text == null
+                        || !baseline.text.toLowerCase(java.util.Locale.ROOT).contains("your country"))
+                    throw new AssertionError("saved English did not decode benchmark; error=" + baseline.error);
+                if (advisory.error != 0 || advisory.feederFailed || !baseline.text.equals(advisory.text))
+                    throw new AssertionError("advisory hint changed the provider result; error=" + advisory.error);
+                return timings;
+            }
+            if (!"missing".equals(phase) && !"installed".equals(phase))
+                throw new AssertionError("unknown readiness phase");
+            if (active.exists()) throw new AssertionError("start with a fresh validation package");
+            timings.putLong("cold_check_ms", verifyReadiness(fixture, recognizer[0], null, "setup:und"));
+            verifyReadiness(fixture, recognizer[0], "de-DE", "setup:de-DE");
+            verifyReadiness(fixture, recognizer[0], "qaa", "error:12");
+            verifyReadiness(fixture, recognizer[0], "en--US", "error:5");
+            Outcome missing = attempt(fixture, recognizer[0], new byte[320], false);
+            if (missing.error != SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE)
+                throw new AssertionError("missing model request did not reject before capture");
+
+            if ("installed".equals(phase)) {
+                File staged = new File(files, "readiness-staged.gguf");
+                try (InputStream fixtureModel = fixture.getContext().getAssets().open(canary.fileName)) {
+                    Files.copy(fixtureModel, staged.toPath());
+                }
+                ModelInstaller.installVerified(files, staged, canary);
+                Files.write(storedHint.toPath(), java.util.Collections.singletonList("de"));
+                verifyReadiness(fixture, recognizer[0], null, "ready:und");
+                verifyReadiness(fixture, recognizer[0], "und", "ready:und");
+                verifyReadiness(fixture, recognizer[0], "en-GB", "ready:en-GB");
+                verifyReadiness(fixture, recognizer[0], "ru", "error:12");
+
+                byte[] original = Files.readAllBytes(active.toPath());
+                Files.delete(active.toPath());
+                Outcome changed = attempt(fixture, recognizer[0], new byte[320], false, null, 0, 0, "en-GB", true);
+                if (changed.error != SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE)
+                    throw new AssertionError("activation changed after the check but admission continued");
+                Files.write(active.toPath(), original);
+                long started = android.os.SystemClock.elapsedRealtime();
+                Outcome explicit = attempt(fixture, recognizer[0], benchmarkPcm(fixture), false,
+                        null, 0, 0, "en-GB", true);
+                timings.putLong("cold_recognition_ms", android.os.SystemClock.elapsedRealtime() - started);
+                if (explicit.error != 0 || explicit.feederFailed || explicit.text == null
+                        || !explicit.text.toLowerCase(java.util.Locale.ROOT).contains("your country"))
+                    throw new AssertionError("explicit English against German preference failed; error=" + explicit.error);
+                if (!Files.readAllLines(storedHint.toPath()).equals(java.util.Collections.singletonList("de")))
+                    throw new AssertionError("explicit request changed the configured language");
+
+                Outcome unsupported = attempt(fixture, recognizer[0], new byte[320], false,
+                        null, 0, 0, "qaa", true);
+                if (unsupported.error != SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED)
+                    throw new AssertionError("required unsupported language did not reject");
+            }
+            return timings;
+        } finally {
+            fixture.runOnMainSync(() -> recognizer[0].destroy());
+            fixture.waitForIdleSync();
+        }
+    }
+
+    @android.annotation.TargetApi(33)
+    private static long verifyReadiness(Instrumentation fixture, SpeechRecognizer recognizer,
+            String language, String expected) throws Exception {
+        CountDownLatch terminal = new CountDownLatch(1);
+        String[] result = new String[1];
+        Intent request = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
+        if (language != null) request.putExtra(RecognizerIntent.EXTRA_LANGUAGE, language);
+        long started = android.os.SystemClock.elapsedRealtime();
+        fixture.runOnMainSync(() -> recognizer.checkRecognitionSupport(
+                request, Runnable::run, new RecognitionSupportCallback() {
+                    @Override public void onSupportResult(RecognitionSupport support) {
+                        if (!support.getInstalledOnDeviceLanguages().isEmpty())
+                            result[0] = "ready:" + String.join(",", support.getInstalledOnDeviceLanguages());
+                        else if (!support.getSupportedOnDeviceLanguages().isEmpty())
+                            result[0] = "setup:" + String.join(",", support.getSupportedOnDeviceLanguages());
+                        else result[0] = "empty";
+                        terminal.countDown();
+                    }
+
+                    @Override public void onError(int error) {
+                        result[0] = "error:" + error;
+                        terminal.countDown();
+                    }
+                }));
+        if (!terminal.await(10, TimeUnit.SECONDS) || !expected.equals(result[0]))
+            throw new AssertionError("expected " + expected + ", got " + result[0]);
+        return android.os.SystemClock.elapsedRealtime() - started;
+    }
+
     private static void verifyContextFraming(Instrumentation fixture, SpeechRecognizer recognizer,
             byte[] pcm, String plainText) throws Exception {
         int second = 32_000;
@@ -83,7 +199,7 @@ final class CallerAudioProviderDeviceTest {
     /** Words sent with one request ({@code EXTRA_BIASING_STRINGS}) spell that request's
      * result and no later one. The spellings are ones no model produces by itself, and
      * the list also carries entries that must be dropped without failing the request. */
-    static void runBiasingWords(Instrumentation fixture) throws Exception {
+    static void runBiasingWords(Instrumentation fixture, boolean checkOrdinaryCase) throws Exception {
         byte[] pcm = benchmarkPcm(fixture);
         android.content.pm.ServiceInfo service = fixture.getTargetContext().getPackageManager().getServiceInfo(
                 new ComponentName(fixture.getTargetContext(), VoiceRecognitionService.class),
@@ -94,7 +210,16 @@ final class CallerAudioProviderDeviceTest {
         words.add("AmeriCANS");
         words.add("");
         words.add("<|notimestamps|>");
-        words.add("COUNtry");
+        words.add("CounTry");
+        words.add("And");
+        words.add("So");
+        words.add("Your");
+        words.add("tHe");
+        // Ordinary titlecase alphabetic entries exercise the bulk safety policy.
+        for (int index = 0; index < 300; index++) {
+            words.add("Vocab" + (char) ('a' + index / 676)
+                    + (char) ('a' + index / 26 % 26) + (char) ('a' + index % 26));
+        }
         for (int index = 0; index < 5000; index++) words.add("filler" + index);
         SpeechRecognizer[] recognizer = new SpeechRecognizer[1];
         fixture.runOnMainSync(() -> recognizer[0] = SpeechRecognizer.createSpeechRecognizer(
@@ -105,13 +230,22 @@ final class CallerAudioProviderDeviceTest {
             Outcome biased = attempt(fixture, recognizer[0], pcm, false, words);
             if (biased.error != 0 || biased.text == null)
                 throw new AssertionError("biased request error=" + biased.error);
-            if (!biased.text.contains("AmeriCANS") || !biased.text.contains("COUNtry"))
+            if (!biased.text.contains("AmeriCANS") || !biased.text.contains("CounTry"))
                 throw new AssertionError("request words did not spell the result");
             Outcome plain = attempt(fixture, recognizer[0], pcm, false);
             if (plain.error != 0 || plain.text == null)
                 throw new AssertionError("plain request error=" + plain.error);
-            if (plain.text.contains("AmeriCANS") || plain.text.contains("COUNtry"))
+            if (plain.text.contains("AmeriCANS") || plain.text.contains("CounTry"))
                 throw new AssertionError("request words outlived their request");
+            // Granite has no native vocabulary bias. Its caller cleanup must
+            // match the plain model casing for ordinary words, even in bulk.
+            if (checkOrdinaryCase) {
+                if (!plain.text.matches("(?s).*\\byour\\b.*"))
+                    throw new AssertionError("fixture must recognize an ordinary lowercase word");
+                if (biased.text.matches("(?s).*\\bYour\\b.*")
+                        || biased.text.contains("tHe"))
+                    throw new AssertionError("caller vocabulary changed ordinary word casing");
+            }
         } finally {
             fixture.runOnMainSync(() -> recognizer[0].destroy());
             fixture.waitForIdleSync();
@@ -182,6 +316,122 @@ final class CallerAudioProviderDeviceTest {
                 }
             }
         }
+    }
+
+    static void runTranscriptDiagnostics(Instrumentation fixture) throws Exception {
+        File dir = fixture.getTargetContext().getFilesDir(), lease = new File(dir, "diagnostic_troubleshooting");
+        File rules = new File(dir, PersonalCorrections.FILE_NAME), marker = new File(dir, PersonalCorrections.DISABLED_FILE_NAME);
+        File preferredFile = new File(dir, CustomTerms.FILE_NAME);
+        boolean basic = DiagnosticLog.isEnabled(dir);
+        byte[] origLease = lease.isFile() && lease.length() == 16 ? Files.readAllBytes(lease.toPath()) : null;
+        byte[] origPreferred = preferredFile.isFile() ? Files.readAllBytes(preferredFile.toPath()) : null;
+        if (!fixture.getTargetContext().getPackageName().equals("app.offlinespeechtotext.validation")
+                || rules.exists() || marker.exists() || (lease.exists() && origLease == null)
+                || (preferredFile.exists() && origPreferred == null)
+                || TranscriptDiagnostics.captureToken(dir) != null || TranscriptDiagnostics.snapshot(dir).length != 0)
+            throw new AssertionError("td_fixture");
+        byte[] pcm = benchmarkPcm(fixture);
+        String heard = "your country", written = "CedarField", preferredTerm = "QuartzHarbor";
+        Pattern phrase = Pattern.compile("\\b" + heard + "\\b", Pattern.CASE_INSENSITIVE);
+        SpeechRecognizer[] rec = new SpeechRecognizer[1];
+        boolean wrotePreferred = false;
+        try {
+            DiagnosticLog.setEnabled(dir, true); DiagnosticLog.setTroubleshootingEnabled(dir, true);
+            if (!DiagnosticLog.isTroubleshootingEnabled(dir) || TranscriptDiagnostics.captureToken(dir) != null)
+                throw new AssertionError("td_coupled");
+            long start = System.currentTimeMillis();
+            wrotePreferred = true;
+            CustomTerms.write(dir, preferredTerm);
+            fixture.runOnMainSync(() -> rec[0] = SpeechRecognizer.createSpeechRecognizer(
+                    fixture.getTargetContext(), new ComponentName(fixture.getTargetContext(), VoiceRecognitionService.class)));
+            if (!phrase.matcher(recognize(fixture, rec[0], pcm, false, 0)).find()) throw new AssertionError("td_baseline");
+            if (!TranscriptDiagnostics.awaitIdleForTest(5000) || TranscriptDiagnostics.snapshot(dir).length != 0)
+                throw new AssertionError("td_inactive_wrote");
+            PersonalCorrections.writePairs(dir, PersonalCorrections.editGroup(
+                    PersonalCorrections.read(dir).rules, null, heard, written));
+            String correctedWithoutTrace = recognize(fixture, rec[0], pcm, false, 0);
+            TranscriptDiagnostics.enable(dir);
+            if (TranscriptDiagnostics.captureToken(dir) == null) throw new AssertionError("td_enable");
+            String traced = recognize(fixture, rec[0], pcm, false, 0);
+            if (!correctedWithoutTrace.equals(traced)) throw new AssertionError("td_parity");
+            if (!TranscriptDiagnostics.awaitIdleForTest(5000)) throw new AssertionError("td_drain");
+            byte[] recorded = TranscriptDiagnostics.snapshot(dir);
+            verifyTraceLine(recorded, phrase, written, traced);
+            recognize(fixture, rec[0], new byte[] {1, 2, 3}, false, SpeechRecognizer.ERROR_AUDIO);
+            recognize(fixture, rec[0], new byte[320], false, SpeechRecognizer.ERROR_NO_MATCH);
+            if (!TranscriptDiagnostics.awaitIdleForTest(5000) || !Arrays.equals(recorded, TranscriptDiagnostics.snapshot(dir)))
+                throw new AssertionError("td_error_mutated");
+            TranscriptDiagnostics.stop(dir);
+            if (TranscriptDiagnostics.captureToken(dir) != null) throw new AssertionError("td_stop");
+            recognize(fixture, rec[0], pcm, true, 0);
+            if (!TranscriptDiagnostics.awaitIdleForTest(5000) || !Arrays.equals(recorded, TranscriptDiagnostics.snapshot(dir)))
+                throw new AssertionError("td_stop_mutated");
+            verifyOrdinaryDiagnostics(dir, start, heard, written, preferredTerm);
+            TranscriptDiagnostics.clear(dir);
+            if (TranscriptDiagnostics.snapshot(dir).length != 0) throw new AssertionError("td_clear");
+        } finally {
+            try { if (rec[0] != null) { fixture.runOnMainSync(() -> rec[0].destroy()); fixture.waitForIdleSync(); } }
+            finally { try { TranscriptDiagnostics.stop(dir); } finally { try { TranscriptDiagnostics.clear(dir); } finally {
+                try { DiagnosticLog.setEnabled(dir, basic);
+                    if (origLease == null) Files.deleteIfExists(lease.toPath()); else Files.write(lease.toPath(), origLease);
+                } finally {
+                    try {
+                        if (wrotePreferred) {
+                            if (origPreferred == null) Files.deleteIfExists(preferredFile.toPath());
+                            else Files.write(preferredFile.toPath(), origPreferred);
+                        }
+                    } finally { try { Files.deleteIfExists(marker.toPath()); } finally { Files.deleteIfExists(rules.toPath()); } }
+                }
+            } } }
+        }
+    }
+
+    private static void verifyTraceLine(byte[] recorded, Pattern phrase, String written, String traced) {
+        String line = new String(recorded, java.nio.charset.StandardCharsets.UTF_8);
+        if (line.endsWith("\n")) line = line.substring(0, line.length() - 1);
+        if (line.isEmpty() || line.indexOf('\n') >= 0 || line.indexOf('\r') >= 0) throw new AssertionError("td_lines");
+        String[] keys = {"ts", "session", "model", "lang", "corrections", "preferred", "request_terms",
+                "vocabulary", "raw", "after_corrections", "after_preferred", "after_request", "result"};
+        try {
+            org.json.JSONObject o = new org.json.JSONObject(line);
+            if (o.length() != keys.length) throw new AssertionError("td_keys");
+            for (String k : keys) if (!o.has(k)) throw new AssertionError("td_keys");
+            Object ts = o.get("ts"), modelObj = o.get("model");
+            String model = modelObj instanceof String ? (String) modelObj : "";
+            boolean tsOk = (ts instanceof Number && ((Number) ts).longValue() > 0)
+                    || (ts instanceof String && !((String) ts).trim().isEmpty());
+            if (!tsOk || o.isNull("session") || o.optString("session").trim().isEmpty() || model.trim().isEmpty()
+                    || model.contains("/") || model.contains("\\") || ".".equals(model) || "..".equals(model)
+                    || !(o.get("lang") instanceof String)) throw new AssertionError("td_meta");
+            int corrections = o.getInt("corrections"), preferred = o.getInt("preferred"),
+                    requestTerms = o.getInt("request_terms"), vocabulary = o.getInt("vocabulary");
+            if (corrections != 1 || preferred != 1 || requestTerms != 0 || vocabulary != 1)
+                throw new AssertionError("td_counts:corrections=" + corrections + ",preferred=" + preferred
+                        + ",request_terms=" + requestTerms + ",vocabulary=" + vocabulary);
+            String raw = o.getString("raw"), afterCorr = o.getString("after_corrections");
+            Matcher m = phrase.matcher(raw);
+            if (!m.find() || raw.equals(afterCorr) || !m.replaceAll(written).equals(afterCorr)
+                    || !afterCorr.equals(o.getString("after_preferred")) || !afterCorr.equals(o.getString("after_request"))
+                    || !afterCorr.equals(o.getString("result")) || !traced.equals(afterCorr)) throw new AssertionError("td_stages");
+        } catch (org.json.JSONException e) { throw new AssertionError("td_json"); }
+    }
+
+    private static void verifyOrdinaryDiagnostics(File dir, long start, String heard, String written, String preferredTerm) throws Exception {
+        if (!DiagnosticLog.awaitIdleForTest(5000)) throw new AssertionError("td_diag_drain");
+        String log = new String(DiagnosticLog.snapshot(dir), java.nio.charset.StandardCharsets.UTF_8);
+        String h = heard.toLowerCase(java.util.Locale.ROOT), w = written.toLowerCase(java.util.Locale.ROOT),
+                p = preferredTerm.toLowerCase(java.util.Locale.ROOT);
+        boolean timing = false, session = false;
+        for (String row : log.split("\n")) {
+            int sp = row.indexOf(' ');
+            if (sp <= 0) continue;
+            try { if (Long.parseLong(row.substring(0, sp)) < start) continue; } catch (NumberFormatException e) { continue; }
+            String low = row.toLowerCase(java.util.Locale.ROOT);
+            if (low.contains(h) || low.contains(w) || low.contains(p)) throw new AssertionError("td_diag_leak");
+            timing |= row.contains(" timing ") && row.contains("process=service,audio_ms=");
+            session |= row.contains("route=caller_audio") && row.contains("phase=capture,reason=start,elapsed_ms=");
+        }
+        if (!timing || !session) throw new AssertionError("td_diag_meta");
     }
 
     /** A caller that records into its own buffer first: the descriptor stays open and
@@ -433,6 +683,12 @@ final class CallerAudioProviderDeviceTest {
     private static Outcome attempt(Instrumentation fixture, SpeechRecognizer recognizer,
             byte[] pcm, boolean stop, ArrayList<String> biasingWords, int leadingMs, int trailingMs)
             throws Exception {
+        return attempt(fixture, recognizer, pcm, stop, biasingWords, leadingMs, trailingMs, null, false);
+    }
+
+    private static Outcome attempt(Instrumentation fixture, SpeechRecognizer recognizer,
+            byte[] pcm, boolean stop, ArrayList<String> biasingWords, int leadingMs, int trailingMs,
+            String language, boolean requireLanguage) throws Exception {
         CountDownLatch terminal = new CountDownLatch(1);
         CountDownLatch ready = new CountDownLatch(1);
         java.util.concurrent.atomic.AtomicBoolean feederFailed = new java.util.concurrent.atomic.AtomicBoolean();
@@ -469,6 +725,8 @@ final class CallerAudioProviderDeviceTest {
                         .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, 16000)
                         .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
                         .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT);
+                if (language != null) intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, language);
+                if (requireLanguage) intent.putExtra(VoiceRecognitionService.EXTRA_REQUIRE_LANGUAGE, true);
                 if (biasingWords != null) intent.putStringArrayListExtra(BiasingWords.EXTRA, biasingWords);
                 if (leadingMs != 0) intent.putExtra(VoiceRecognitionService.EXTRA_LEADING_CONTEXT_MS, leadingMs);
                 if (trailingMs != 0) intent.putExtra(VoiceRecognitionService.EXTRA_TRAILING_CONTEXT_MS, trailingMs);

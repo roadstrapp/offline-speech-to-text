@@ -60,8 +60,9 @@ final class ImeContinuityDeviceTest {
                             .begin(ime.connection, 1, context.getPackageName());
                     Method update = RustInputMethodService.class.getDeclaredMethod("updateRecordButtonUI", boolean.class);
                     update.setAccessible(true); update.invoke(ime, true);
-                    Method start = RustInputMethodService.class.getDeclaredMethod("startRecording", boolean.class, int.class);
-                    start.setAccessible(true); start.invoke(ime, false, 2000);
+                    Method start = RustInputMethodService.class.getDeclaredMethod(
+                            "startRecording", boolean.class, int.class, long.class);
+                    start.setAccessible(true); start.invoke(ime, false, 2000, 0L);
                     call(ime, "beginKeepAlive");
                     state[0] = (ImeKeepAliveState) field("keepAlive").get(ime);
                 } catch (Exception e) { throw new AssertionError(e); }

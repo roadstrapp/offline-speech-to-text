@@ -21,7 +21,8 @@ final class TroubleshootingSession {
     private final Context context;
     private final File filesDir;
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private final long id = Math.floorMod(RANDOM.nextLong(), 999_999_999_999L);
+    // Zero tells the native worker there is no troubleshooting session.
+    private final long id = 1L + Math.floorMod(RANDOM.nextLong(), 999_999_999_999L);
     private final String process;
     private final String route;
     private final long started = SystemClock.elapsedRealtime();
@@ -60,7 +61,7 @@ final class TroubleshootingSession {
 
     void pipeline(long prepareMs, long decodeMs, long postprocessMs, long stopWaitMs, int windows, int family, int warm) {
         if (ended) return;
-        String[] families = {"unknown", "whisper", "parakeet", "moonshine", "gigaam", "medasr", "granite"};
+        String[] families = {"unknown", "whisper", "parakeet", "moonshine", "gigaam", "medasr", "granite", "cohere"};
         DiagnosticLog.troubleshootingEvent(filesDir, "pipeline", prefix()
                 + ",prepare_ms=" + Math.max(0, prepareMs)
                 + ",decode_ms=" + Math.max(0, decodeMs)
@@ -94,22 +95,31 @@ final class TroubleshootingSession {
     private void resourceSnapshot() {
         // CPU belongs to this entire process, not necessarily this session.
         // Battery/thermal state is context, never an app-attributed energy reading.
+        String percent = "unknown";
+        String power = "unknown";
+        String thermal = "unknown";
         try {
             Intent battery = context.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
             int level = battery == null ? -1 : battery.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
             int scale = battery == null ? -1 : battery.getIntExtra(BatteryManager.EXTRA_SCALE, -1);
-            String percent = level < 0 || scale <= 0 ? "unknown"
-                    : Integer.toString((int) Math.max(0, Math.min(100, level * 100L / scale)));
-            String power = battery == null ? "unknown"
-                    : (battery.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) == 0 ? "battery" : "external");
-            PowerManager manager = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
-            String thermal = Build.VERSION.SDK_INT >= 29 && manager != null
-                    ? Integer.toString(manager.getCurrentThermalStatus()) : "unknown";
-            DiagnosticLog.troubleshootingEvent(filesDir, "resource", prefix()
-                    + ",cpu_ms=" + Math.max(0, Process.getElapsedCpuTime() - startedCpu)
-                    + ",battery_pct=" + percent + ",power=" + power + ",thermal=" + thermal);
+            if (level >= 0 && scale > 0) percent = Long.toString(Math.min(100, level * 100L / scale));
+            int plugged = battery == null ? -1 : battery.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1);
+            if (plugged >= 0) power = plugged == 0 ? "battery" : "external";
         } catch (RuntimeException ignored) {
-            // Troubleshooting must never block recording or result delivery.
+            // Restricted battery access must not discard the CPU or thermal reading.
         }
+        try {
+            PowerManager manager = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+            if (Build.VERSION.SDK_INT >= 29 && manager != null) {
+                int status = manager.getCurrentThermalStatus();
+                if (status >= 0 && status <= 6) thermal = Integer.toString(status);
+            }
+        } catch (RuntimeException ignored) {
+            // The device may not expose thermal status.
+        }
+        DiagnosticLog.troubleshootingEvent(filesDir, "resource", prefix()
+                + ",elapsed_ms=" + Math.max(0, SystemClock.elapsedRealtime() - started)
+                + ",cpu_ms=" + Math.max(0, Process.getElapsedCpuTime() - startedCpu)
+                + ",battery_pct=" + percent + ",power=" + power + ",thermal=" + thermal);
     }
 }

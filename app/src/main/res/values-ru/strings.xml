@@ -3,7 +3,7 @@
     <string name="welcome_title">Голосовой ввод и субтитры</string>
     <string name="welcome_subtitle">Полностью офлайн, приватно и быстро.</string>
 
-    <string name="section_ime">Альтернатива: голосовая клавиатура</string>
+    <string name="section_ime">Голосовая клавиатура</string>
     <string name="desc_ime">Предпочитаете отдельную клавиатуру? Включите клавиатуру Offline Speech to Text и переключайтесь на неё через переключатель клавиатур, когда хотите голосовой ввод как отдельную клавиатуру.</string>
     <string name="btn_ime_settings">Открыть настройки клавиатуры</string>
 
@@ -36,6 +36,8 @@
 
     <string name="setting_auto_stop">Автостоп при тишине</string>
     <string name="setting_auto_stop_desc">Остановить и расшифровать после паузы в голосовой клавиатуре или окне ввода</string>
+    <string name="setting_exact_words">Сохранять слова-паразиты</string>
+    <string name="setting_exact_words_desc">«Э-э», повторы и оборванные фразы остаются в тексте, если модель их записывает.</string>
 
     <string name="setting_subtitle_lines">Длина субтитров</string>
     <string name="setting_subtitle_lines_desc">Сколько строк показывают субтитры; более старый текст прокручивается</string>
@@ -53,7 +55,7 @@
     <string name="model_desc_whisper_small">99 языков, компактная; переводит на английский</string>
     <string name="model_desc_nemotron">40 языков, вкл. китайский, японский, корейский, арабский, хинди; с пунктуацией</string>
 
-    <string name="model_desc_whisper_turbo">99 языков, самая точная в этом списке; не переводит</string>
+    <string name="model_desc_whisper_turbo">%1$s · Для более быстрой диктовки попробуйте Base</string>
     <string name="model_desc_browse">Все модели transcribe.cpp</string>
 
     <string name="models_loading">Загрузка модели…</string>
@@ -70,11 +72,29 @@
     <string name="models_delete">Удалить модель</string>
     <string name="models_delete_confirm">Удалить %1$s из хранилища приложения?</string>
     <string name="models_language_section">Язык</string>
-    <string name="models_language_desc">Оставьте «Автоматически»; при ошибке выберите язык вручную. Неподдерживаемые варианты игнорируются.</string>
+    <string name="models_language_desc">Выберите «Автоматически», если модель определяет язык. Для Canary укажите язык речи.</string>
     <string name="models_language_auto">Автоматически</string>
     <string name="models_language_saved">Язык сохранён</string>
+    <string name="spoken_languages_title">Мои языки</string>
+    <string name="spoken_languages_button">Мои языки</string>
+    <string name="spoken_languages_button_set">Мои языки · %1$s</string>
+    <string name="spoken_languages_desc">Выберите от 2 до 8 языков. В совместимых моделях определитель выбирает язык из вашего списка. Granite Speech 5 и 4.1 проверяют поддержку всех выбранных языков, но могут распознать и другие.</string>
+    <string name="spoken_languages_unavailable">%1$s игнорирует список. Canary 1B v2 может использовать его, если поддерживает все ваши языки.</string>
+    <string name="spoken_languages_use_canary">Использовать Canary 1B v2</string>
+    <string name="spoken_languages_get_canary">Установить Canary 1B v2</string>
+    <string name="spoken_languages_clear_list">Очистить список языков</string>
+    <string name="spoken_languages_clear">Очистить</string>
+    <string name="spoken_languages_save_failed">Не удалось сохранить выбранные языки.</string>
+    <string name="spoken_languages_detector_title">Определитель языка</string>
+    <string name="spoken_languages_detector_body">Чтобы сохранить список языков, нужно один раз скачать определитель (%1$s, Apache-2.0). Многоязычные модели Whisper и Canary используют его для выбора языка из списка. Granite его не использует. Нажмите «Не сейчас», чтобы сохранить текущую настройку.</string>
+    <string name="spoken_languages_download">Скачать</string>
+    <string name="spoken_languages_later">Не сейчас</string>
+    <string name="spoken_languages_retry">Повторить</string>
+    <string name="spoken_languages_downloading">Загрузка определителя языка…</string>
+    <string name="spoken_languages_download_failed">Не удалось скачать. %1$s</string>
+    <string name="model_download_unpack_failed">Загруженные файлы не прошли проверку.</string>
     <string name="models_translate">Переводить на английский</string>
-    <string name="models_translate_desc">Для моделей с поддержкой перевода (например, Whisper): речь на любом языке становится английским текстом, в том числе в субтитрах. Остальные модели игнорируют эту настройку.</string>
+    <string name="models_translate_desc">Совместимые модели переводят с поддерживаемых языков на английский, в том числе в субтитрах в реальном времени. Granite 4.1 2B поддерживает перевод. Granite Speech 5 только распознаёт речь.</string>
     <string name="btn_models">Управление речевыми моделями</string>
     <string name="models_threads_section">Потоки ЦП</string>
     <string name="models_threads_desc">Рекомендуется «Автоматически». Меняйте значение, только если распознавание идёт медленно.</string>
@@ -93,8 +113,8 @@
     <string name="theme_dark">Тёмная</string>
 
     <string name="section_voice">Голосовой ввод</string>
-    <string name="voice_status_ready">Готово. В любом приложении нажмите микрофон на поддерживаемой клавиатуре, и ваша речь будет введена в текстовое поле.</string>
-    <string name="voice_status_almost">Почти готово. Когда вы нажмёте микрофон на клавиатуре, выберите «Offline Speech to Text», затем «Всегда». Нажмите «Проверить голосовой ввод» ниже, чтобы настроить это сейчас.</string>
+    <string name="voice_status_ready">Голосовой ввод готов</string>
+    <string name="voice_status_almost">Выберите OSTT при запуске голосового ввода</string>
     <string name="btn_voice_try">Проверить голосовой ввод</string>
     <string name="btn_voice_grant">Предоставить доступ к микрофону</string>
     <string name="btn_voice_help">Помощь по настройке</string>
@@ -130,7 +150,7 @@
 <string name="file_save_failed">Не удалось сохранить текст</string>
 <string name="file_not_audio">Этот файл не похож на аудиофайл</string>
     <string name="setting_bluetooth_mic">Использовать Bluetooth-микрофон, если подключён</string>
-    <string name="setting_bluetooth_mic_desc">Запись через подключённую Bluetooth-гарнитуру или слуховой аппарат LE Audio в голосовой клавиатуре, окне ввода, длинной записи и голосовом вводе для других приложений. Пока микрофон включён, гарнитура переходит в режим звонка, поэтому музыка и другие звуки звучат хуже до конца записи. Если ничего не подключено, используется микрофон телефона.</string>
+    <string name="setting_bluetooth_mic_desc">Без гарнитуры используется микрофон телефона. Во время записи качество звука Bluetooth может снизиться.</string>
     <string name="mic_toggle_bluetooth">Bluetooth-микрофон</string>
     <string name="mic_toggle_phone">Микрофон телефона</string>
     <string name="mic_toggle_desc_bluetooth">Запись через Bluetooth-микрофон. Нажмите, чтобы переключиться на микрофон телефона.</string>

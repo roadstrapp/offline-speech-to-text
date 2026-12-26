@@ -245,6 +245,19 @@ final class PersonalCorrections {
         return parsed;
     }
 
+    static void addConfirmed(File filesDir, Rule confirmed)
+            throws IOException, InvalidCorrectionsException {
+        List<Rule> rules = new ArrayList<>(read(filesDir).rules);
+        for (Rule existing : rules) {
+            if (existing.heard.equals(confirmed.heard)
+                    && existing.written.equals(confirmed.written)) return;
+        }
+        rules.add(confirmed);
+        // The existing validator rejects a source already assigned to a
+        // different spelling. Saving a suggestion never replaces a rule.
+        writePairs(filesDir, rules);
+    }
+
     static boolean isEnabled(File filesDir) {
         return !new File(filesDir, DISABLED_FILE_NAME).isFile();
     }
