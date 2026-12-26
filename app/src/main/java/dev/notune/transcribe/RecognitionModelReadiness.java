@@ -1,0 +1,139 @@
+package dev.notune.transcribe;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.util.IllformedLocaleException;
+import java.util.List;
+import java.util.Locale;
+
+/** Evaluates the active model for one Android recognition request, without loading it. */
+final class RecognitionModelReadiness {
+    enum State { READY, PENDING, SETUP_REQUIRED, UNSUPPORTED, UNKNOWN, INVALID }
+
+    static final String DEFAULT_LANGUAGE = "und";
+
+    final State state;
+    final String languageTag;
+    final File modelFile;
+
+    private RecognitionModelReadiness(State state, String languageTag, File modelFile) {
+        this.state = state;
+        this.languageTag = languageTag;
+        this.modelFile = modelFile;
+    }
+
+    static RecognitionModelReadiness evaluate(File filesDir, boolean bundled,
+            ModelDescriptor transfer, String requested) {
+        boolean providerLanguage = requested == null || DEFAULT_LANGUAGE.equalsIgnoreCase(requested.trim());
+        String tag = providerLanguage ? null : normalize(requested);
+        if (!providerLanguage && tag == null) return result(State.INVALID, null);
+        File selected = SpeechModelInventory.selectedModel(filesDir);
+        if (selected != null) {
+            ModelDescriptor model = ModelCatalog.findByFileName(selected.getName());
+            if (!hasGgufHeader(selected)) {
+                if (!bundled && !SpeechModelInventory.hasRetainedBuiltInModel(filesDir)) {
+                    return withoutModel(tag, transfer);
+                }
+            } else if (VerifiedModelProvenance.isVerified(filesDir, selected, model)) {
+                return withModel(filesDir, selected, model, tag, transfer);
+            } else {
+                // A user import can use a catalog filename. Its capabilities are still unknown.
+                return result(State.UNKNOWN, tag);
+            }
+        }
+        File retained = new File(new File(filesDir, "builtin-model"), DefaultModelContract.FILE_NAME);
+        if (bundled || (SpeechModelInventory.hasRetainedBuiltInModel(filesDir)
+                && hasGgufHeader(retained))) {
+            return withModel(filesDir, retained, ModelCatalog.verifiedDefault(), tag, transfer);
+        }
+        return withoutModel(tag, transfer);
+    }
+
+    static RecognitionModelReadiness evaluateRequest(File filesDir, boolean bundled,
+            ModelDescriptor transfer, String requested, boolean requireLanguage) {
+        RecognitionModelReadiness readiness = evaluate(filesDir, bundled, transfer, requested);
+        if (requested != null && !requireLanguage && readiness.state != State.READY) {
+            // Existing callers may supply a locale without expecting it to override the provider.
+            return evaluate(filesDir, bundled, transfer, null);
+        }
+        return readiness;
+    }
+
+    /** Keeps BCP 47 matching strict and permits the locale syntax used by older Android callers. */
+    private static String normalize(String requested) {
+        try {
+            Locale locale = new Locale.Builder()
+                    .setLanguageTag(requested.trim().replace('_', '-')).build();
+            return locale.getLanguage().isEmpty() ? null : locale.toLanguageTag();
+        } catch (IllformedLocaleException malformed) {
+            return null;
+        }
+    }
+
+    private static RecognitionModelReadiness withModel(File filesDir, File modelFile, ModelDescriptor model,
+            String tag, ModelDescriptor transfer) {
+        if (tag != null) {
+            if (model.languages.isEmpty()) return result(State.UNKNOWN, tag);
+            if (!canChoose(model, tag)) {
+                return result(canChoose(transfer, tag) ? State.PENDING : State.UNSUPPORTED, tag);
+            }
+        }
+        if (model.languages.isEmpty()) return result(State.UNKNOWN, tag);
+        // Keep this aligned with language_selection::model_policy. The shared engine
+        // still needs to load the user's configuration before applying a request hint.
+        List<String> spoken = SpokenLanguages.read(filesDir);
+        if (SpokenLanguages.needsDetector(spoken)) {
+            if (ModelGuidance.isEnglishOnly(model)) {
+                if (ModelGuidance.excludesEnglish(model, spoken)) return result(State.SETUP_REQUIRED, tag);
+            } else if (ModelGuidance.isAutomaticGranite(model)) {
+                if (!model.languages.containsAll(spoken)) return result(State.SETUP_REQUIRED, tag);
+            } else if (!"Parakeet".equals(model.architecture)) {
+                for (String code : spoken) {
+                    if (!model.supportsLanguage(code)) return result(State.SETUP_REQUIRED, tag);
+                }
+                if (!SpokenLanguages.detectorInstalled(filesDir)) {
+                    File detector = new File(new File(filesDir, ModelInstaller.AUXILIARY_DIRECTORY),
+                            ModelCatalog.languageId().fileName);
+                    // The native loader can still use an older detector without a receipt.
+                    if (hasGgufHeader(detector)) return result(State.UNKNOWN, tag);
+                    return result(transfer == ModelCatalog.languageId()
+                            ? State.PENDING : State.SETUP_REQUIRED, tag);
+                }
+            }
+        } else if (ModelCatalog.CANARY_FLASH_FILE.equals(model.fileName)
+                && !model.supportsLanguage(SpokenLanguages.fixedHint(filesDir))) {
+            return result(State.SETUP_REQUIRED, tag);
+        }
+        return new RecognitionModelReadiness(State.READY, tag, tag == null ? null : modelFile);
+    }
+
+    private static RecognitionModelReadiness withoutModel(String tag, ModelDescriptor transfer) {
+        if (tag == null || canChoose(transfer, tag)) {
+            boolean pending = transfer != null && !transfer.auxiliary;
+            return result(pending ? State.PENDING : State.SETUP_REQUIRED, tag);
+        }
+        for (ModelDescriptor model : ModelCatalog.curatedDownloads()) {
+            if (canChoose(model, tag)) return result(State.SETUP_REQUIRED, tag);
+        }
+        return result(State.UNSUPPORTED, tag);
+    }
+
+    private static boolean canChoose(ModelDescriptor model, String tag) {
+        return model != null && model.supportsLanguage(tag)
+                && (model.languages.size() == 1
+                    || ModelGuidance.languageLock(model) == ModelDescriptor.Capability.SUPPORTED);
+    }
+
+    private static RecognitionModelReadiness result(State state, String tag) {
+        return new RecognitionModelReadiness(state, tag, null);
+    }
+
+    private static boolean hasGgufHeader(File file) {
+        try (FileInputStream in = new FileInputStream(file)) {
+            return in.read() == 'G' && in.read() == 'G' && in.read() == 'U' && in.read() == 'F';
+        } catch (IOException unavailable) {
+            return false;
+        }
+    }
+}

@@ -1,0 +1,38 @@
+--- a/src/arch/granite5_ctc/model.cpp
++++ b/src/arch/granite5_ctc/model.cpp
+@@ -36,6 +36,23 @@
+
+ extern const Arch arch;
+
++// OSTT's pinned-build observer. Logits and text are borrowed for the synchronous
++// callback. Registration belongs to the calling thread and covers one run.
++using EmissionCallback = void (*)(void *, const float *, int32_t, int32_t, int32_t, const char *, size_t);
++struct EmissionObserver {
++    EmissionCallback callback;
++    void *           data;
++};
++static thread_local EmissionObserver emission_observer{};
++
++extern "C" int32_t ostt_granite5_ctc_observe_v1(EmissionCallback callback, void * data) noexcept {
++    if (callback != nullptr && emission_observer.callback != nullptr) {
++        return 0;
++    }
++    emission_observer = { callback, data };
++    return 1;
++}
++
+ static_assert(std::is_base_of_v<transcribe_model, Granite5CtcModel>);
+ static_assert(std::is_base_of_v<transcribe_session, Granite5CtcSession>);
+
+@@ -381,7 +398,11 @@
+     std::vector<CtcToken> toks;
+     ctc_greedy_collapse(logits, t_valid, vocab, cm->hparams.blank_id, toks);
+     build_result(*cc, cm->tok, cm->hparams, toks, clip_ms);
++    if (const auto observer = emission_observer; observer.callback != nullptr && !cc->full_text.empty()) {
++        observer.callback(observer.data, logits, t_valid, vocab, cm->hparams.blank_id,
++                          cc->full_text.data(), cc->full_text.size());
++    }
+     cc->t_decode_us = ggml_time_us() - t_dec_start;
+ }
+
+ int64_t clip_ms_for(const Granite5CtcHParams & hp, int n_samples) {

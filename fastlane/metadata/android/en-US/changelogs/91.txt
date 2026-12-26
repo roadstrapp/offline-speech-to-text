@@ -1,0 +1,2 @@
+Android apps can check whether your speech model is ready before they start dictation. Supported requests can choose a language for one transcription.
+After dictating, switch keyboards and correct a word in the same field. Switch back to review the change and choose whether to save it to your dictionary.

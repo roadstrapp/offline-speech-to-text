@@ -1,0 +1,1 @@
+Diagnose recognition and correction errors with separate, optional sensitive transcript diagnostics. A one-hour session records raw and corrected caller-audio text locally after an explicit warning. Stop, clear or save the trace from Privacy. Ordinary diagnostic logs still exclude spoken text.

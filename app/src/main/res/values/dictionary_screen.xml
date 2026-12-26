@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item type="id" name="dictionary_word" />
+    <string name="dictionary_words_intro">Save names and phrases you use often.</string>
+    <string name="dictionary_corrections_intro">Replace a recurring mistake with the exact spelling you want.</string>
+    <string name="dictionary_saved_words">Saved words</string>
+    <string name="dictionary_saved_corrections">Saved corrections</string>
+    <string name="dictionary_empty_words">No preferred words yet.</string>
+    <string name="dictionary_empty_corrections">No corrections yet.</string>
+    <string name="dictionary_apply">Apply</string>
+    <string name="dictionary_edit_list">Edit list</string>
+    <string name="dictionary_done">Done</string>
+    <string name="dictionary_bulk_tip">Enter one word or phrase per line. Changes save automatically.</string>
+    <string name="dictionary_add_word">Add preferred word</string>
+    <string name="dictionary_edit_word">Edit preferred word</string>
+    <string name="dictionary_word_hint">Word or phrase</string>
+    <string name="dictionary_save">Save</string>
+    <string name="dictionary_remove">Remove</string>
+    <string name="dictionary_remove_word">Remove “%1$s” from preferred words?</string>
+    <string name="dictionary_empty_word">Enter a word or phrase.</string>
+    <string name="dictionary_duplicate_word">This word is already saved. Edit the existing entry to change its spelling.</string>
+    <string name="dictionary_edit_word_label">Edit preferred word, %1$s</string>
+    <string name="dictionary_edit_rule_label">Edit correction, %1$s</string>
+    <string name="dictionary_read_rule">Replace %1$s with %2$s</string>
+    <string name="dictionary_corrections_tip">Your corrections apply after transcription and take priority over spelling suggestions.</string>
+    <string name="dictionary_max_words">All %1$d preferred words are in use. Remove a word before adding another.</string>
+    <string name="dictionary_max_corrections">You’ve reached the limit of %1$d corrections. Remove a correction before adding another.</string>
+    <string name="dictionary_words_tip_granite">Granite Speech 5 checks likely matches for phrases and mixed-case names in Auto or English.</string>
+    <string name="dictionary_words_tip_parakeet">Parakeet gives your preferred words more weight during recognition.</string>
+    <string name="dictionary_words_tip_whisper">Whisper uses the first words in your list as hints during transcription.</string>
+    <string name="dictionary_words_help">Use the capitalization you want, such as APK. Choose Edit list to paste several words or phrases at once. List edits save automatically. For a recurring mistake, add the spelling you see under Corrections.</string>
+    <string name="dictionary_words_support">After transcription, OSTT restores exact and close spellings from your list. For English, it also checks words that sound alike.</string>
+    <string name="dictionary_words_tip">Your preferred spellings apply after transcription. Use Corrections for recurring mistakes.</string>
+    <string name="dictionary_heard_hint">Enter the exact words from your transcript, one version per line.</string>
+
+    <style name="DictionaryTitle" parent="OsttHeading">
+        <item name="android:minHeight">89dp</item>
+        <item name="android:gravity">start|center_vertical</item>
+    </style>
+    <style name="DictionaryBody" parent="OsttBody">
+        <item name="android:layout_marginTop">0dp</item>
+    </style>
+    <style name="DictionaryTab" parent="Widget.Material3.Button.TextButton">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_gravity">center_vertical</item>
+        <item name="android:letterSpacing">0</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:minHeight">52dp</item>
+        <item name="android:paddingStart">4dp</item>
+        <item name="android:paddingEnd">4dp</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:singleLine">false</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:textColor">@color/dictionary_tab</item>
+        <item name="android:saveEnabled">false</item>
+        <item name="cornerRadius">4dp</item>
+    </style>
+    <style name="DictionaryLink" parent="Widget.Material3.Button.TextButton">
+        <item name="android:minHeight">48dp</item>
+        <item name="cornerRadius">4dp</item>
+    </style>
+    <style name="DictionaryPrimary" parent="Widget.OSTT.Button">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginHorizontal">24dp</item>
+        <item name="android:layout_marginTop">12dp</item>
+        <item name="android:layout_marginBottom">20dp</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:minHeight">55dp</item>
+        <item name="android:singleLine">false</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="cornerRadius">12dp</item>
+        <item name="icon">@drawable/ostt_plus</item>
+        <item name="iconGravity">textStart</item>
+        <item name="iconPadding">10dp</item>
+    </style>
+</resources>

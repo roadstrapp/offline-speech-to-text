@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="diagnostics_detail">Journaux et rapports</string>
+    <string name="setting_diagnostic_logging">Journaliser l’activité</string>
+    <string name="diagnostics_activity_hint">Erreurs et durées, sans texte ni audio.</string>
+    <string name="setting_diagnostic_logging_desc">La journalisation est désactivée par défaut. Les journaux d’activité indiquent les erreurs, les détails du modèle et les temps de traitement. Ils n’incluent jamais le son, le texte reconnu ou votre dictionnaire. OSTT conserve les 64 KiB les plus récents, ou 1 MiB avec les données de performance.\n\nLa capture de texte est indépendante. Rien n’est envoyé automatiquement.</string>
+    <string name="troubleshooting_title">Données de performance</string>
+    <string name="troubleshooting_warning_title">Ajouter les données de performance ?</string>
+    <string name="troubleshooting_warning">Pendant la dictée, consignez le temps processeur, le niveau de batterie, la source d’alimentation et l’état thermique. Cela peut ralentir l’application et réduire l’autonomie. Le journal indique quand vous dictez, sans audio ni texte.</string>
+    <string name="troubleshooting_enable">Pendant 1 heure</string>
+    <string name="troubleshooting_enable_day">Pendant 24 heures</string>
+    <string name="troubleshooting_enable_forever">Jusqu’à désactivation</string>
+    <string name="troubleshooting_active">Collecte des données de performance en cours</string>
+    <string name="setting_transcript_text">Texte transcrit</string>
+    <string name="transcript_diagnostics_status_inactive">Enregistrer le texte des autres applis pendant 1 heure.</string>
+    <string name="transcript_diagnostics_status_active">Capture du texte d’autres applications en cours pendant 1 heure maximum.</string>
+    <string name="transcript_diagnostics_retained">Capture arrêtée. Vous pouvez exporter le texte enregistré.</string>
+    <string name="transcript_diagnostics_active_banner">Capture du texte transcrit en cours. Touchez pour gérer.</string>
+    <string name="transcript_diagnostics_enable_title">Capturer des propos privés ?</string>
+    <string name="transcript_diagnostics_enable_message">Pendant 1 heure maximum, OSTT conserve le texte original et le texte corrigé de l’audio envoyé par d’autres applications. Utilisez des phrases de test sans informations privées.\n\nLe lancement de la capture remplace le texte précédent. La capture prend fin si vous l’arrêtez ou redémarrez votre téléphone. Le texte reste sur cet appareil jusqu’à sa suppression ou au début d’une nouvelle capture. Aucun son n’est enregistré.</string>
+    <string name="transcript_diagnostics_enable_confirm">Démarrer la capture</string>
+    <string name="transcript_diagnostics_enabled">Capture de texte démarrée</string>
+    <string name="transcript_diagnostics_stopped">Capture de texte arrêtée</string>
+    <string name="transcript_diagnostics_error">Impossible de mettre à jour la capture de texte</string>
+    <string name="diagnostic_log_save">Exporter le rapport</string>
+    <string name="diagnostic_log_export_desc">Un seul fichier contient les réglages de l’application et les journaux disponibles. Il ne contient jamais d’audio.</string>
+    <string name="diagnostic_include_text">Inclure le texte transcrit</string>
+    <string name="diagnostic_text_missing">Aucun texte enregistré. Lancez d’abord la capture de texte et reproduisez le problème.</string>
+    <string name="diagnostic_text_warning">Le rapport inclut des propos privés, les corrections et le nom du fichier du modèle. Choisissez un emplacement de confiance. La copie peut être synchronisée et reste à cet emplacement même si vous effacez les journaux dans OSTT.</string>
+    <string name="diagnostic_save_as">Choisir l’emplacement</string>
+    <string name="diagnostic_log_saved">Rapport enregistré</string>
+    <string name="diagnostic_log_export_error">Impossible d’enregistrer le rapport. Réessayez de l’exporter.</string>
+    <string name="diagnostic_log_clear">Effacer les journaux</string>
+    <string name="diagnostic_log_clear_title">Effacer tous les journaux ?</string>
+    <string name="diagnostic_log_clear_desc">Les journaux d’activité et le texte capturé seront supprimés d’OSTT. La capture de texte s’arrêtera. Vos réglages de journalisation et vos fichiers exportés seront conservés.</string>
+    <string name="diagnostic_log_cleared">Journaux et texte capturé effacés</string>
+    <string name="diagnostic_log_error">Impossible de mettre à jour les journaux</string>
+    <string name="settings_keyboard_typing">Insertion de texte</string>
+    <string name="settings_keyboard_recording">Enregistrement</string>
+    <string name="settings_recording_audio">Audio</string>
+    <string name="settings_recording_pause">Silence</string>
+    <string name="settings_recording_text">Texte</string>
+    <string name="settings_advanced_test">Tests</string>
+    <string name="settings_theme">Thème</string>
+    <string name="settings_more">Informations sur l’application</string>
+</resources>

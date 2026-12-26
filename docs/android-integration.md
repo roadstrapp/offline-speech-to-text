@@ -20,7 +20,7 @@ All `SpeechRecognizer` construction and control calls must run on the main threa
 The experimental **Prepare long dictation while recording** setting affects only
 OSTT's own voice keyboard. It prepares
 existing overlapping windows while keeping results private and retaining continuous
-speech across ordinary pauses. Detailed troubleshooting is a separate, warned local opt-in for one hour, 24 hours or until manually disabled;
+speech across ordinary pauses. You can enable **Performance details** for one hour, 24 hours or until you turn it off. For details,
 see [Power and performance diagnostics](power-diagnostics.md). It preserves
 provider eligibility and the caller's ownership and retry obligations.
 
@@ -83,6 +83,37 @@ recognizer.startListening(
 
 Grant `RECORD_AUDIO` to the component that opens the microphone. Android may prevent an unselected, non-preinstalled recognition service from inheriting the caller's while-in-use microphone capability; that commonly ends as `SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS`. Choose a supported capture path before retrying. Either use verified caller-supplied audio or fall back to the provider activity before recording.
 
+## Check the speech model before recording
+
+On Android 13 and later, call `SpeechRecognizer.checkRecognitionSupport` on the same
+verified component before taking the microphone or opening the audio pipe. Use the
+recognition intent's language and offline options. The response describes the model
+configuration for that request at the time of the check:
+
+| Response | Meaning |
+|---|---|
+| Installed on-device language | The selected model can handle the request. |
+| Pending on-device language | A user-started transfer can make the request available. |
+| Supported on-device language | The user needs to finish model setup in the provider. |
+| `ERROR_LANGUAGE_NOT_SUPPORTED` | The selected model cannot honor that language. |
+| `ERROR_CANNOT_CHECK_SUPPORT` | The provider cannot verify readiness, for example for an imported model. |
+
+Omit `EXTRA_LANGUAGE` or send the BCP 47 tag `und` to use the provider's existing
+language settings. The support result also uses `und` for that default. An explicit
+tag is matched by its primary language and applies only to this transcription.
+When a request starts, the provider uses an explicit language if the active model
+can honor it and otherwise uses its configured language settings. Starting with
+0.38.0, pass the Boolean extra `app.offlinespeechtotext.extra.REQUIRE_LANGUAGE`
+with `EXTRA_LANGUAGE` to require the requested language. The request then reports
+a language error if the model changed or its support cannot be verified.
+Models that choose the language themselves can be used with the default request.
+Single-language models accept their own language. Downloads remain user-initiated.
+
+Allow for older providers and a bounded response time. Check errors from
+`startListening` even after a successful probe because a model can change before
+the actual start. Check microphone permissions independently. The custom audio-file
+route validates file grants at start.
+
 ## Custom UI with caller-supplied audio
 
 `RecognizerIntent.EXTRA_AUDIO_SOURCE` is public from Android 13 (API 33). The caller places a `ParcelFileDescriptor` read end in the recognition intent and streams raw audio into the write end. Offline Speech to Text currently accepts the format extras and is exercised with:
@@ -109,7 +140,17 @@ Establish caller-audio support through a runtime check before the first real cap
 
 Offline Speech to Text currently reports ready, beginning-of-speech, RMS, end-of-speech, final-result, and error callbacks. It does not emit partial-result callbacks. Set `EXTRA_PARTIAL_RESULTS` to `false` and design the UI around a final transcript.
 
-Offline Speech to Text snapshots the private preferred-word list once per transcription. Capable Whisper backends receive a bounded prompt, and Parakeet transducer models (v3, primeLine, Ultra) receive the list as decoder phrase-boosting terms; every model also restores exact preferred words and phrases, including letter-and-digit names and hyphenated and apostrophe-joined names with identical punctuation. It applies conservative close-spelling cleanup to single words and recognizes a few narrowly defined spoken identifier forms after decoding. For English output it also matches words and phrases of up to three spoken words that sound like a preferred word, which can join ordinary words into a listed name. When the language is unknown, single words need the English-text check and phrases join only common English words. No match spans a point where long-audio windows were joined without overlapping text. For English output, standalone “uh” and “um” fillers are removed after dictionary processing. Output counts as English when the model or language setting says so, or when the transcript passes the English-text check (at least two English-only function words making up a quarter of its words); other output is unchanged. All-capital UH and UM, quoted text, code and paths remain literal. A preferred UH or UM entry also preserves and capitalizes its lowercase matches. Exact correction sources match the raw transcript, so a source containing an intervening filler must include it. The multilingual Parakeet v3 model does not report a detected language in Auto mode, so there cleanup relies on that transcript check; short utterances may lack the evidence, and selecting English in OSTT's model-language setting removes the doubt. If the user enables advanced exact correction pairs, they run first on the final assembled transcript so an explicit rule wins over a preferred match or close-spelling guess. Every activity, recognition-service, file, subtitle, long-recording, and IME result receives the same final processing. Whisper hints and cleanup derive from one immutable word-list read per complete job. Exact replacements and matched preferred terms stay protected through later cleanup, with protection offsets updated after spelling changes; each pass also checks the whole match against quotes, code, URLs, email addresses, and dotted identifiers. OSTT supplies the complete cleanup pass for integrators. The sound-alike step is bounded English matching after recognition, separate from decoder phrase boosting, and dictionary contents are never exposed to callers or diagnostic logs.
+Capable Whisper backends receive a bounded prompt. Parakeet transducers and Granite speech LLM builds that advertise vocabulary accept recognition hints. The catalog's Granite Speech 4.1 2B file uses the dictionary during final text cleanup. Exact corrections run first, followed by saved preferred words, then any terms sent with the request. Exact replacements and matched spellings stay protected through later passes. An active correction also blocks a suggestion that would turn its complete replacement back into the original error. Quotes, code, paths, URLs, email addresses, and dotted identifiers stay literal. Results from the activity, recognition service, file and subtitle tools, long recordings, and keyboard all use this cleanup.
+
+In Auto or English, Granite Speech 5 TurboCTC checks saved phrases and mixed-case compounds against scores from the same recognition pass. The spelling must also match parts of the original words. Only words retained after stitching can change. For two similar names with different spellings, users can save an exact correction. Exact personal rules match the original assembled text before any proposal runs. The caller's vocabulary participates in text cleanup.
+
+For English output, preferred-word cleanup can join up to three words that sound like a saved term. Auto mode uses transcript language evidence for single-word matches. Its general sound matching joins only common English words. Phonetic matches do not cross a fallback join between independently decoded windows. English filler removal runs after dictionary processing. Without a model or language-setting signal, it requires at least two English markers making up a fifth of the words, with few conflicting language markers. Standalone “uh” and “um” can be removed, while all-capital and preferred spellings stay protected. Granite can also match a saved phrase of up to four words across extra spaces or an English hesitation such as “um”. An explicit match on the original words wins.
+
+Granite can restore missing spaces in a preferred name. When multiple corrections share the same two-word preferred spelling, it can also recognize nearby spellings in English and Auto. It checks the original words and looks for context such as “install” or “app” before changing a familiar word. These checks use the local dictionary. They do not train the speech model or save new corrections.
+
+Exact corrections still apply wherever the source matches. If a phrase has a literal meaning too, include context on both sides of the rule. For example, “open river chart → open River Chat” leaves “read the river chart” alone.
+
+Dictionary lists stay private. The separately consented [sensitive transcript diagnostics](power-diagnostics.md#sensitive-transcript-diagnostics) can record recognized and corrected text, which may contain matched words.
 
 In Dictionary → Corrections, users can enter multiple mishearings on separate lines under one spelling. Saved rules apply by default. Turning off **Apply exact corrections** pauses all rules and keeps them saved. Each mishearing uses one slot. The dictionary holds up to 32,768 phrases within 384 KiB of stored UTF-8.
 
@@ -176,6 +217,35 @@ Send the extras only to a build whose service declares the capability; an older 
 ```
 
 ### Caller-audio completion and errors
+
+#### Why a request failed
+
+`onError` carries one framework code. When it is `ERROR_SERVER`, `ERROR_LANGUAGE_UNAVAILABLE`,
+`ERROR_AUDIO` or `ERROR_RECOGNIZER_BUSY`, the app that made the request can ask for the cause by
+querying `content://<applicationId>.failure/last` (no permission; needs a `<queries>` entry for
+the OSTT package on Android 11+). A caller sees only its own latest failure, for 60 seconds, and
+no row means none. Columns: `reason`, `fixable_in_app` (1 when opening OSTT can resolve it),
+`model_installed` (1 or 0), `age_ms`. The reason is never text or audio.
+
+A new request from an app clears its earlier row. Android itself refuses a second simultaneous
+session before OSTT sees it, so that `ERROR_RECOGNIZER_BUSY` has no row and the code alone says
+it is busy. The row is the latest failure OSTT recorded for the app, not a per-request answer:
+read it right after `onError` and check `age_ms`.
+
+| `reason` | Meaning | Code sent |
+| --- | --- | --- |
+| `no_model` | No speech model is installed or selected | `ERROR_LANGUAGE_UNAVAILABLE` |
+| `model_load_failed`, `language_not_supported` | Reserved; model or language cannot be used | `ERROR_LANGUAGE_UNAVAILABLE` / `ERROR_LANGUAGE_NOT_SUPPORTED` |
+| `engine_failed` | Recognition failed to start or run | `ERROR_SERVER` |
+| `job_lost` | The background job ended without a result | `ERROR_SERVER` |
+| `service_stopped` | OSTT's service was destroyed | `ERROR_SERVER_DISCONNECTED` (`ERROR_SERVER` before Android 12) |
+| `busy` | Another request holds the slot | `ERROR_RECOGNIZER_BUSY` |
+| `mic_unavailable`, `input_failed` | Capture never became ready, or the supplied audio failed | `ERROR_AUDIO` |
+| `invalid_request`, `permission_denied` | Malformed request, or `RECORD_AUDIO` missing | `ERROR_CLIENT`, `ERROR_INSUFFICIENT_PERMISSIONS` |
+
+Microphone and caller-audio requests now fail with `ERROR_LANGUAGE_UNAVAILABLE` (earlier
+versions: `ERROR_SERVER` or a 15 s `ERROR_AUDIO`) when no model is installed, as file requests
+already did.
 
 #### Concurrency and busy answers
 
@@ -481,7 +551,7 @@ A blocked provider reader can fill a pipe. The capture side must therefore be no
 
 A `SpeechRecognizer` caller may send words for one request in the standard `RecognizerIntent.EXTRA_BIASING_STRINGS` extra (an `ArrayList<String>`): names and terms the recognizer is unlikely to know, such as contact names or the words a user added to a keyboard's dictionary. OSTT reads the extra on microphone, caller-audio and file requests alike, and on every Android version: the constant is public from API 33, but its value `"android.speech.extra.BIASING_STRINGS"` is an ordinary extra name. The provider activity and `TRANSCRIBE_AUDIO` do not read it.
 
-The words are merged with the user's own preferred-word list for that one request. They are never stored, never shown in OSTT, never written to logs or diagnostics, and never returned to any caller; the next request starts without them. The user's own list stays private. A caller cannot read it, and a caller's words cannot remove, reorder or override one of its entries: the user's corrections and preferred words are applied first and their matches are protected.
+The words are merged with the user's own preferred-word list for that one request. The supplied list is never stored, shown in OSTT, written to logs or diagnostics, or returned to any caller; the next request starts without them. The user's own list stays private. A caller cannot read it, and a caller's words cannot remove, reorder or override one of its entries: the user's corrections and preferred words are applied first and their matches are protected.
 
 | Limit | Value |
 |---|---|
@@ -494,12 +564,12 @@ Each entry is trimmed and its inner whitespace collapsed. An entry that is empty
 Order is priority, so send the most important words first:
 
 - A Whisper model receives one prompt of at most 200 bytes per request. The user's own words fill it first, exactly as without the extra; the caller's words follow in the caller's order while they fit, which is usually the first 15 to 25 words when the user's list is short and none when it already fills the prompt.
-- A Parakeet transducer model (v3, primeLine, Ultra) receives every accepted word, after the user's own, as a phrase-boosting term: while decoding, a word it has begun to hear as one of the terms gets a small bonus to finish that way. Other models take neither a prompt nor terms.
-- After decoding, with every model, the first 128 words are matched like the user's own preferred words: the exact spelling and case are restored, and the same conservative close-spelling cleanup of single words applies. Words after the first 128 only restore their exact spelling and case. With a thousand words listed, a correctly recognized word is too often one letter away from some other listed word.
+- A Parakeet transducer model (v3, primeLine, Ultra) can use accepted terms for phrase boosting. A Granite speech LLM that advertises vocabulary receives a bounded keyword list with the user's words first. Request terms for the catalog's Granite Speech 4.1 and 5 models participate in text cleanup.
+- After decoding, with every model, the first 128 words can repair close misspellings when the recognized word is not a known common English word. If the request contains more than 128 distinct ordinary single words, only distinctive identifiers can trigger close-spelling repairs. Later entries can only match exactly. This limits accidental changes to correctly recognized words in large vocabulary lists.
 - A caller's word is never matched by sound. The English sound-alike matching can join ordinary words into a listed name and stays reserved for the list the user wrote.
-- A word sent without capital letters never changes capitalization, so the start of a sentence stays capitalized and sending ordinary lowercase dictionary words does no harm. A word sent with capitals replaces every whole-word occurrence whatever its case: send `Nostr` or `iPhone`, not `The`.
+- Ordinary lowercase, titlecase, uppercase and mixed ordinary phrases leave recognition casing unchanged. Distinctive spellings such as `GitHub`, `iPhone` and `GPT-4o` can restore casing without rewriting an existing all-uppercase token. Explicitly configured personal words and corrections still take priority, including ordinary names and acronyms.
 
-This is the same bounded cleanup after recognition that the user's own list gets, plus the Whisper prompt or Parakeet phrase boosting. Neither forces a word: one the model did not hear in a close form is not produced.
+Request hints last for one transcription. The user's own words and exact rules retain priority.
 
 The recognition service declares how many words a request may carry, so a caller knows before it builds the list whether sending one is worth it:
 

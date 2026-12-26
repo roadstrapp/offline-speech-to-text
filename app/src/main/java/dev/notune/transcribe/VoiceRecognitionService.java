@@ -1,5 +1,6 @@
 package dev.notune.transcribe;
 
+import android.annotation.TargetApi;
 import android.content.ContextParams;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -13,11 +14,15 @@ import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.os.RemoteException;
 import android.speech.RecognitionService;
+import android.speech.RecognitionSupport;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import android.util.Log;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
 
 /**
  * Exposes the offline transcriber as a system speech-to-text provider via
@@ -46,6 +51,10 @@ public class VoiceRecognitionService extends RecognitionService {
     private static final String TAG = "OfflineVoiceInput";
     /** Rate the model runs at, and the assumed rate when a caller sends audio without saying. */
     private static final int SAMPLE_RATE_HZ = 16000;
+
+    /** Reject a request when its explicit language cannot be verified or honored. */
+    public static final String EXTRA_REQUIRE_LANGUAGE =
+            "app.offlinespeechtotext.extra.REQUIRE_LANGUAGE";
 
     static {
         try {
@@ -88,11 +97,97 @@ public class VoiceRecognitionService extends RecognitionService {
         super.onCreate();
         DiagnosticLog.event(getFilesDir(), "service_state",
                 "state=created,version_code=" + BuildConfig.VERSION_CODE);
+    }
+
+    @Override
+    @TargetApi(33)
+    public void onCheckRecognitionSupport(Intent intent, SupportCallback callback) {
+        RecognitionSupport support = null;
+        int error = SpeechRecognizer.ERROR_CANNOT_CHECK_SUPPORT;
         try {
-            initNative(this);
-        } catch (Throwable t) {
-            Log.e(TAG, "initNative failed", t);
+            // The file extension depends on grants belonging to the caller. The API 33
+            // callback has no caller identity, so permission is checked at start.
+            if (!intent.hasExtra(FileTranscriptionContract.EXTRA_AUDIO_URI)) {
+                RecognitionModelReadiness readiness = modelReadiness(intent, true);
+                List<String> languages = Collections.singletonList(readiness.languageTag == null
+                        ? RecognitionModelReadiness.DEFAULT_LANGUAGE : readiness.languageTag);
+                switch (readiness.state) {
+                    case READY:
+                        support = new RecognitionSupport.Builder()
+                                .setInstalledOnDeviceLanguages(languages).build();
+                        break;
+                    case PENDING:
+                        support = new RecognitionSupport.Builder()
+                                .setPendingOnDeviceLanguages(languages).build();
+                        break;
+                    case SETUP_REQUIRED:
+                        support = new RecognitionSupport.Builder()
+                                .setSupportedOnDeviceLanguages(languages).build();
+                        break;
+                    case UNSUPPORTED:
+                        error = SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED;
+                        break;
+                    case INVALID:
+                        error = SpeechRecognizer.ERROR_CLIENT;
+                        break;
+                    default:
+                        break;
+                }
+            }
+        } catch (RuntimeException malformed) {
+            error = SpeechRecognizer.ERROR_CLIENT;
         }
+        try {
+            if (support == null) callback.onError(error);
+            else callback.onSupportResult(support);
+        } catch (RuntimeException disconnected) {
+            Log.d(TAG, "support callback unavailable", disconnected);
+        }
+    }
+
+    private RecognitionModelReadiness modelReadiness(Intent intent, boolean requireLanguage) {
+        String requested = null;
+        if (intent.hasExtra(RecognizerIntent.EXTRA_LANGUAGE)) {
+            requested = intent.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE);
+            if (requested == null) requested = "";
+        }
+        ModelDownloadLifecycle.Snapshot download = ModelDownloadService.OWNER.snapshot();
+        ModelDescriptor transfer = download.state == ModelDownloadLifecycle.State.RUNNING
+                ? ModelCatalog.findById(download.modelId) : null;
+        return RecognitionModelReadiness.evaluateRequest(getFilesDir(), BuildConfig.HAS_BUNDLED_MODEL,
+                transfer, requested, requireLanguage);
+    }
+
+    private static int readinessError(RecognitionModelReadiness readiness) {
+        switch (readiness.state) {
+            case READY: return 0;
+            case INVALID: return SpeechRecognizer.ERROR_CLIENT;
+            case UNSUPPORTED: return SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED;
+            // Keep user's existing recognition path for imports with unknown language support.
+            case UNKNOWN: return readiness.languageTag == null
+                    ? 0 : SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED;
+            default: return SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE;
+        }
+    }
+
+    private String pinModel(Intent intent, RecognitionModelReadiness admitted) {
+        String path = admitted.modelFile.getPath();
+        try {
+            String identity = snapshotModelIdentity(path);
+            if (identity == null) return null;
+            // Bind the file identity to verified readiness before handing it to a deferred job.
+            RecognitionModelReadiness checked = modelReadiness(intent, true);
+            return admitted.modelFile.equals(checked.modelFile)
+                    && admitted.languageTag.equals(checked.languageTag)
+                    && identity.equals(snapshotModelIdentity(path)) ? identity : null;
+        } catch (UnsatisfiedLinkError unavailable) {
+            return null;
+        }
+    }
+
+    private static String nativeLanguage(RecognitionModelReadiness readiness) {
+        return readiness.languageTag == null
+                ? null : Locale.forLanguageTag(readiness.languageTag).getLanguage();
     }
 
     /**
@@ -106,21 +201,29 @@ public class VoiceRecognitionService extends RecognitionService {
 
     @Override
     protected void onStartListening(Intent recognizerIntent, Callback callback) {
+        ParcelFileDescriptor callerAudio = callerAudioSource(recognizerIntent);
+        RecognitionModelReadiness readiness;
+        String modelIdentity;
         try {
             if (recognizerIntent == null) throw new IllegalArgumentException();
-            recognizerIntent.hasExtra(FileTranscriptionContract.EXTRA_AUDIO_URI);
-            recognizerIntent.getExtras();
+            boolean requireLanguage = recognizerIntent.getBooleanExtra(EXTRA_REQUIRE_LANGUAGE, false);
+            readiness = modelReadiness(recognizerIntent, requireLanguage);
+            modelIdentity = readiness.modelFile == null ? null : pinModel(recognizerIntent, readiness);
         } catch (RuntimeException malformed) {
+            closeQuietly(callerAudio);
             try { callback.error(SpeechRecognizer.ERROR_CLIENT); } catch (RemoteException ignored) {}
             return;
         }
+        FailureReasonProvider.clear(callingUid(callback));
         // The caller's own words for this request; handed to its native job and nowhere else.
         String biasingWords = biasingWords(recognizerIntent);
-        ParcelFileDescriptor callerAudio = callerAudioSource(recognizerIntent);
         if (hasExtra(recognizerIntent, RecognizerIntent.EXTRA_AUDIO_SOURCE) && callerAudio == null) {
             try { callback.error(SpeechRecognizer.ERROR_CLIENT); } catch (RemoteException ignored) {}
             return;
         }
+        int modelRejection = readiness.modelFile != null && modelIdentity == null
+                ? SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE : readinessError(readiness);
+        String language = nativeLanguage(readiness);
         if (hasExtra(recognizerIntent, FileTranscriptionContract.EXTRA_AUDIO_URI)) {
             boolean ambiguous = callerAudio != null;
             closeQuietly(callerAudio);
@@ -131,16 +234,18 @@ public class VoiceRecognitionService extends RecognitionService {
             // Check the request before it may take over a finished caller job,
             // so a request that will fail anyway never costs that job its result.
             int rejection = fileRequestRejection(audio, output, outputRequested, callback, ambiguous);
+            if (rejection == 0) rejection = modelRejection;
             if (rejection == 0) preemptFinishedCallerJob(callingUid(callback));
             if (file.callback != null || caller.callback != null) {
                 refuseBusy("file", file.callback != null ? file : caller, callback);
                 return;
             }
             NativeCallbacks target = claim(file, callback);
-            startListeningFromFile(audio, output, callback, rejection, target, biasingWords);
+            startListeningFromFile(audio, output, callback, rejection, target,
+                    biasingWords, language, modelIdentity);
             return;
         }
-        if (callerAudio != null) preemptFinishedCallerJob(callingUid(callback));
+        if (callerAudio != null && modelRejection == 0) preemptFinishedCallerJob(callingUid(callback));
         Callback previous = mic.callback;
         RecognitionSessionPolicy.Action action = RecognitionSessionPolicy.admit(
                 callerAudio != null, caller.callback != null || file.callback != null,
@@ -154,7 +259,8 @@ public class VoiceRecognitionService extends RecognitionService {
         if (action == RecognitionSessionPolicy.Action.START_BACKGROUND) {
             NativeCallbacks target = claim(caller, callback);
             Log.i(TAG, "service caller_audio: start");
-            startListeningFromCallerAudio(recognizerIntent, callback, callerAudio, target, biasingWords);
+            startListeningFromCallerAudio(recognizerIntent, callback, callerAudio, target,
+                    biasingWords, language, modelIdentity, modelRejection);
             if (caller.callback == callback && caller.generation == target.generation) {
                 watchCallerJob(callback, target.generation, false);
             }
@@ -177,6 +283,7 @@ public class VoiceRecognitionService extends RecognitionService {
         if (action == RecognitionSessionPolicy.Action.REPLACE_MICROPHONE) {
             Log.i(TAG, "service microphone: replacing the previous request (busy sent to it)");
             DiagnosticLog.recognizerError(getFilesDir(), SpeechRecognizer.ERROR_RECOGNIZER_BUSY);
+            FailureReasonProvider.record(callingUid(previous), RecognitionFailure.Reason.BUSY);
             try { previous.error(SpeechRecognizer.ERROR_RECOGNIZER_BUSY); } catch (RemoteException ignored) {}
         }
         NativeCallbacks target = claim(mic, callback);
@@ -190,12 +297,19 @@ public class VoiceRecognitionService extends RecognitionService {
             return;
         }
 
+        if (modelRejection != 0) {
+            safeError(mic, modelRejection);
+            return;
+        }
         try {
-            startListening(target, biasingWords);
+            warmModel(target);
+            startListening(target, biasingWords, language, modelIdentity);
             mainHandler.postDelayed(() -> {
                 if (mic.callback == callback && mic.generation == target.generation && !target.readyDelivered) {
                     try { cancelNative(); } catch (Throwable ignored) { }
-                    safeError(mic, SpeechRecognizer.ERROR_AUDIO);
+                    // Never ready within 15 s: the cause (capture or engine) is not known here, so
+                    // the code stays ERROR_AUDIO and no cause is claimed beyond the capture.
+                    safeError(mic, SpeechRecognizer.ERROR_AUDIO, RecognitionFailure.Reason.MIC_UNAVAILABLE);
                 }
             }, 15_000L);
         } catch (Throwable t) {
@@ -209,6 +323,7 @@ public class VoiceRecognitionService extends RecognitionService {
         int requesterUid = callingUid(requester);
         Log.i(TAG, "service " + route + ": busy, refusing a second request; held by " + holder.route
                 + " for " + appLabel(holder.uid) + ", requested by " + appLabel(requesterUid));
+        FailureReasonProvider.record(requesterUid, RecognitionFailure.Reason.BUSY);
         try { requester.error(SpeechRecognizer.ERROR_RECOGNIZER_BUSY); } catch (RemoteException ignored) {}
         DiagnosticLog.recognizerError(getFilesDir(), SpeechRecognizer.ERROR_RECOGNIZER_BUSY);
     }
@@ -253,7 +368,8 @@ public class VoiceRecognitionService extends RecognitionService {
             }
             if (missing && missedOnce) {
                 Log.w(TAG, "service caller_audio: native job ended without a callback");
-                deliverError(caller, callback, SpeechRecognizer.ERROR_SERVER);
+                deliverError(caller, callback, SpeechRecognizer.ERROR_SERVER,
+                        RecognitionFailure.Reason.JOB_LOST);
                 return;
             }
             watchCallerJob(callback, generation, missing);
@@ -281,13 +397,21 @@ public class VoiceRecognitionService extends RecognitionService {
         return new NativeCallbacks(slot, callback);
     }
 
-    /** Empties {@code slot}; late native callbacks for its old request are dropped. */
-    private void retire(Slot slot, String reason) {
+    /** Releases {@code slot} immediately and returns its troubleshooting session to finish. */
+    private TroubleshootingSession detach(Slot slot) {
         ++slot.generation;
         slot.callback = null;
         slot.uid = -1;
-        finishTroubleshooting(slot, reason);
+        TroubleshootingSession session = slot.troubleshooting;
+        slot.troubleshooting = null;
         if (slot == file) cancelFileRequest();
+        return session;
+    }
+
+    /** Empties {@code slot}; late native callbacks for its old request are dropped. */
+    private void retire(Slot slot, String reason) {
+        TroubleshootingSession session = detach(slot);
+        if (session != null) session.finish(reason);
     }
 
     private static void closeQuietly(ParcelFileDescriptor descriptor) {
@@ -342,38 +466,60 @@ public class VoiceRecognitionService extends RecognitionService {
      * that contains one. Requests with declared edge context require the complete stream and EOF.
      */
     private void startListeningFromCallerAudio(Intent recognizerIntent, Callback callback,
-            ParcelFileDescriptor callerAudio, NativeCallbacks target, String biasingWords) {
+            ParcelFileDescriptor callerAudio, NativeCallbacks target, String biasingWords,
+            String language, String modelIdentity, int rejection) {
         attributeSessionToCaller(callback);
+
+        if (rejection != 0) {
+            closeQuietly(callerAudio);
+            safeError(caller, rejection);
+            return;
+        }
+
+        int sampleRate;
+        int channelCount;
+        int encoding;
+        int leadingMs;
+        int trailingMs;
+        try {
+            sampleRate = recognizerIntent.getIntExtra(
+                    RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, SAMPLE_RATE_HZ);
+            channelCount = recognizerIntent.getIntExtra(
+                    RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1);
+            encoding = recognizerIntent.getIntExtra(
+                    RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT);
+            leadingMs = contextDuration(recognizerIntent, EXTRA_LEADING_CONTEXT_MS);
+            trailingMs = contextDuration(recognizerIntent, EXTRA_TRAILING_CONTEXT_MS);
+        } catch (RuntimeException malformed) {
+            closeQuietly(callerAudio);
+            safeError(caller, SpeechRecognizer.ERROR_CLIENT);
+            return;
+        }
 
         int fd;
         try {
             fd = callerAudio.detachFd();
-        } catch (Throwable t) {
-            Log.e(TAG, "audio source descriptor unusable", t);
+        } catch (RuntimeException unusable) {
+            closeQuietly(callerAudio);
+            Log.e(TAG, "audio source descriptor unusable", unusable);
             safeError(caller, SpeechRecognizer.ERROR_AUDIO);
             return;
         }
 
         try {
-            boolean started = startListeningFromAudioSource(
-                    target,
-                    fd,
-                    recognizerIntent.getIntExtra(
-                            RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, SAMPLE_RATE_HZ),
-                    recognizerIntent.getIntExtra(
-                            RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1),
-                    recognizerIntent.getIntExtra(
-                            RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING,
-                            AudioFormat.ENCODING_PCM_16BIT),
-                    biasingWords,
-                    contextDuration(recognizerIntent, EXTRA_LEADING_CONTEXT_MS),
-                    contextDuration(recognizerIntent, EXTRA_TRAILING_CONTEXT_MS));
+            // Native owns the descriptor as soon as the JNI entry point runs, even on failure.
+            boolean started = startListeningFromAudioSource(target, fd, sampleRate, channelCount,
+                    encoding, biasingWords, language, modelIdentity, leadingMs, trailingMs);
             if (!started) {
                 Log.e(TAG, "service caller_audio: native start failed before any callback");
-                safeError(caller, SpeechRecognizer.ERROR_SERVER);
+                safeError(caller, SpeechRecognizer.ERROR_SERVER, RecognitionFailure.Reason.ENGINE_FAILED);
             }
-        } catch (Throwable t) {
-            Log.e(TAG, "startListeningFromAudioSource failed", t);
+        } catch (UnsatisfiedLinkError unavailable) {
+            closeQuietly(ParcelFileDescriptor.adoptFd(fd));
+            Log.e(TAG, "caller audio backend unavailable", unavailable);
+            safeError(caller, SpeechRecognizer.ERROR_SERVER, RecognitionFailure.Reason.ENGINE_FAILED);
+        } catch (RuntimeException failed) {
+            Log.e(TAG, "startListeningFromAudioSource failed", failed);
             safeError(caller, SpeechRecognizer.ERROR_CLIENT);
         }
     }
@@ -410,21 +556,18 @@ public class VoiceRecognitionService extends RecognitionService {
                         this, output, uid, Intent.FLAG_GRANT_WRITE_URI_PERMISSION))) {
             return SpeechRecognizer.ERROR_CLIENT;
         }
-        if (!SpeechModelInventory.hasUsableModel(getFilesDir(), BuildConfig.HAS_BUNDLED_MODEL)) {
-            return FileTranscriptionContract.recognizerError(FileTranscriptionContract.Failure.NO_MODEL);
-        }
         return 0;
     }
 
     private void startListeningFromFile(Uri audio, Uri output, Callback callback, int rejection,
-            NativeCallbacks target, String biasingWords) {
+            NativeCallbacks target, String biasingWords, String language, String modelIdentity) {
         attributeSessionToCaller(callback);
         if (rejection != 0) {
             safeError(file, rejection);
             return;
         }
 
-        FileRequest request = new FileRequest(target, biasingWords);
+        FileRequest request = new FileRequest(target, biasingWords, language, modelIdentity);
         fileRequest = request;
         // Provider calls may block on another process: keep them off the main thread.
         Thread opener = new Thread(() -> request.open(audio, output), "transcribe-file-open");
@@ -462,13 +605,17 @@ public class VoiceRecognitionService extends RecognitionService {
     private final class FileRequest implements FileTranscription.Listener {
         private final NativeCallbacks target;
         private final String biasingWords;
+        private final String language;
+        private final String modelIdentity;
         private volatile boolean cancelled;
         private FileTranscription job;
         private ParcelFileDescriptor output;
 
-        FileRequest(NativeCallbacks target, String biasingWords) {
+        FileRequest(NativeCallbacks target, String biasingWords, String language, String modelIdentity) {
             this.target = target;
             this.biasingWords = biasingWords;
+            this.language = language;
+            this.modelIdentity = modelIdentity;
         }
 
         /** Worker thread: separate a missing grant from undecodable audio, then start. */
@@ -488,7 +635,8 @@ public class VoiceRecognitionService extends RecognitionService {
                 }
             }
             FileTranscription created = new FileTranscription(
-                    VoiceRecognitionService.this, audio, false, this, biasingWords);
+                    VoiceRecognitionService.this, audio, false, this, biasingWords,
+                    language, modelIdentity);
             synchronized (this) {
                 if (cancelled) {
                     closeQuietly(opened);
@@ -670,6 +818,7 @@ public class VoiceRecognitionService extends RecognitionService {
             retire(slot, "destroy");
             if (cb != null) {
                 Log.i(TAG, "service " + slot.route + ": error " + gone + " (service destroyed)");
+                FailureReasonProvider.record(callingUid(cb), RecognitionFailure.Reason.SERVICE_STOPPED);
                 try { cb.error(gone); } catch (RemoteException ignored) {}
             }
         }
@@ -703,6 +852,9 @@ public class VoiceRecognitionService extends RecognitionService {
     }
 
     private void deliverResults(Slot slot, Callback cb, String text) {
+        // Release the slot before Binder IPC and diagnostic I/O so an immediate follow-up
+        // request from the caller can never observe a stale busy slot.
+        TroubleshootingSession troubleshooting = detach(slot);
         ArrayList<String> hypotheses = new ArrayList<>();
         hypotheses.add(text);
         Bundle bundle = new Bundle();
@@ -713,14 +865,22 @@ public class VoiceRecognitionService extends RecognitionService {
         String reason = delivered ? "delivered" : "callback_failed";
         Log.i(TAG, "service " + slot.route + ": results " + reason);
         DiagnosticLog.event(getFilesDir(), "callback_delivery", "process=service,reason=" + reason);
-        retire(slot, reason);
+        if (troubleshooting != null) troubleshooting.finish(reason);
     }
 
     private void deliverError(Slot slot, Callback cb, int errorCode) {
-        Log.i(TAG, "service " + slot.route + ": error " + errorCode);
+        deliverError(slot, cb, errorCode, RecognitionFailure.forCode(errorCode));
+    }
+
+    /** Sends the framework code and records the finer reason the caller may query afterwards. */
+    private void deliverError(Slot slot, Callback cb, int errorCode, RecognitionFailure.Reason reason) {
+        int uid = callingUid(cb);
+        TroubleshootingSession troubleshooting = detach(slot);
+        FailureReasonProvider.record(uid, reason);
+        Log.i(TAG, "service " + slot.route + ": error " + errorCode + " (" + reason.wire + ")");
         DiagnosticLog.recognizerError(getFilesDir(), errorCode);
         try { cb.error(errorCode); } catch (RemoteException ignored) {}
-        retire(slot, "error");
+        if (troubleshooting != null) troubleshooting.finish("error");
     }
 
     /** Invoked by the shared engine loader during model warm-up; UI-less here. */
@@ -773,12 +933,6 @@ public class VoiceRecognitionService extends RecognitionService {
         if (session != null && session.id() == sessionId) session.pipeline(prepareMs, decodeMs, postprocessMs, stopWaitMs, windows, family, warm);
     }
 
-    private static void finishTroubleshooting(Slot slot, String reason) {
-        TroubleshootingSession session = slot.troubleshooting;
-        slot.troubleshooting = null;
-        if (session != null) session.finish(reason);
-    }
-
     /** Fixed numeric native outcome; never implies that empty recognition was silent audio. */
     private void onRecognitionOutcome(Slot slot, int reason, long audioMs) {
         DiagnosticLog.recognitionOutcome(getFilesDir(), reason, audioMs);
@@ -790,9 +944,13 @@ public class VoiceRecognitionService extends RecognitionService {
 
     /** Synchronous error for a request that never reached native code. */
     private void safeError(Slot slot, int errorCode) {
+        safeError(slot, errorCode, RecognitionFailure.forCode(errorCode));
+    }
+
+    private void safeError(Slot slot, int errorCode, RecognitionFailure.Reason reason) {
         Callback cb = slot.callback;
         if (cb == null) return;
-        deliverError(slot, cb, errorCode);
+        deliverError(slot, cb, errorCode, reason);
     }
 
     /** JNI holds this exact request target, never a mutable current callback. */
@@ -801,6 +959,7 @@ public class VoiceRecognitionService extends RecognitionService {
         private final Callback callback;
         private final long sessionId;
         private final long generation;
+        private final String transcriptDiagnosticToken;
         private boolean readyDelivered;
         NativeCallbacks(Slot slot, Callback callback) {
             super(VoiceRecognitionService.this);
@@ -808,17 +967,71 @@ public class VoiceRecognitionService extends RecognitionService {
             this.callback = callback;
             this.generation = slot.generation;
             this.sessionId = troubleshootingId(slot);
+            this.transcriptDiagnosticToken =
+                    slot == caller ? captureTranscriptDiagnosticToken() : null;
+        }
+        private String captureTranscriptDiagnosticToken() {
+            try {
+                return TranscriptDiagnostics.captureToken(getFilesDir());
+            } catch (RuntimeException ignored) {
+                return null;
+            }
         }
         private void deliver(Runnable action) {
             mainHandler.post(() -> {
                 if (slot.callback == callback && slot.generation == generation) action.run();
             });
         }
+        public boolean wantsTranscriptDiagnostic() { return transcriptDiagnosticToken != null; }
         public void onReadyForSpeech() { deliver(() -> { readyDelivered = true; deliverReadyForSpeech(callback); }); }
         public void onBeginningOfSpeech() { deliver(() -> deliverBeginningOfSpeech(callback)); }
         public void onEndOfSpeech() { deliver(() -> deliverEndOfSpeech(slot, callback)); }
         public void onRmsChanged(float value) { deliver(() -> deliverRmsChanged(callback, value)); }
         public void onResults(String text) { deliver(() -> deliverResults(slot, callback, text)); }
+        /**
+         * Single main-handler delivery for an opted-in caller-audio request: enqueues the
+         * bounded stage trace (raw text is assembled pre-cleanup after context-edge
+         * punctuation settlement) immediately before delivering the full recognition result.
+         */
+        public void onResultsWithTranscriptDiagnostic(
+                String text,
+                String model,
+                String outputLanguage,
+                int corrections,
+                int preferred,
+                int requestTerms,
+                int vocabulary,
+                String raw,
+                String afterCorrections,
+                String afterPreferred,
+                String afterRequest,
+                String traceResult) {
+            deliver(() -> {
+                if (slot == caller && transcriptDiagnosticToken != null) {
+                    long diagnosticSessionId = sessionId != 0L ? sessionId : generation;
+                    try {
+                        TranscriptDiagnostics.enqueue(
+                                getFilesDir(),
+                                transcriptDiagnosticToken,
+                                diagnosticSessionId,
+                                model,
+                                outputLanguage,
+                                corrections,
+                                preferred,
+                                requestTerms,
+                                vocabulary,
+                                raw,
+                                afterCorrections,
+                                afterPreferred,
+                                afterRequest,
+                                traceResult);
+                    } catch (RuntimeException ignored) {
+                        // Never allow optional diagnostics to interfere with result delivery.
+                    }
+                }
+                deliverResults(slot, callback, text);
+            });
+        }
         public void onError(int code) { deliver(() -> deliverError(slot, callback, code)); }
         public void onStatusUpdate(String status) { deliver(() -> VoiceRecognitionService.this.onStatusUpdate(status)); }
         public void onTranscriptionMetrics(long audio, long compute, int threads) { deliver(() -> VoiceRecognitionService.this.onTranscriptionMetrics(audio, compute, threads)); }
@@ -837,9 +1050,12 @@ public class VoiceRecognitionService extends RecognitionService {
 
     // --- Native methods (implemented in src/recog_service.rs) ----------------
 
-    private native void initNative(VoiceRecognitionService service);
+    private native void warmModel(android.content.Context target);
     /** {@code biasingWords}: one word per line from {@link BiasingWords#sanitize}, or null. */
-    private native void startListening(android.content.Context service, String biasingWords);
+    private static native String snapshotModelIdentity(String path);
+
+    private native void startListening(android.content.Context service, String biasingWords,
+            String language, String modelIdentity);
     /** False when native code could not start and will deliver nothing for this request. */
     private native boolean startListeningFromAudioSource(
             android.content.Context service,
@@ -848,6 +1064,8 @@ public class VoiceRecognitionService extends RecognitionService {
             int channelCount,
             int encoding,
             String biasingWords,
+            String language,
+            String modelIdentity,
             int leadingContextMs,
             int trailingContextMs);
     /** Microphone request only. */

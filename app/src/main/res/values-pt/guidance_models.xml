@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="guidance_speed_unknown">Sem medição</string>
+    <string name="guidance_audio">Verifica áudio</string>
+    <string name="guidance_hints">Pistas de texto</string>
+    <string name="guidance_boost">Prioridade</string>
+    <string name="guidance_text">Só texto</string>
+    <string name="guidance_unknown">Sem verificação</string>
+    <string name="guidance_granite_5">Mensagens curtas e nomes salvos</string>
+    <string name="guidance_granite_4">Seis idiomas e tradução para inglês</string>
+    <string name="guidance_choose_language">Escolha o idioma falado</string>
+    <string name="guidance_german">Otimizado para alemão</string>
+    <string name="guidance_turbo">Usa janelas de 30 segundos mesmo em mensagens curtas</string>
+    <string name="guidance_parakeet">Detecta 25 idiomas europeus</string>
+    <string name="guidance_cohere_2">14 idiomas, omite hesitações</string>
+    <string name="guidance_russian_english">Russo e inglês</string>
+    <string name="guidance_gigaam_multilingual">21 idiomas, incluindo russo e idiomas da Ásia Central</string>
+    <string name="guidance_translation">Traduz a fala para inglês</string>
+    <string name="guidance_english">Apenas inglês</string>
+</resources>

@@ -2,8 +2,14 @@
 #[path = "../src/audio.rs"]
 mod audio;
 #[allow(dead_code)]
+#[path = "../src/dictation_artifacts.rs"]
+mod dictation_artifacts;
+#[allow(dead_code)]
 #[path = "../src/english_fillers.rs"]
 mod english_fillers;
+#[allow(dead_code)]
+#[path = "../src/granite_acoustic.rs"]
+mod granite_acoustic;
 #[allow(dead_code)]
 #[path = "../src/long_audio.rs"]
 mod long_audio;
@@ -43,7 +49,7 @@ fn old(text: &str, written: &[&str]) -> String {
 }
 
 fn sound(text: &str, written: &[&str]) -> String {
-    preferred_terms::apply_with_sound_alike(text, &terms(written), &[], ENGLISH, &[]).0
+    preferred_terms::apply_with_sound_alike(text, &terms(written), &[], ENGLISH, &[], &Default::default()).0
 }
 
 fn finish(text: &str, language: OutputLanguage, written: &[&str]) -> String {
@@ -170,7 +176,7 @@ fn many_spelled_and_heard_proposals() {
     let text = "nostrr tail scale ".repeat(count);
     let started = std::time::Instant::now();
     let (out, ranges) =
-        preferred_terms::apply_with_sound_alike(&text, &terms(&["Nostr", "Tailscale"]), &[], ENGLISH, &[]);
+        preferred_terms::apply_with_sound_alike(&text, &terms(&["Nostr", "Tailscale"]), &[], ENGLISH, &[], &Default::default());
     assert!(started.elapsed() < std::time::Duration::from_secs(20), "{:?}", started.elapsed());
     assert_eq!(out, "Nostr Tailscale ".repeat(count));
     assert_eq!(ranges.len(), 2 * count);
@@ -217,7 +223,7 @@ fn overlapping_proposals_resolve_whole_or_not_at_all() {
 
 #[test]
 fn eligibility_and_window_limits() {
-    assert!(sound_alike::Terms::new(&["Nost"]).is_empty());
+    assert!(sound_alike::Terms::new(&["Nos"]).is_empty());
     assert!(sound_alike::Terms::new(&["NOSTR"]).is_empty());
     assert!(sound_alike::Terms::new(&["Aeiou"]).is_empty());
     assert!(!sound_alike::Terms::new(&["Nostr"]).is_empty());
@@ -245,7 +251,7 @@ fn unicode_tokens_compared_with_the_baseline() {
         (
             baseline(text, &nostr, &[]).0,
             preferred_terms::apply_with_ranges(text, &nostr, &[]).0,
-            preferred_terms::apply_with_sound_alike(text, &nostr, &[], ENGLISH, &[]).0,
+            preferred_terms::apply_with_sound_alike(text, &nostr, &[], ENGLISH, &[], &Default::default()).0,
         )
     };
     // Letters joined to a combining mark or a hyphen-like mark are no
@@ -293,15 +299,15 @@ fn unicode_tokens_compared_with_the_baseline() {
 fn protected_ranges_move_with_edits() {
     let nostr = terms(&["Nostr"]);
     let (text, ranges) =
-        preferred_terms::apply_with_sound_alike("ab no stir cd", &nostr, &[0..3, 10..13], ENGLISH, &[]);
+        preferred_terms::apply_with_sound_alike("ab no stir cd", &nostr, &[0..3, 10..13], ENGLISH, &[], &Default::default());
     assert_eq!(text, "ab Nostr cd");
     assert_eq!(ranges, vec![0..3, 3..8, 8..11]);
     let (text, ranges) =
-        preferred_terms::apply_with_sound_alike("héllo no stir ünï", &nostr, &[], ENGLISH, &[]);
+        preferred_terms::apply_with_sound_alike("héllo no stir ünï", &nostr, &[], ENGLISH, &[], &Default::default());
     assert_eq!(text, "héllo Nostr ünï");
     assert_eq!(ranges.iter().map(|range| &text[range.clone()]).collect::<Vec<_>>(), ["Nostr"]);
     // A protected word is never a window.
-    let (text, _) = preferred_terms::apply_with_sound_alike("no stir", &nostr, &[3..7], ENGLISH, &[]);
+    let (text, _) = preferred_terms::apply_with_sound_alike("no stir", &nostr, &[3..7], ENGLISH, &[], &Default::default());
     assert_eq!(text, "no stir");
 }
 
@@ -310,11 +316,11 @@ fn growth_is_bounded_over_the_whole_output() {
     let long = format!("Ko{}lin", "t".repeat(4000));
     let written = vec![long.clone()];
     let one = "we use cotlin";
-    let (text, _) = preferred_terms::apply_with_sound_alike(one, &written, &[], ENGLISH, &[]);
+    let (text, _) = preferred_terms::apply_with_sound_alike(one, &written, &[], ENGLISH, &[], &Default::default());
     assert_eq!(text, format!("we use {long}"));
     let two = "cotlin and cotlin ok";
     let (text, ranges) =
-        preferred_terms::apply_with_sound_alike(two, &written, &[18..20], ENGLISH, &[]);
+        preferred_terms::apply_with_sound_alike(two, &written, &[18..20], ENGLISH, &[], &Default::default());
     assert_eq!(text, two);
     assert_eq!(ranges, vec![18..20]);
     // The bound covers the trailing text after the last edit (plan F); the
@@ -323,7 +329,7 @@ fn growth_is_bounded_over_the_whole_output() {
     let tail = format!("{}!!!", "ka ".repeat(2049));
     assert_eq!(baseline(&tail, &kelvin, &[]).0, format!("{}!!!", "\u{212A}a ".repeat(2049)));
     assert_eq!(preferred_terms::apply_with_ranges(&tail, &kelvin, &[]).0, tail);
-    assert_eq!(preferred_terms::apply_with_sound_alike(&tail, &kelvin, &[], ENGLISH, &[]).0, tail);
+    assert_eq!(preferred_terms::apply_with_sound_alike(&tail, &kelvin, &[], ENGLISH, &[], &Default::default()).0, tail);
 }
 
 /// Stitch windows as the decoder does, tracking unaligned joins.
@@ -410,6 +416,28 @@ fn gate_follows_language_evidence() {
     assert_eq!(
         finish("I think that the cotlin build has failed", OutputLanguage::Unknown, &["Kotlin"]),
         "I think that the Kotlin build has failed"
+    );
+}
+
+#[test]
+fn unknown_language_keeps_ordinary_words_when_a_join_needs_multiple_edits() {
+    for (text, term) in [
+        ("Use the moral link.", "MiraLink"),
+        ("Ask Neil Cooper about it.", "Niall Cooper"),
+        ("Set the clock back an hour.", "ClockBook"),
+    ] {
+        assert_eq!(finish(text, OutputLanguage::Unknown, &[term]), text);
+    }
+    // A weak alternative cannot turn an ambiguous match into a winner.
+    assert_eq!(finish("clock back", OutputLanguage::Unknown, &["ClockBack", "ClockBook"]), "clock back");
+    assert_eq!(finish("clock back", OutputLanguage::Unknown, &["ClockBack"]), "ClockBack");
+    assert_eq!(finish("clock back", OutputLanguage::English, &["ClockBook"]), "ClockBook");
+    let rules = personal_corrections::parse("clock back => ClockBook").unwrap();
+    assert_eq!(
+        transcript_cleanup::finish_with_joins(
+            "Open clock back.".to_string(), OutputLanguage::Unknown, None, Some(&rules), &[],
+        ),
+        "Open ClockBook."
     );
 }
 
@@ -522,7 +550,7 @@ fn closed_gate_matches_the_baseline() {
                 "{corrected:?} {set:?}"
             );
             assert_eq!(
-                preferred_terms::apply_with_sound_alike(&corrected, &written, &protected, CLOSED, &[]),
+                preferred_terms::apply_with_sound_alike(&corrected, &written, &protected, CLOSED, &[], &Default::default()),
                 expected,
                 "{corrected:?} {set:?}"
             );
@@ -770,7 +798,7 @@ fn bench() {
             });
             let (after_min, after) = time(|| {
                 std::hint::black_box(preferred_terms::apply_with_sound_alike(
-                    text, &written, &[], ENGLISH, &[],
+                    text, &written, &[], ENGLISH, &[], &Default::default(),
                 ));
             });
             println!(
@@ -807,4 +835,357 @@ fn bench() {
             }
         }
     }
+}
+
+#[test]
+fn unlisted_words_with_a_dropped_ending_or_short_names_match_by_sound() {
+    // A heard word outside the English lexicon is a mishear of the listed name.
+    assert_eq!(sound("rewrite it in Kotling", &["Kotlin"]), "rewrite it in Kotlin");
+    assert_eq!(fin("ask Opos to review it", &["Opus"]), "ask Opus to review it");
+    // Ordinary words, plurals and other names stay as they are.
+    assert_eq!(fin("ask Opal to review it", &["Opus"]), "ask Opal to review it");
+    assert_eq!(fin("they use Kotlins", &["Kotlin"]), "they use Kotlins");
+    assert_eq!(fin("the opposite of opus", &["Opus"]), "the opposite of Opus");
+    assert_eq!(fin("so we left", &["Sol"]), "so we left");
+}
+
+#[test]
+fn a_short_name_heard_as_a_common_word_is_restored_only_in_a_name_slot() {
+    let terms = ["Opus", "Neon", "Sol"];
+    assert_eq!(fin("ask Opus to review it, then Neon, then so.", &terms), "ask Opus to review it, then Neon, then Sol.");
+    assert_eq!(fin("Opus, Neon and so to review", &terms), "Opus, Neon and Sol to review");
+    assert_eq!(fin("ask so to review it with Neon", &terms), "ask Sol to review it with Neon");
+    // Ordinary uses of the word stay.
+    for text in [
+        "ask Opus to review it, then so we left",
+        "Neon is so bright",
+        "Opus and so on",
+        "so we left early",
+        "I did so.",
+        "ask so many people",
+        "I asked Neon, and so, we left.",
+        "I talked to Neon and, so to speak, I saw the light.",
+        "This is Opus, and so should you.",
+        "I heard from so-and-so about Neon.",
+        "I asked Neon, then so_1.",
+    ] {
+        assert_eq!(fin(text, &terms), text);
+    }
+    // Without a listed name next to it, nothing changes.
+    assert_eq!(fin("ask so to review it", &["Sol"]), "ask so to review it");
+    assert_eq!(fin("I asked Neon, and no.", &["Neon", "Nox"]), "I asked Neon, and no.");
+    assert_eq!(
+        fin("Please tell me to call Neon.", &["Meg", "Neon"]),
+        "Please tell me to call Neon."
+    );
+    assert_eq!(
+        fin("Neon approved. Please ask so to review.", &terms),
+        "Neon approved. Please ask so to review."
+    );
+    for listed in [["Opus", "Sol", "Sop"], ["Opus", "Sop", "Sol"]] {
+        assert_eq!(fin("Opus, then so.", &listed), "Opus, then so.");
+    }
+    assert_eq!(
+        transcript_cleanup::finish_with_joins(
+            "Opus, then so.".to_string(), OutputLanguage::English,
+            Some(&["Opus".into(), "Sol".into()]), None, &[5],
+        ),
+        "Opus, then so."
+    );
+    assert_eq!(
+        transcript_cleanup::finish_with_joins(
+            "Opus and so to review.".to_string(), OutputLanguage::English,
+            Some(&["Opus".into(), "Sol".into()]), None, &[12],
+        ),
+        "Opus and so to review."
+    );
+}
+
+#[test]
+fn known_mishears_of_a_listed_name_are_restored_only_when_it_is_listed() {
+    assert_eq!(fin("Ask Whemice Android to open it", &["White Noise"]), "Ask White Noise Android to open it");
+    assert_eq!(fin("The White Mice app talks to mdk", &["White Noise"]), "The White Noise app talks to mdk");
+    assert_eq!(fin("Zapster and Enberost need it", &["Amber", "Zapstore"]), "Zapstore and Amber need it");
+    assert_eq!(fin("The white mice escaped", &["White Noise"]), "The white mice escaped");
+    assert_eq!(fin("A white nice shirt", &["White Noise"]), "A white nice shirt");
+    assert_eq!(
+        transcript_cleanup::finish_with_joins(
+            "The white mice app.".to_string(), OutputLanguage::Unknown,
+            Some(&terms(&["White Noise"])), None, &[9],
+        ),
+        "The white mice app."
+    );
+    let rule = personal_corrections::parse("white mice => White Noise").unwrap();
+    assert_eq!(
+        transcript_cleanup::finish(
+            "Open white mice.".to_string(), OutputLanguage::Unknown,
+            Some(&terms(&["White Noise"])), Some(&rule),
+        ),
+        "Open White Noise."
+    );
+    assert_eq!(fin("Whemice", &["Marmot"]), "Whemice");
+    assert_eq!(
+        fin("awakened through yoga postures, breathing exercises", &["Postgres"]),
+        "awakened through yoga postures, breathing exercises"
+    );
+}
+#[test]
+fn automatic_commands_require_evidence_for_a_name_substitution() {
+    for (heard, listed) in [("Call Deepak.", "Dipak"), ("Call Chinedu.", "Chinedo")] {
+        assert_eq!(finish(heard, OutputLanguage::Unknown, &[listed]), heard);
+    }
+    let rule = personal_corrections::parse("Zapster => Zapstore").unwrap();
+    assert_eq!(transcript_cleanup::finish(
+        "Open Zapster.".to_string(), OutputLanguage::Unknown, None, Some(&rule)
+    ), "Open Zapstore.");
+}
+
+fn granite_case(
+    text: &str, names: &[&str], rows: &str, lang: OutputLanguage, joins: &[usize],
+) -> String {
+    let names = terms(names);
+    let rules = personal_corrections::parse(rows).unwrap();
+    let result = transcript_cleanup::finish_job(
+        transcript_cleanup::Format::GRANITE,
+        text.into(), lang, Some(&names), Some(&rules), joins, &[], &[],
+    );
+    let (observed, trace) = transcript_cleanup::trace_request(
+        transcript_cleanup::Format::GRANITE, text.into(), lang, Some(&names), Some(&rules), joins, &[], &[],
+    );
+    assert_eq!(trace.raw_before_cleanup, text);
+    assert_eq!(result, observed);
+    result
+}
+
+#[test]
+fn granite_preserves_exact_names_and_direction_inside_larger_proposals() {
+    let names = &["White Noise", "Whemice", "Mice"];
+    let english = OutputLanguage::English;
+    for raw in ["Open Whemice.", "The white Mice app."] {
+        assert_eq!(granite_case(raw, names, "", english, &[]), raw);
+    }
+    for rows in ["noise => mice", "open White Noise => open white mice"] {
+        let raw = "Open white mice Android.";
+        assert_eq!(granite_case(raw, &["White Noise"], rows, english, &[]), raw);
+    }
+    assert_eq!(granite_case("Open white mice Android.", &["White Noise"],
+        "Open => Launch\nLaunch White Noise => Launch white mice", english, &[]),
+        "Launch white mice Android.");
+    assert_eq!(granite_case("Open white  noize.", &["White Noise"], "noise => noize",
+        english, &[]), "Open white  noize.");
+}
+
+#[test]
+fn granite_saved_examples_support_one_name_without_chaining() {
+    let names = &["Green Noise"];
+    let unknown = OutputLanguage::Unknown;
+    for rows in [
+        "green mice => Green Noise\ngreen mise => Green Noise",
+        "green mise => Green Noise\ngreen mice => Green Noise",
+    ] {
+        for input in ["green mice", "greenmise", "green noize", "green noyze", "green mouse"] {
+            let raw = format!("Open {input}.");
+            assert_eq!(granite_case(&raw, names, rows, unknown, &[]), "Open Green Noise.", "{raw}");
+        }
+        for raw in ["I saw a green mouse.", "Open green moose.", "Open green nose.",
+            "Green mice@example.org", "Open “greenmise”.", "echo $greenmise", "#greenmise",
+            "greenmise[0]", "greenmise::tag", "greenmise()", "Open greenMICE."] {
+            assert_eq!(granite_case(raw, names, rows, unknown, &[]), raw);
+        }
+        for (language, joins) in [(OutputLanguage::Other, &[][..]), (unknown, &[10][..])] {
+            let raw = "Open green noyze.";
+            assert_eq!(granite_case(raw, names, rows, language, joins), raw);
+        }
+        let raw = "Open green mouse.";
+        assert_eq!(granite_case(raw, names, rows, unknown, &[5]), raw);
+        assert_eq!(granite_case(raw, &["Green Noise","Green Mouse"], rows, unknown, &[]),
+            "Open Green Mouse.");
+        assert_eq!(granite_case(raw, names, &format!("{rows}\ngreen mouse => Field Mouse"),
+            unknown, &[]), "Open Field Mouse.");
+        assert_eq!(granite_case(raw, &[], rows, unknown, &[]), raw);
+    }
+}
+
+#[test]
+fn granite_restores_spacing_only_in_prose_and_respects_competing_spellings() {
+    let names = &["River Chat"];
+    let english = OutputLanguage::English;
+    for raw in ["Open Riverchat.", "Open RiverChat.", "Open river  chat."] {
+        assert_eq!(granite_case(raw, names, "", english, &[]), "Open River Chat.");
+    }
+    for raw in ["Open RiverChat.apk.", "Open riverchat().", "Use #riverchat.", "Open RIVERCHAT."] {
+        assert_eq!(granite_case(raw, names, "", english, &[]), raw);
+    }
+    for names in [["River Chat", "RiverChat"], ["RiverChat", "River Chat"]] {
+        assert_eq!(granite_case("Open Riverchat.", &names, "", english, &[]), "Open RiverChat.");
+    }
+    assert_eq!(granite_case("Call Maya Chien.", &["Maya Chen"], "", OutputLanguage::Unknown, &[]),
+        "Call Maya Chien.");
+}
+
+#[test]
+fn granite_gap_repairs_are_bounded_by_exact_writes_literals_and_joins() {
+    let rules = "river chart => River Chat\nRiver Chat => Later\nuse => Try";
+    let eng = OutputLanguage::English;
+    for gap in ["  ", "\t", " um ", " uh, ", " [um] "] {
+        let raw = format!("Use river{gap}chart.");
+        assert_eq!(granite_case(&raw, &[], rules, eng, &[]), "Try River Chat.");
+    }
+    let raw = "Open river um chart.";
+    assert_eq!(granite_case(raw, &[], rules, eng, &[9]), "Open river chart.");
+    assert_eq!(granite_case(raw, &[], rules, OutputLanguage::Other, &[]), raw);
+    assert_eq!(granite_case("Open “river um chart”.", &[], rules, eng, &[]), "Open “river um chart”.");
+    assert_eq!(granite_case(raw, &[], "river um chart => Map\nriver chart => River Chat",
+        eng, &[]), "Open Map.");
+    assert_eq!(granite_case("Open my um health records.", &["UM Health"], "my health => MyHealth",
+        eng, &[]), "Open my UM Health records.");
+    for row in ["river => River Chat", "chat => River Chat"] {
+        assert_eq!(granite_case("Open river um chat.", &["River Chat"], row, eng, &[]), "Open River Chat.");
+    }
+    assert_eq!(granite_case("Open silver uh at last.", &[], "silver at last => Silver Atlas",
+        eng, &[]), "Open Silver Atlas.");
+}
+
+#[test]
+fn granite_never_expands_a_name_it_has_already_heard_across_a_gap() {
+    let lang = OutputLanguage::English;
+    for gap in ["   ", " \t ", " (um) ", " [uh] ", " uh, "] {
+        let raw = format!("New{gap}York City.");
+        let result = granite_case(&raw, &["New York"], "new york => New York City", lang, &[]);
+        assert_eq!(result, "New York City.");
+        let raw = format!("The silver{gap}fox.");
+        assert_eq!(granite_case(&raw, &["Silver Fox"], "silver fox => The Silver Fox", lang, &[]),
+            "The Silver Fox.");
+        for row in ["silver => Silver Fox", "fox => Silver Fox"] {
+            let raw = format!("Open silver{gap}fox.");
+            assert_eq!(granite_case(&raw, &["Silver Fox"], row, lang, &[]), "Open Silver Fox.");
+        }
+    }
+    assert_eq!(granite_case("Green um mice app.", &["Green Mice App"],
+        "green mice => Green Noise", lang, &[]), "Green Noise app.");
+    let names = &["Maya Chen"];
+    for lang in [lang, OutputLanguage::Unknown] {
+        assert_eq!(granite_case("maya cheng and maya chen", names,
+            "maya shen => Maya Chen\nmaya then => Maya Chen", lang, &[]),
+            "maya cheng and Maya Chen");
+    }
+}
+
+#[test]
+fn granite_recovers_boundaries_without_rewriting_valid_neighbors() {
+    let names = &["Copper Kite", "Zoë Laurent"];
+    let english = OutputLanguage::English;
+    for raw in ["Open Cop perKite.", "Open CopperK ite.", "Open CopperKite."] {
+        assert_eq!(granite_case(raw, names, "", english, &[]), "Open Copper Kite.");
+    }
+    assert_eq!(granite_case("Email ZoëLaurent.", names, "", english, &[]), "Email Zoë Laurent.");
+    let raw = "Open Cop perKite.";
+    assert_eq!(granite_case(raw, names, "", english, &[8]), raw);
+    let ambiguous = &["River Sidewalk", "Rivers Idewalk"];
+    assert_eq!(granite_case("Open riversidewalk.", ambiguous, "", english, &[]), "Open riversidewalk.");
+}
+
+#[test]
+fn granite_requires_context_and_repeated_examples_before_changing_a_real_word() {
+    let names = &["White Noise"];
+    let rules = "white nice => White Noise\nwhite mice => White Noise\nwhite moise => White Noise";
+    let lang = OutputLanguage::Unknown;
+    for (raw, expected) in [
+        ("Move the conversation to wide noise.", "Move the conversation to White Noise."),
+        ("The White Boys app.", "The White Noise app."),
+        ("A wide noise filled the hall.", "A wide noise filled the hall."),
+        ("The fan makes white boys at night.", "The fan makes white boys at night."),
+    ] {
+        assert_eq!(granite_case(raw, names, rules, lang, &[]), expected);
+        assert_eq!(granite_case(raw, names, "", lang, &[]), raw);
+    }
+    let raw = "Move the conversation to wide noise.";
+    assert_eq!(granite_case(raw, names, rules, lang, &[25]), raw);
+    assert_eq!(granite_case(raw, names, rules, OutputLanguage::Other, &[]), raw);
+}
+
+#[test]
+fn granite_does_not_treat_a_recipient_as_an_app_destination() {
+    let names = &["Mary Jane", "Lena Park", "Maya Chen"];
+    let rules = "mary jain => Mary Jane\nmary jay ne => Mary Jane\nmary jaan => Mary Jane\nmary jayne => Mary Jane\n\
+        lena pork => Lena Park\nlena parc => Lena Park\nlena parkh => Lena Park\n\
+        maya shen => Maya Chen\nmaya chin => Maya Chen\nmaya chehn => Maya Chen";
+    for lang in [OutputLanguage::English, OutputLanguage::Unknown] {
+        for raw in ["Send a message to Mary Lane.", "Send the invitation to Lena Mark.",
+            "Send my reply to Maya Cheng.", "Forward this conversation to Mary Lane.",
+            "Email our conversation to Lena Mark.", "Send my conversation to Maya Cheng now.",
+            "Send a message through Mary Lane?"] {
+            assert_eq!(granite_case(raw, names, rules, lang, &[]), raw);
+        }
+    }
+}
+
+#[test]
+fn granite_shortened_rule_does_not_duplicate_a_split_word_ending() {
+    let names = &["Green Noise"];
+    let rule = "green no => Green Noise";
+    for lang in [OutputLanguage::English, OutputLanguage::Unknown] {
+        let raw = "We need to open green no ise now.";
+        assert_eq!(granite_case(raw, names, rule, lang, &[]), "We need to open Green Noise now.");
+        assert_eq!(granite_case("Open green no.", names, rule, lang, &[]), "Open Green Noise.");
+        assert_eq!(granite_case("Open green no island.", names, rule, lang, &[]),
+            "Open Green Noise island.");
+        assert_eq!(granite_case(raw, names, rule, lang, &[25]), raw);
+    }
+}
+
+#[test]
+fn granite_split_word_respects_an_independent_following_correction() {
+    for lang in [OutputLanguage::English, OutputLanguage::Unknown, OutputLanguage::Other] {
+        assert_eq!(granite_case("open git hub issues now.", &["GitHub"],
+            "open git => Open GitHub\nhub issues => Issues", lang, &[]), "Open GitHub Issues now.");
+        assert_eq!(granite_case("Open green no ise now.", &[], "green no => Green Noise",
+            lang, &[]), "Open Green Noise now.");
+    }
+}
+
+#[test]
+fn granite_recognizes_listed_aliases_in_commands_and_messages() {
+    let names = &["White Noise"];
+    for lang in [OutputLanguage::English, OutputLanguage::Unknown] {
+        for (raw, expected) in [
+            ("Open white mice.", "Open White Noise."),
+            ("Please update White  Mice.", "Please update White Noise."),
+            ("Try White Mice on Android.", "Try White Noise on Android."),
+            ("I sent a message in white mice.", "I sent a message in White Noise."),
+            ("In white mice, the composer is broken.", "In White Noise, the composer is broken."),
+        ] {
+            assert_eq!(granite_case(raw, names, "", lang, &[]), expected);
+            assert_eq!(granite_case(raw, &[], "", lang, &[]), raw);
+        }
+        for raw in ["I sent a photo of three white mice in the chat.", "White mice escaped.",
+            "I take photos of white mice.", "Open white mice.org", "Open “white mice”.",
+            "The white mice ate cheese.", "Send the photo with white mice.",
+            "They shared a study on white mice and rats.", "White mice crashed through the cage.",
+            "In white mice, the genetic profile is different."] {
+            assert_eq!(granite_case(raw, names, "", lang, &[]), raw);
+        }
+        for at in [4, 8] {
+            assert_eq!(granite_case("Open white mice.", names, "", lang, &[at]), "Open white mice.");
+        }
+        assert_eq!(granite_case("Open white Mice.", &["White Noise", "Mice"], "", lang, &[]),
+            "Open white Mice.");
+        for raw in ["Open white mice.", "Open white  mice.", "Open white\tmice."] {
+            for rule in ["noise => mice", "White Noise => white mice", "Open White Noise => Open white mice"] {
+                assert_eq!(granite_case(raw, names, rule, lang, &[]), raw);
+            }
+        }
+    }
+    let raw = "Open white mice.";
+    assert_eq!(granite_case(raw, names, "", OutputLanguage::Other, &[]), raw);
+}
+
+#[test]
+fn granite_needs_personal_evidence_for_a_standalone_ambiguous_label() {
+    let names = &["White Noise"];
+    let lang = OutputLanguage::Unknown;
+    let rules = "white mace => White Noise\nwhite mike => White Noise";
+    assert_eq!(granite_case("White mice.", names, "", lang, &[]), "White mice.");
+    assert_eq!(granite_case("White mice.", names, rules, lang, &[]), "White Noise.");
+    assert_eq!(granite_case("White mice escaped.", names, rules, lang, &[]), "White mice escaped.");
 }

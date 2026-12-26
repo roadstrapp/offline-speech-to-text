@@ -42,4 +42,5 @@
     <color name="ime_text">#333333</color>
     <color name="ime_hint">#888888</color>
     <color name="ime_key_bg">#DDDDDD</color>
+    <color name="ostt_divider">#DDD5C9</color>
 </resources>

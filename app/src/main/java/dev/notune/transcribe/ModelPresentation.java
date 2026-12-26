@@ -14,6 +14,25 @@ public final class ModelPresentation {
         if (descriptor == null) return "Model";
         if ("parakeet-tdt-0.6b-v3-q4km".equals(descriptor.id)) return "Parakeet v3";
         if ("parakeet-primeline-q4km".equals(descriptor.id)) return "Parakeet primeLine";
+        switch (descriptor.fileName) {
+            case ModelCatalog.GRANITE_4_1_2B_FILE: return "Granite 4.1 2B";
+            case ModelCatalog.CANARY_FLASH_FILE: return "Canary 180M Flash";
+            case "canary-1b-v2-Q4_K_M.gguf": return "Canary 1B v2";
+            case ModelCatalog.PARAKEET_V2_FILE: return "Parakeet TDT v2";
+            case "parakeet-ultra-Q4_K_M.gguf": return "Parakeet Ultra";
+            case "whisper-tiny.en-Q4_K_M.gguf": return "Whisper Tiny.en";
+            case "whisper-tiny-Q4_K_M.gguf": return "Whisper Tiny";
+            case "whisper-base-Q4_K_M.gguf": return "Whisper Base";
+            case "whisper-small-Q4_K_M.gguf": return "Whisper Small";
+            case "whisper-medium-Q4_K_M.gguf": return "Whisper Medium";
+            case ModelCatalog.WHISPER_TURBO_FILE: return "Whisper Large v3 Turbo";
+            case "whisper-large-v3-Q4_K_M.gguf": return "Whisper Large v3";
+            case ModelCatalog.COHERE_2_NANO_FILE: return "Cohere Transcribe 2 Nano";
+            case ModelCatalog.GIGAAM_V4_FILE: return "GigaAM v4";
+            case ModelCatalog.GIGAAM_MULTILINGUAL_FILE: return "GigaAM Multilingual v2";
+            case ModelCatalog.NEMOTRON_UNIFIED_FILE: return "Nemotron Unified";
+            case ModelCatalog.RUMBLE_2_FLASH_FILE: return "Rumble 2 Flash";
+        }
         String label = descriptor.displayName.replaceAll("\\s*·\\s*Q[0-9][A-Za-z0-9_]*$", "");
         return label.trim();
     }

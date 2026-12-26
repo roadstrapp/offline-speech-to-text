@@ -135,10 +135,11 @@ struct CallerJob {
     /// The one published `EndReason` (0 until the input ends); set by whoever
     /// finalizes the input, and the only source of the tail's priority.
     end_reason: AtomicU8,
-    /// Words the caller sent for this request; see `request_terms`.
-    request_terms: Vec<String>,
+    request: engine::RecognitionRequest,
     /// Audio from neighbouring requests the caller declared as context only.
     edges: Mutex<crate::context_edges::EdgeAudio>,
+    /// Whether the request's Java callback captured an opt-in transcript diagnostic token.
+    trace_transcript: bool,
     started_at: Instant,
     jvm: Arc<jni::JavaVM>,
     target: GlobalRef,
@@ -178,6 +179,90 @@ fn call_results(env: &mut JNIEnv, obj: &JObject, text: &str) {
     }
 }
 
+fn call_wants_transcript_diagnostic(env: &mut JNIEnv, obj: &JObject) -> bool {
+    let result = env
+        .call_method(obj, "wantsTranscriptDiagnostic", "()Z", &[])
+        .and_then(|value| value.z());
+    if env.exception_check().unwrap_or(true) {
+        let _ = env.exception_clear();
+        return false;
+    }
+    match result {
+        Ok(flag) => flag,
+        Err(_) => {
+            let _ = env.exception_clear();
+            false
+        }
+    }
+}
+
+fn saturating_jint(count: usize) -> jint {
+    jint::try_from(count).unwrap_or(jint::MAX)
+}
+
+/// Delivers the opt-in transcript diagnostic trace and final result in one JNI call
+/// (one main-handler delivery). Returns `false` if JNI failed before invocation so
+/// the caller can fall back to plain `onResults`.
+fn call_results_with_transcript_diagnostic(
+    env: &mut JNIEnv,
+    obj: &JObject,
+    text: &str,
+    trace: &engine::TranscriptDiagnosticTrace,
+) -> bool {
+    let called = env.with_local_frame(16, |env| -> jni::errors::Result<()> {
+        let jtext = env.new_string(text)?;
+        let jmodel = env.new_string(&trace.model)?;
+        let jlang = env.new_string(trace.output_language.as_str())?;
+        let jraw = env.new_string(&trace.stages.raw_before_cleanup)?;
+        let jafter_corrections = env.new_string(&trace.stages.after_corrections)?;
+        let jafter_preferred = env.new_string(&trace.stages.after_preferred)?;
+        let jafter_request = env.new_string(&trace.stages.after_request)?;
+        let jtrace_result_owned = if trace.stages.result != text {
+            Some(env.new_string(&trace.stages.result)?)
+        } else {
+            None
+        };
+        let jtrace_result = jtrace_result_owned.as_ref().unwrap_or(&jtext);
+        env.call_method(
+            obj,
+            "onResultsWithTranscriptDiagnostic",
+            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IIIILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+            &[
+                (&jtext).into(),
+                (&jmodel).into(),
+                (&jlang).into(),
+                JValue::Int(saturating_jint(trace.corrections)),
+                JValue::Int(saturating_jint(trace.preferred)),
+                JValue::Int(saturating_jint(trace.request_terms)),
+                JValue::Int(saturating_jint(trace.vocabulary)),
+                (&jraw).into(),
+                (&jafter_corrections).into(),
+                (&jafter_preferred).into(),
+                (&jafter_request).into(),
+                jtrace_result.into(),
+            ],
+        )?;
+        Ok(())
+    });
+    if called.is_err() || env.exception_check().unwrap_or(true) {
+        let _ = env.exception_clear();
+        return false;
+    }
+    true
+}
+
+#[cfg(test)]
+mod transcript_diagnostic_tests {
+    use super::saturating_jint;
+
+    #[test]
+    fn saturating_jint_clamps_overflow() {
+        assert_eq!(saturating_jint(0), 0);
+        assert_eq!(saturating_jint(42), 42);
+        assert_eq!(saturating_jint(usize::MAX), jni::sys::jint::MAX);
+    }
+}
+
 /// Where a caller job's time went; `-1` for a stage that never happened.
 fn call_caller_timing(env: &mut JNIEnv, obj: &JObject, job: &CallerJob, timing: &CallerTiming, result_ms: u64) {
     let values = caller_timing_values(
@@ -213,27 +298,58 @@ fn call_metrics(env: &mut JNIEnv, obj: &JObject, audio_ms: u64, compute_ms: u64)
     }
 }
 
-/// The request's `EXTRA_BIASING_STRINGS`, one word per line as the service joined them
-/// (null when the caller sent none). Bounded and validated again here; never logged.
-fn request_terms(env: &mut JNIEnv, words: &JString) -> Vec<String> {
-    if words.is_null() {
-        return Vec::new();
-    }
-    match env.get_string(words) {
-        Ok(raw) => crate::custom_terms::parse_request_terms(&String::from(raw)),
-        Err(_) => {
-            let _ = env.exception_clear();
-            Vec::new()
+#[no_mangle]
+pub extern "system" fn Java_dev_notune_transcribe_VoiceRecognitionService_snapshotModelIdentity(
+    mut env: JNIEnv,
+    _class: jni::objects::JClass,
+    path: JString,
+) -> jni::sys::jstring {
+    let path: String = match env.get_string(&path) {
+        Ok(value) => value.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let Some(file) = crate::granite_acoustic::ModelFile::snapshot(std::path::Path::new(&path)) else {
+        return std::ptr::null_mut();
+    };
+    env.new_string(file.identity.request_key())
+        .map_or(std::ptr::null_mut(), |identity| identity.into_raw())
+}
+
+/// JNI inputs are scoped to this request. Terms were sanitized by Java, and
+/// are bounded again here. Language/model options came from local admission.
+pub(crate) fn recognition_request(
+    env: &mut JNIEnv,
+    words: &JString,
+    language: &JString,
+    model_identity: &JString,
+) -> engine::RecognitionRequest {
+    fn optional_string(env: &mut JNIEnv, value: &JString) -> Option<String> {
+        if value.is_null() {
+            return None;
         }
+        match env.get_string(value) {
+            Ok(raw) => Some(String::from(raw)),
+            Err(_) => {
+                let _ = env.exception_clear();
+                None
+            }
+        }
+    }
+
+    engine::RecognitionRequest {
+        terms: optional_string(env, words).as_deref()
+            .map(crate::custom_terms::parse_request_terms).unwrap_or_default(),
+        language: optional_string(env, language),
+        model_identity: optional_string(env, model_identity),
     }
 }
 
 // --- JNI entry points ---------------------------------------------------------
 
-/// Called from `onCreate`. Warms up the model in the background so the first
-/// recognition after a cold bind is as fast as possible.
+/// Starts model loading alongside microphone capture. A support-only bind
+/// does not start loading.
 #[no_mangle]
-pub unsafe extern "system" fn Java_dev_notune_transcribe_VoiceRecognitionService_initNative(
+pub unsafe extern "system" fn Java_dev_notune_transcribe_VoiceRecognitionService_warmModel(
     env: JNIEnv,
     _class: JClass,
     service: JObject,
@@ -264,8 +380,10 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_VoiceRecognitionService
     _class: JClass,
     service: JObject,
     biasing_words: JString,
+    language: JString,
+    model_identity: JString,
 ) {
-    let request_terms = request_terms(&mut env, &biasing_words);
+    let request = recognition_request(&mut env, &biasing_words, &language, &model_identity);
     let jvm = match env.get_java_vm() {
         Ok(vm) => Arc::new(vm),
         Err(_) => return,
@@ -275,7 +393,7 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_VoiceRecognitionService
         Err(_) => return,
     };
 
-    let (shared, stream_holder) = match begin_session(&jvm, target, request_terms) {
+    let (shared, stream_holder) = match begin_session(&jvm, target, request) {
         Some(session) => session,
         None => return,
     };
@@ -375,6 +493,8 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_VoiceRecognitionService
     channel_count: jint,
     encoding: jint,
     biasing_words: JString,
+    language: JString,
+    model_identity: JString,
     leading_context_ms: jint,
     trailing_context_ms: jint,
 ) -> jboolean {
@@ -383,7 +503,7 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_VoiceRecognitionService
         return JNI_FALSE;
     }
     let source = File::from_raw_fd(fd);
-    let request_terms = request_terms(&mut env, &biasing_words);
+    let request = recognition_request(&mut env, &biasing_words, &language, &model_identity);
     let jvm = match env.get_java_vm() {
         Ok(vm) => Arc::new(vm),
         Err(_) => {
@@ -415,6 +535,7 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_VoiceRecognitionService
     let Some(edges) = crate::context_edges::EdgeAudio::new(leading_context_ms, trailing_context_ms) else {
         return deliver_start_error(&jvm, &target, ERROR_AUDIO);
     };
+    let trace_transcript = call_wants_transcript_diagnostic(&mut env, target.as_obj());
 
     let job = {
         let mut slot = CALLER_JOB.lock().unwrap();
@@ -434,8 +555,9 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_VoiceRecognitionService
             first_data_ms: AtomicU64::new(u64::MAX),
             input_end_ms: AtomicU64::new(u64::MAX),
             end_reason: AtomicU8::new(0),
-            request_terms,
+            request,
             edges: Mutex::new(edges),
+            trace_transcript,
             started_at: Instant::now(),
             jvm: jvm.clone(),
             target,
@@ -605,7 +727,7 @@ fn fail_microphone(env: &mut JNIEnv, shared: &Arc<Endpoint>) {
 fn begin_session(
     jvm: &Arc<jni::JavaVM>,
     target: GlobalRef,
-    request_terms: Vec<String>,
+    request: engine::RecognitionRequest,
 ) -> Option<(Arc<Endpoint>, Arc<Mutex<Option<SendStream>>>)> {
     // A second wrapper start must never replace the process-global owner.
     // Busy, not an audio fault: the keyboard, popup or long recording holds
@@ -625,10 +747,10 @@ fn begin_session(
     }
 
     let now = Instant::now();
-    let background = Arc::new(BackgroundTranscriber::start_with_request_terms(
+    let background = Arc::new(BackgroundTranscriber::start_recognition_request(
         jvm.clone(),
         target.clone(),
-        request_terms,
+        request,
     ));
     let shared = Arc::new(Endpoint {
         audio_buffer: Mutex::new(CaptureBuffer::default()),
@@ -709,6 +831,7 @@ fn read_caller_audio(job: Arc<CallerJob>, source: File, format: SourceFormat) {
     let mut carry: Vec<u8> = Vec::new();
     let mut mono: Vec<f32> = Vec::new();
     let mut frames: Vec<f32> = Vec::new();
+    let mut own = Vec::new();
     let mut analyzer = AudioAnalyzer::new();
 
     let end = caller_audio_input::drain(
@@ -726,7 +849,7 @@ fn read_caller_audio(job: Arc<CallerJob>, source: File, format: SourceFormat) {
             frames.clear();
             resampler.push(&mono, &mut frames);
             if !frames.is_empty() {
-                caller_audio_callback(&job, &frames, &mut analyzer);
+                caller_audio_callback(&job, &frames, &mut analyzer, &mut own);
             }
         },
     );
@@ -794,18 +917,23 @@ fn lock_edges(job: &CallerJob) -> std::sync::MutexGuard<'_, crate::context_edges
 }
 
 /// Separates declared context from the request's own audio, then queues the latter.
-fn caller_audio_callback(job: &Arc<CallerJob>, data: &[f32], analyzer: &mut AudioAnalyzer) {
-    let mut own = Vec::new();
+fn caller_audio_callback(
+    job: &Arc<CallerJob>,
+    data: &[f32],
+    analyzer: &mut AudioAnalyzer,
+    own: &mut Vec<f32>,
+) {
     {
         let mut edges = lock_edges(job);
         if !edges.is_active() {
             drop(edges);
             return queue_own_audio(job, data, analyzer);
         }
-        edges.admit(data, &mut own);
+        edges.admit(data, own);
     }
     if !own.is_empty() {
-        queue_own_audio(job, &own, analyzer);
+        queue_own_audio(job, own, analyzer);
+        own.clear();
     }
 }
 
@@ -905,14 +1033,22 @@ fn decode_caller_audio(job: Arc<CallerJob>) {
             call_outcome(&mut env, target, 3, job.queue.total_samples().saturating_mul(1000) / 16000);
             call_error(&mut env, target, ERROR_SERVER);
         }
-        CallerDecode::Text { text, audio_ms } => {
+        CallerDecode::Text { text, audio_ms, trace } => {
             call_metrics(&mut env, target, audio_ms, timing.decode_ms.unwrap_or(0));
             if text.trim().is_empty() {
                 call_outcome(&mut env, target, 2, audio_ms);
                 call_error(&mut env, target, ERROR_NO_MATCH);
             } else {
                 call_outcome(&mut env, target, 0, audio_ms);
-                call_results(&mut env, target, &text);
+                let delivered = match trace {
+                    Some(trace) if !job.cancelled.load(Ordering::SeqCst) => {
+                        call_results_with_transcript_diagnostic(&mut env, target, &text, &trace)
+                    }
+                    _ => false,
+                };
+                if !delivered {
+                    call_results(&mut env, target, &text);
+                }
             }
         }
     }
@@ -940,6 +1076,7 @@ enum CallerDecode {
     Text {
         text: String,
         audio_ms: u64,
+        trace: Option<engine::TranscriptDiagnosticTrace>,
     },
 }
 
@@ -985,14 +1122,23 @@ fn run_caller_decode(job: &Arc<CallerJob>, timing: &mut CallerTiming) -> CallerD
         let eng = engine::get_engine().ok_or_else(|| "model not loaded".to_string())?;
         let setup = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let guard = eng.lock().unwrap_or_else(|p| p.into_inner());
-            (guard.file_window_limit(), guard.begin_request_transcription(&job.request_terms))
+            let model_basename = if job.trace_transcript {
+                Some(guard.loaded_model_basename())
+            } else {
+                None
+            };
+            Ok::<_, String>((
+                guard.file_window_limit(),
+                guard.begin_request_transcription(&job.request)?,
+                model_basename,
+            ))
         }))
-        .map_err(|_| "transcription setup failed unexpectedly".to_string())?;
+        .map_err(|_| "transcription setup failed unexpectedly".to_string())??;
         Ok((eng, setup))
     })();
     // Recorded on failure too, so a slow failed load is visible.
     add_stage(&mut timing.warmup_ms, warmup_started);
-    let (eng, (limit, mut transcription)) = match warm {
+    let (eng, (limit, mut transcription, model_basename)) = match warm {
         Ok(warm) => warm,
         Err(error) => return CallerDecode::Failed(error),
     };
@@ -1048,11 +1194,22 @@ fn run_caller_decode(job: &Arc<CallerJob>, timing: &mut CallerTiming) -> CallerD
                     return CallerDecode::Stopped;
                 }
                 let started = Instant::now();
-                let text = engine::Engine::finish_file_job(transcription, assembled);
+                let (text, trace) = match model_basename {
+                    Some(model) => {
+                        let (text, trace) = engine::Engine::finish_file_job_with_trace(
+                            transcription,
+                            assembled,
+                            model,
+                        );
+                        (text, Some(trace))
+                    }
+                    None => (engine::Engine::finish_file_job(transcription, assembled), None),
+                };
                 add_stage(&mut timing.decode_ms, started);
                 return CallerDecode::Text {
                     text,
                     audio_ms: total.saturating_mul(1000) / 16000,
+                    trace,
                 };
             }
         }

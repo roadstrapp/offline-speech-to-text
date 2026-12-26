@@ -150,6 +150,40 @@ pub(crate) fn compile_vocabulary(own: Option<&[String]>, request: &[String]) -> 
         .collect()
 }
 
+/// Small-caller threshold for Granite speech-LLM keyword prompts. Unlike Parakeet's
+/// trie bonus, Granite places every keyword into the autoregressive LLM prompt, where
+/// a bulk caller dictionary (e.g. a keyboard's hundreds of ordinary words) slows down
+/// prefill and forces punctuation-dropping keyword mode even without user terms.
+const GRANITE_SMALL_REQUEST_LIMIT: usize = 32;
+
+/// Keyword-prompt terms for a Granite speech-LLM job: always keeps the user's own
+/// preferred words, and appends caller request terms only when the caller sent a
+/// small focused list (within `GRANITE_SMALL_REQUEST_LIMIT`), capped at `MAX_TERMS`
+/// total. Bulk caller dictionaries still apply via `preferred_terms::apply_request`.
+pub(crate) fn compile_granite_vocabulary(own: Option<&[String]>, request: &[String]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for term in own.unwrap_or_default() {
+        if out.len() == MAX_TERMS {
+            break;
+        }
+        if seen.insert(term.to_lowercase()) {
+            out.push(term.clone());
+        }
+    }
+    if request.len() <= GRANITE_SMALL_REQUEST_LIMIT {
+        for term in request {
+            if out.len() == MAX_TERMS {
+                break;
+            }
+            if seen.insert(term.to_lowercase()) {
+                out.push(term.clone());
+            }
+        }
+    }
+    out
+}
+
 /// The Whisper prompt for one job: the user's own words exactly as `compile_prompt`
 /// places them, then the request's words in the caller's order while they fit in the
 /// same bound. A request can therefore never push one of the user's words out.

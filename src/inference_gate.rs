@@ -6,6 +6,8 @@ use std::sync::{Condvar, Mutex};
 #[derive(Default)]
 struct State {
     busy: bool,
+    waiting: usize,
+    revoke_preview: Option<Box<dyn FnOnce() + Send>>,
     /// Ticket for the next interactive arrival.
     next_ticket: u64,
     /// Ticket of the next interactive admission; equal to `next_ticket` when none waits.
@@ -31,25 +33,46 @@ impl Gate {
                     None => state.serving != state.next_ticket,
                 }
         };
+        state.waiting += 1;
+        if let Some(revoke) = state.revoke_preview.take() {
+            revoke();
+        }
         while blocked(&state) {
             state = self.ready.wait(state).unwrap_or_else(|p| p.into_inner());
         }
+        state.waiting -= 1;
         if ticket.is_some() {
             state.serving += 1;
         }
         state.busy = true;
         Permit(self)
     }
+
+    /// The native stream leases its weights until drop. Ordinary decodes
+    /// revoke this permit so it only holds the lease while inference is idle.
+    /// The callback only signals cancellation and must never wait for the worker.
+    pub(crate) fn try_preview(&self, revoke: impl FnOnce() + Send + 'static) -> Option<Permit<'_>> {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if state.busy || state.waiting != 0 {
+            return None;
+        }
+        state.busy = true;
+        state.revoke_preview = Some(Box::new(revoke));
+        Some(Permit(self))
+    }
 }
 impl Drop for Permit<'_> {
     fn drop(&mut self) {
-        self.0.state.lock().unwrap_or_else(|p| p.into_inner()).busy = false;
+        let mut state = self.0.state.lock().unwrap_or_else(|p| p.into_inner());
+        state.revoke_preview = None;
+        state.busy = false;
         self.0.ready.notify_all();
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{mpsc, Arc};
     #[test]
     fn interactive_waiter_precedes_next_background_window() {
@@ -114,5 +137,28 @@ mod tests {
             panic!("injected");
         });
         let _permit = gate.acquire(true);
+    }
+
+    #[test]
+    fn ordinary_inference_cancels_the_preview_before_waiting_for_its_lease() {
+        for interactive in [true, false] {
+            let gate = Arc::new(Gate::default());
+            let cancelled = Arc::new(AtomicBool::new(false));
+            let revoked = cancelled.clone();
+            let preview = gate
+                .try_preview(move || revoked.store(true, Ordering::SeqCst))
+                .unwrap();
+            let other_gate = gate.clone();
+            let decode = std::thread::spawn(move || {
+                let _permit = other_gate.acquire(interactive);
+            });
+            while !cancelled.load(Ordering::SeqCst) {
+                std::thread::yield_now();
+            }
+            assert!(gate.try_preview(|| {}).is_none());
+            drop(preview);
+            decode.join().unwrap();
+            assert!(gate.try_preview(|| {}).is_some());
+        }
     }
 }

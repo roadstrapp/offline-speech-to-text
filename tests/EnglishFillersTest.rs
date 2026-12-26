@@ -1,5 +1,11 @@
+#[allow(dead_code)]
+#[path = "../src/dictation_artifacts.rs"]
+mod dictation_artifacts;
 #[path = "../src/english_fillers.rs"]
 mod english_fillers;
+#[allow(dead_code)]
+#[path = "../src/granite_acoustic.rs"]
+mod granite_acoustic;
 #[path = "../src/personal_corrections.rs"]
 mod personal_corrections;
 #[path = "../src/preferred_terms.rs"]
@@ -32,7 +38,7 @@ fn filler_period_cleanup_keeps_sentence_boundaries_and_same_line_words() {
     for (raw, expected) in [
         ("It's ready. Um. We can go.", "It's ready. We can go."),
         ("Done. Um. iOS works.", "Done. iOS works."),
-        ("Done. um. over", "Done. over"),
+        ("Done. um. over", "Done. Over"),
         ("Ready? Um. Yes.", "Ready? Yes."),
         ("Ready. Um.", "Ready."),
         ("Ready. Um.   ", "Ready."),
@@ -92,7 +98,7 @@ fn filler_chains_leave_dictionary_and_caller_spellings_intact() {
     assert_eq!(finish("status Um. brand works."), "Ready. iOS works.");
     let terms = vec!["iOS".to_owned()];
     assert_eq!(transcript_cleanup::finish("Ready. Um. IOS works.".to_owned(), OutputLanguage::English, Some(&terms), None), "Ready. iOS works.");
-    assert_eq!(transcript_cleanup::finish_request("Ready!Uh Um uh. IOS works.".to_owned(), OutputLanguage::English, None, None, &[], &terms), "Ready! iOS works.");
+    assert_eq!(transcript_cleanup::finish_request("Ready!Uh Um uh. IOS works.".to_owned(), OutputLanguage::English, None, None, &[], &terms), "Ready! IOS works.");
 }
 
 #[test]
@@ -172,6 +178,13 @@ fn portuguese_article_is_preserved_even_when_language_is_unknown() {
 }
 
 #[test]
+fn english_names_inside_portuguese_do_not_unlock_english_cleanup() {
+    for text in ["O show do The Who dura aprox. duas horas.", "Quero um ingresso para The Who."] {
+        assert_eq!(transcript_cleanup::finish(text.to_string(), OutputLanguage::Unknown, None, None), text);
+    }
+}
+
+#[test]
 fn adjacent_fillers_do_not_recapitalize_an_explicit_correction() {
     let rules = personal_corrections::parse("brand => iOS").unwrap();
     assert_eq!(transcript_cleanup::finish("Uh um, brand works".to_string(),
@@ -188,14 +201,14 @@ fn recapitalization_preserves_later_offsets_and_comma_case() {
 fn request_words_apply_after_corrections_and_the_users_words_and_before_fillers() {
     let rules = personal_corrections::parse("brand => iOS\n").unwrap();
     let own = vec!["Nostr".to_string()];
-    let request = vec!["IOS".to_string(), "NOSTR".to_string(), "Droneboard".to_string(), "UM".to_string()];
+    let request = vec!["IOS".to_string(), "NOSTR".to_string(), "DroneBoard".to_string(), "UM".to_string()];
     let finish = |text: &str, request: &[String]| {
         transcript_cleanup::finish_request(
             text.to_string(), OutputLanguage::English, Some(&own), Some(&rules), &[], request)
     };
     // The user's correction and word keep their spelling; the request adds its own word,
-    // and a request word protects its match from filler removal like the user's would.
-    assert_eq!(finish("brand uh noster and droneboard um", &request), "iOS Nostr and Droneboard UM");
+    // while an ordinary caller hint cannot protect a spoken filler from removal.
+    assert_eq!(finish("brand uh noster and droneboard um", &request), "iOS Nostr and DroneBoard");
     // No request words: the result is the ordinary one.
     assert_eq!(
         finish("brand uh noster and droneboard um", &[]),
@@ -207,6 +220,6 @@ fn request_words_apply_after_corrections_and_the_users_words_and_before_fillers(
     assert_eq!(
         transcript_cleanup::finish_request(
             "open droneboard".to_string(), OutputLanguage::Other, None, None, &[], &request),
-        "open Droneboard"
+        "open DroneBoard"
     );
 }

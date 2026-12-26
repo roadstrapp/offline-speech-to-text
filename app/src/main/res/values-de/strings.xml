@@ -3,7 +3,7 @@
     <string name="welcome_title">Spracheingabe &amp; Untertitel</string>
     <string name="welcome_subtitle">Vollständig offline, privat und schnell.</string>
 
-    <string name="section_ime">Alternative: Sprach-Tastatur</string>
+    <string name="section_ime">Sprachtastatur</string>
     <string name="desc_ime">Lieber eine eigene Tastatur? Aktiviere die Offline-Voice-Input-Tastatur und wechsle über den Tastaturumschalter zu ihr, wenn du Spracheingabe als eigene Tastatur nutzen möchtest.</string>
     <string name="btn_ime_settings">Tastatureinstellungen öffnen</string>
 
@@ -36,6 +36,8 @@
 
     <string name="setting_auto_stop">Auto-Stopp bei Stille</string>
     <string name="setting_auto_stop_desc">Nach einer Pause die Spracheingabe der Tastatur oder des Popups beenden und transkribieren</string>
+    <string name="setting_exact_words">Füllwörter behalten</string>
+    <string name="setting_exact_words_desc">„Äh“, Wiederholungen und abgebrochene Sätze bleiben im Text, wenn das Modell sie schreibt.</string>
 
     <string name="setting_subtitle_lines">Untertitellänge</string>
     <string name="setting_subtitle_lines_desc">Wie viele Zeilen die Live-Untertitel anzeigen; älterer Text scrollt weg</string>
@@ -53,7 +55,7 @@
     <string name="model_desc_whisper_small">99 Sprachen, kompakt; übersetzt ins Englische</string>
     <string name="model_desc_nemotron">40 Sprachen inkl. Chinesisch, Japanisch, Koreanisch, Arabisch, Hindi; mit Interpunktion</string>
 
-    <string name="model_desc_whisper_turbo">99 Sprachen, am genauesten in dieser Liste; kann nicht übersetzen</string>
+    <string name="model_desc_whisper_turbo">%1$s · Für schnelleres Diktieren Base ausprobieren</string>
     <string name="model_desc_browse">Alle transcribe.cpp-Modelle durchstöbern</string>
 
     <string name="models_loading">Modell wird geladen…</string>
@@ -70,11 +72,29 @@
     <string name="models_delete">Modell löschen</string>
     <string name="models_delete_confirm">%1$s aus dem Speicher der App löschen?</string>
     <string name="models_language_section">Sprache</string>
-    <string name="models_language_desc">Nutze „Automatisch“, außer Sprache oder Schrift ist falsch; nicht unterstützte Optionen werden ignoriert.</string>
+    <string name="models_language_desc">Wähle „Automatisch“ für Modelle mit automatischer Spracherkennung. Wähle bei Canary deine gesprochene Sprache.</string>
     <string name="models_language_auto">Automatisch</string>
     <string name="models_language_saved">Sprache gespeichert</string>
+    <string name="spoken_languages_title">Meine Sprachen</string>
+    <string name="spoken_languages_button">Meine Sprachen</string>
+    <string name="spoken_languages_button_set">Meine Sprachen · %1$s</string>
+    <string name="spoken_languages_desc">Wähle 2–8 Sprachen. Bei kompatiblen Modellen wählt der Sprachdetektor aus deiner Liste. Granite Speech 5 und 4.1 prüfen, ob sie alle gewählten Sprachen unterstützen, können aber auch andere erkennen.</string>
+    <string name="spoken_languages_unavailable">%1$s ignoriert diese Liste. Canary 1B v2 kann sie nutzen, wenn es alle deine Sprachen unterstützt.</string>
+    <string name="spoken_languages_use_canary">Canary 1B v2 verwenden</string>
+    <string name="spoken_languages_get_canary">Canary 1B v2 installieren</string>
+    <string name="spoken_languages_clear_list">Sprachliste leeren</string>
+    <string name="spoken_languages_clear">Leeren</string>
+    <string name="spoken_languages_save_failed">Sprachauswahl konnte nicht gespeichert werden.</string>
+    <string name="spoken_languages_detector_title">Sprachdetektor</string>
+    <string name="spoken_languages_detector_body">Zum Speichern einer Sprachliste ist ein einmaliger Download nötig (%1$s, Apache-2.0). Mehrsprachige Whisper-Modelle und Canary nutzen den Detektor zur Auswahl aus deiner Liste. Granite nutzt ihn nicht. Mit „Später“ bleibt deine bisherige Einstellung erhalten.</string>
+    <string name="spoken_languages_download">Herunterladen</string>
+    <string name="spoken_languages_later">Später</string>
+    <string name="spoken_languages_retry">Erneut versuchen</string>
+    <string name="spoken_languages_downloading">Sprachdetektor wird heruntergeladen…</string>
+    <string name="spoken_languages_download_failed">Download fehlgeschlagen. %1$s</string>
+    <string name="model_download_unpack_failed">Die heruntergeladenen Dateien haben die Prüfung nicht bestanden.</string>
     <string name="models_translate">In Englisch übersetzen</string>
-    <string name="models_translate_desc">Für Modelle, die es unterstützen (z. B. Whisper): Sprache in beliebiger Sprache wird zu englischem Text, auch bei Live-Untertiteln. Andere Modelle ignorieren dies.</string>
+    <string name="models_translate_desc">Kompatible Modelle übersetzen unterstützte Sprachen ins Englische, auch bei Live-Untertiteln. Granite 4.1 2B kann übersetzen. Granite Speech 5 transkribiert nur.</string>
     <string name="btn_models">Sprachmodelle verwalten</string>
     <string name="models_threads_section">CPU-Threads</string>
     <string name="models_threads_desc">„Automatisch“ wird empfohlen. Probiere nur bei langsamer Transkription einen anderen Wert.</string>
@@ -93,8 +113,8 @@
     <string name="theme_dark">Dunkel</string>
 
     <string name="section_voice">Spracheingabe</string>
-    <string name="voice_status_ready">Bereit. Tippe in einer beliebigen App auf das Mikrofon einer unterstützten Tastatur, und deine Sprache wird ins Textfeld getippt.</string>
-    <string name="voice_status_almost">Fast geschafft. Wenn du auf das Mikrofon deiner Tastatur tippst, wähle „Offline Speech to Text“ und dann „Immer“. Tippe unten auf „Spracheingabe testen“, um das jetzt einzurichten.</string>
+    <string name="voice_status_ready">Bereit für Spracheingabe</string>
+    <string name="voice_status_almost">Wähle beim Öffnen der Spracheingabe OSTT aus</string>
     <string name="btn_voice_try">Spracheingabe testen</string>
     <string name="btn_voice_grant">Mikrofonzugriff erteilen</string>
     <string name="btn_voice_help">Einrichtungshilfe</string>
@@ -130,7 +150,7 @@
 <string name="file_save_failed">Das Transkript konnte nicht gespeichert werden</string>
 <string name="file_not_audio">Diese Datei scheint keine Audiodatei zu sein</string>
     <string name="setting_bluetooth_mic">Bluetooth-Mikrofon verwenden, wenn verbunden</string>
-    <string name="setting_bluetooth_mic_desc">Nimmt in Sprach-Tastatur, Popup, langer Aufnahme und Spracheingabe für andere Apps über ein verbundenes Bluetooth-Headset oder LE-Audio-Hörgerät auf. Solange dessen Mikrofon an ist, wechselt das Headset in den Anrufmodus, daher klingen Musik und andere Töne bis zum Ende der Aufnahme schlechter. Ist keines verbunden, wird das Mikrofon des Telefons verwendet.</string>
+    <string name="setting_bluetooth_mic_desc">Ohne Headset nutzt die App das Telefonmikrofon. Während der Aufnahme kann die Bluetooth-Tonqualität sinken.</string>
     <string name="mic_toggle_bluetooth">Bluetooth-Mikro</string>
     <string name="mic_toggle_phone">Telefon-Mikro</string>
     <string name="mic_toggle_desc_bluetooth">Aufnahme über das Bluetooth-Mikrofon. Tippen, um zum Mikrofon des Telefons zu wechseln.</string>
