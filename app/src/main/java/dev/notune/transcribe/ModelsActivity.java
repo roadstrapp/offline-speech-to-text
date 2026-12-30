@@ -471,6 +471,7 @@ public class ModelsActivity extends AppCompatActivity {
             case "Parakeet": return R.drawable.ostt_globe;
             case "Whisper": return R.drawable.models_feather;
             case "Canary": return R.drawable.models_translate;
+            case ModelCatalog.TINY_ASR: return R.drawable.models_audio;
             default: return R.drawable.ostt_layers;
         }
     }
