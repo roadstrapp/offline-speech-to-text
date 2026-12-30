@@ -15,6 +15,9 @@ const MAX_PIECE_SAMPLES: usize = 20 * crate::long_audio::SAMPLE_RATE;
 /// Silence before the first word, without which it can be lost.
 const LEAD_SAMPLES: usize = crate::long_audio::SAMPLE_RATE / 2;
 const TAIL_SAMPLES: usize = crate::audio_finalization::final_decode_silence_samples();
+/// Longest speech in one piece, and the shortest that a cut may leave.
+const MAX_SPEECH_SAMPLES: usize = MAX_PIECE_SAMPLES - LEAD_SAMPLES - TAIL_SAMPLES;
+const MIN_CUT_SAMPLES: usize = 3 * crate::long_audio::SAMPLE_RATE;
 /// The engine's usual recording window. It is cut into pieces here, at pauses the engine's own cuts would miss.
 pub(crate) const WINDOW_SAMPLES: usize = crate::long_audio::DEFAULT_MAX_WINDOW_SAMPLES - TAIL_SAMPLES;
 /// Some packs skip words when one piece holds several sentences, so a longer piece is cut at its pauses.
@@ -69,24 +72,37 @@ impl Model {
         let mut audio = Vec::new();
         for part in split_at_pauses(speech) {
             let part = &speech[part];
-            let mut words = String::new();
+            let part = &part[crate::endpoint::speech_range(part)];
             for piece in pieces(part) {
                 pad_piece(&part[piece], &mut audio);
-                let next = self.recognizer.transcribe(&audio, language, BEAM, &phrases)?;
-                crate::long_audio::stitch_into(&mut words, &next);
+                let words = self.recognizer.transcribe(&audio, language, BEAM, &phrases)?;
+                if !text.is_empty() && !words.is_empty() {
+                    text.push(' ');
+                }
+                text.push_str(&words);
             }
-            if !text.is_empty() && !words.is_empty() {
-                text.push(' ');
-            }
-            text.push_str(&words);
         }
         Ok(text)
     }
 }
 
-/// Usually all of `part`. Speech without a pause for longer than a piece needs overlapping cuts.
+/// Usually all of `part`. Speech without a long pause is cut where it is quietest. The pieces do not overlap: joining
+/// overlapping text can drop a passage that repeats a phrase.
 fn pieces(part: &[f32]) -> Vec<Range<usize>> {
-    crate::long_audio::windows(part, MAX_PIECE_SAMPLES - LEAD_SAMPLES - TAIL_SAMPLES)
+    let mut pieces = Vec::new();
+    let mut start = 0;
+    while part.len() - start > MAX_SPEECH_SAMPLES {
+        let rest = part.len() - start;
+        let from = (rest - MAX_SPEECH_SAMPLES).clamp(MIN_CUT_SAMPLES, MAX_SPEECH_SAMPLES - 2 * MIN_CUT_SAMPLES);
+        let to = MAX_SPEECH_SAMPLES.min(rest - MIN_CUT_SAMPLES);
+        let cut = crate::audio::find_quietest_split(part, start + from, start + to);
+        pieces.push(start..cut);
+        start = cut;
+    }
+    if start < part.len() {
+        pieces.push(start..part.len());
+    }
+    pieces
 }
 
 fn pad_piece(speech: &[f32], audio: &mut Vec<f32>) {
@@ -217,15 +233,26 @@ mod tests {
     #[test]
     fn no_piece_is_longer_than_the_encoder_allows() {
         let mut audio = Vec::new();
-        pad_piece(&vec![0.1; 19 * 16_000], &mut audio);
+        pad_piece(&vec![0.1; MAX_SPEECH_SAMPLES], &mut audio);
         assert_eq!(audio.len(), MAX_PIECE_SAMPLES);
-        assert_eq!(pieces(&vec![0.1; 19 * 16_000]), [0..19 * 16_000]);
-        let unbroken = vec![0.1; WINDOW_SAMPLES + TAIL_SAMPLES];
-        assert_eq!(split_at_pauses(&unbroken).len(), 1);
-        let cut = pieces(&unbroken);
-        assert_eq!((cut[0].start, cut[cut.len() - 1].end), (0, unbroken.len()));
-        assert!(cut.iter().all(|piece| piece.len() <= 19 * 16_000), "{cut:?}");
-        assert!(cut.windows(2).all(|pair| pair[0].start < pair[1].start && pair[1].start < pair[0].end));
+        assert!(pieces(&[]).is_empty());
+        for length in [MAX_SPEECH_SAMPLES, MAX_SPEECH_SAMPLES + 1, 2 * MAX_SPEECH_SAMPLES, WINDOW_SAMPLES + TAIL_SAMPLES] {
+            let cut = pieces(&vec![0.1; length]);
+            assert_eq!(cut.len() == 1, length == MAX_SPEECH_SAMPLES);
+            assert_eq!((cut[0].start, cut[cut.len() - 1].end), (0, length));
+            assert!(cut.windows(2).all(|pair| pair[0].end == pair[1].start), "{cut:?}");
+            assert!(cut.iter().all(|p| (MIN_CUT_SAMPLES..=MAX_SPEECH_SAMPLES).contains(&p.len())), "{cut:?}");
+        }
+    }
+
+    #[test]
+    fn unbroken_speech_is_cut_at_its_quietest_moment() {
+        // A dip of 0.2 s at 12 s is too short to count as a pause.
+        let speech = tones(&[120, 2, 130], 0.001);
+        assert_eq!(split_at_pauses(&speech).len(), 1);
+        let cut = pieces(&speech);
+        assert_eq!(cut.len(), 2, "{cut:?}");
+        assert!((120 * 1600..=122 * 1600).contains(&cut[0].end), "{cut:?}");
     }
 
     #[test]

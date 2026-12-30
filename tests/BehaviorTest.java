@@ -707,9 +707,14 @@ public final class BehaviorTest {
     }
 
     private static void importingTheLongestNameTwiceKeepsAndSelectsBoth() throws Exception {
-        // 200 characters and 245 bytes: the receipt name of a longer copy would not fit on disk.
-        String name = "\u00e9".repeat(45) + "m".repeat(150) + ".gguf";
+        // 200 characters and 245 bytes, then 145 and 245: a receipt for the second copy would not fit on disk.
+        importTwice("\u00e9".repeat(45) + "m".repeat(150) + ".gguf");
+        importTwice("\u00e9".repeat(100) + "m".repeat(40) + ".gguf");
+    }
+
+    private static void importTwice(String name) throws Exception {
         Path files = Files.createTempDirectory("offline-stt-long-import-test");
+        Files.createDirectory(files.resolve("model_provenance"));
         for (int copy = 1; copy <= 2; copy++) {
             Path staged = Files.write(files.resolve("staged"), new byte[] {(byte) copy});
             String installed = ModelInstaller.installImported(files.toFile(), staged.toFile(), name);
