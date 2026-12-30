@@ -90,9 +90,44 @@ pub(crate) fn model_policy(arch: &str, supported: Option<&[String]>, allowed: &[
     Ok(Detect)
 }
 
+/// Which of a language pack's languages to recognize, for a model that writes in exactly the one it is told.
+/// One entry is used as it is; the detector picks among several. `hint` is the single saved language.
+/// A pack with one language needs no choice, but it never overrides a list that leaves that language out.
+pub(crate) fn pack_languages(pack: &[String], allowed: &[String], hint: Option<&str>)
+    -> Result<Vec<String>, &'static str>
+{
+    let hinted = hint.map(parse_allowed).unwrap_or_default();
+    let wanted = if allowed.is_empty() { &hinted } else { allowed };
+    let chosen: Vec<String> = pack.iter()
+        .filter(|code| wanted.iter().any(|w| recognition_code(w) == recognition_code(code)))
+        .cloned().collect();
+    if !chosen.is_empty() { return Ok(chosen); }
+    if allowed.len() >= 2 { return Err("This model supports none of the languages in your list"); }
+    if pack.len() == 1 { return Ok(pack.to_vec()); }
+    Err(PACK_LANGUAGE_REQUIRED)
+}
+
+pub(crate) const PACK_LANGUAGE_REQUIRED: &str = "Choose one of this model's languages in Speech models.";
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pack_uses_only_languages_it_has() {
+        let pack = |tags: &str| parse_allowed(tags);
+        let choose = |p: &str, list: &str, hint| pack_languages(&pack(p), &pack(list), hint);
+        assert_eq!(choose("fa", "", None).unwrap(), ["fa"]);
+        assert_eq!(choose("fa", "", Some("en-US")).unwrap(), ["fa"]);
+        assert_eq!(choose("fa", "en,fa", None).unwrap(), ["fa"]);
+        assert!(choose("fa", "en,de", None).is_err());
+        assert_eq!(choose("he", "iw,en", None).unwrap(), ["he"]);
+        assert_eq!(choose("tr,az", "", Some("tr-TR")).unwrap(), ["tr"]);
+        assert_eq!(choose("tr,az", "", None), Err(PACK_LANGUAGE_REQUIRED));
+        assert_eq!(choose("tr,az", "en", None), Err(PACK_LANGUAGE_REQUIRED));
+        assert_eq!(choose("tr,az", "tr,en", None).unwrap(), ["tr"]);
+        assert_eq!(choose("bg,sr,hr,bs", "hr,en,sr", Some("hr")).unwrap(), ["sr", "hr"]);
+    }
 
     #[test]
     fn cohere_uses_hints_and_checks_the_entire_saved_list() {

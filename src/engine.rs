@@ -1,4 +1,5 @@
-//! Loads and serves the speech-to-text engine (transcribe.cpp, GGUF models).
+//! Loads and serves the speech-to-text engine: transcribe.cpp for GGUF models,
+//! TinyASR for its language packs.
 //!
 //! The engine is a process-wide singleton behind `Arc<Mutex<..>>`: a
 //! transcribe.cpp session may only be used by one thread at a time, which the
@@ -18,6 +19,7 @@ use jni::JNIEnv;
 use crate::assets;
 
 const GRANITE_FAMILY: i32 = 6;
+const TINYASR_FAMILY: i32 = 8;
 
 /// File in filesDir naming the imported GGUF (a file under `models/`) to use
 /// instead of the bundled model. Absent or empty = bundled model.
@@ -307,7 +309,12 @@ impl ModelSource {
 /// detector, decoder settings and acoustic spotter are built on every reload.
 struct SpeechModel {
     source: ModelSource,
-    weights: transcribe_cpp::Model,
+    weights: Weights,
+}
+
+enum Weights {
+    TranscribeCpp(transcribe_cpp::Model),
+    TinyAsr(crate::tiny_asr::Model),
 }
 
 impl SpeechModel {
@@ -321,10 +328,15 @@ impl SpeechModel {
             return Ok(model);
         }
         let weights = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            transcribe_cpp::Model::load_with(path, &model_load_options())
+            if crate::tiny_asr::is_pack(path) {
+                crate::tiny_asr::Model::open(path).map(Weights::TinyAsr)
+            } else {
+                transcribe_cpp::Model::load_with(path, &model_load_options())
+                    .map(Weights::TranscribeCpp)
+                    .map_err(|e| e.to_string())
+            }
         }))
-        .map_err(|_| "model loader rejected this file".to_string())?
-        .map_err(|e| e.to_string())?;
+        .map_err(|_| "model loader rejected this file".to_string())??;
         Ok(Self {
             source: ModelSource::after_load(path, file),
             weights,
@@ -332,13 +344,14 @@ impl SpeechModel {
     }
 }
 
-/// A loaded transcribe.cpp session plus the options applied to every run.
+/// A loaded speech model plus the options applied to every run.
 pub struct Engine {
     speech_model: SpeechModel,
     generation: u64,
     threads: i32,
     diagnostic_family: i32,
-    session: transcribe_cpp::Session,
+    /// `None` for TinyASR, which runs straight from its weights.
+    session: Option<transcribe_cpp::Session>,
     language: Option<String>,
     requires_language: bool,
     /// Present when the user speaks several languages and the language-ID model is installed.
@@ -391,7 +404,12 @@ impl Engine {
         }
         let acoustic_model = crate::granite_acoustic::ModelFile::snapshot(model_path);
         let speech_model = SpeechModel::open(model_path, acoustic_model.as_ref(), previous)?;
-        let model = &speech_model.weights;
+        let model = match &speech_model.weights {
+            Weights::TranscribeCpp(model) => model,
+            Weights::TinyAsr(_) => {
+                return Self::load_pack(speech_model, language, allowed_languages, translate, threads, files_dir);
+            }
+        };
         // Translation is gated on the model's capabilities: models without it
         // (e.g. Parakeet) silently keep transcribing, so the setting can stay
         // on while switching models.
@@ -543,8 +561,8 @@ impl Engine {
                 "granite_speech5_ctc" | "granite_speech" | "granite_speech_nar" => GRANITE_FAMILY,
                 _ => 0,
             },
+            session: Some(session),
             speech_model,
-            session,
             language,
             requires_language,
             detector,
@@ -564,6 +582,61 @@ impl Engine {
             custom_terms_path: files_dir.join(crate::custom_terms::FILE_NAME),
             files_dir,
             bounded_window_samples,
+            ready_status,
+        })
+    }
+
+    /// A TinyASR language pack. It writes in exactly the language it is told, and has none of
+    /// the translation, prompt or style options.
+    fn load_pack(
+        mut speech_model: SpeechModel,
+        language: Option<String>,
+        allowed_languages: &[String],
+        translate: bool,
+        threads: i32,
+        files_dir: PathBuf,
+    ) -> Result<Engine, String> {
+        let Weights::TinyAsr(pack) = &mut speech_model.weights else {
+            return Err("not a language pack".to_string());
+        };
+        pack.set_threads(threads);
+        let chosen = crate::language_selection::pack_languages(
+            pack.languages(), allowed_languages, language.as_deref(),
+        )?;
+        let detector = open_detector(&files_dir, &chosen, threads)?;
+        let ready_status = if chosen.len() < allowed_languages.len() {
+            "Ready (this model covers only some of the languages in your list)"
+        } else if translate {
+            "Ready (this model can't translate)"
+        } else { "Ready" };
+        ACTIVE_THREADS.store(threads, Ordering::Relaxed);
+        Ok(Engine {
+            generation: NEXT_ENGINE_GENERATION.fetch_add(1, Ordering::Relaxed),
+            threads,
+            diagnostic_family: TINYASR_FAMILY,
+            session: None,
+            speech_model,
+            language: chosen.into_iter().next(),
+            requires_language: true,
+            detector,
+            task: transcribe_cpp::Task::Transcribe,
+            target_language: None,
+            english_only_model: false,
+            translates_to_english: false,
+            run_ext: None,
+            supports_initial_prompt: false,
+            supports_transcript_style: false,
+            timestamps: transcribe_cpp::TimestampKind::None,
+            supports_vocabulary: true,
+            is_granite_llm: false,
+            writes_control_markers: false,
+            acoustic: Default::default(),
+            punctuates_keyword_runs_separately: false,
+            custom_terms_path: files_dir.join(crate::custom_terms::FILE_NAME),
+            files_dir,
+            bounded_window_samples: Some(
+                crate::tiny_asr::MAX_PIECE_SAMPLES - crate::audio_finalization::final_decode_silence_samples(),
+            ),
             ready_status,
         })
     }
@@ -728,7 +801,7 @@ impl Engine {
     }
 
     fn keyboard_preview_model(&self) -> Option<crate::ime_preview::ModelConfig> {
-        let model = &self.speech_model.weights;
+        let Weights::TranscribeCpp(model) = &self.speech_model.weights else { return None };
         let caps = model.capabilities().ok()?;
         if self.loaded_model_basename() != "nemotron-labs-unified-asr-0.6b-Q4_K_M.gguf"
             || model.variant() != "nemotron-labs-unified-asr-0.6b"
@@ -983,6 +1056,13 @@ impl Engine {
         // a detected language may degrade the user's fixed hint on rejection.
         let mut detected = requested.map(str::to_owned)
             .or_else(|| self.detector.as_mut().map(|detector| detector.detect(samples)));
+        if let Weights::TinyAsr(pack) = &self.speech_model.weights {
+            let language = detected.or_else(|| self.language.clone())
+                .ok_or(crate::language_selection::PACK_LANGUAGE_REQUIRED)?;
+            let text = pack.transcribe(samples, &language, vocabulary)?;
+            let transcript = transcribe_cpp::Transcript { text, language: Some(language), ..Default::default() };
+            return Ok((transcript, Default::default()));
+        }
         let (task, target_language) = if requested.is_some() {
             // The Android language request is for transcription in that language.
             (transcribe_cpp::Task::Transcribe, None)
@@ -1012,7 +1092,8 @@ impl Engine {
                 ..Default::default()
             };
             let markers = self.writes_control_markers;
-            let (decoded, observed) = self.acoustic.run(acoustic_terms, || self.session.run(samples, &opts));
+            let session = self.session.as_mut().ok_or("speech model not loaded")?;
+            let (decoded, observed) = self.acoustic.run(acoustic_terms, || session.run(samples, &opts));
             match decoded.map(|t| without_control_markers(t, markers)) {
                 Ok(mut transcript) => {
                     // Most models do not report a language when given one; the cleanup stage
@@ -1435,7 +1516,9 @@ fn do_load(
             }
             Err(e) => {
                 log::error!("Imported model {} failed to load: {}", path.display(), e);
-                if allowed_languages.len() >= 2 || e == CANARY_FLASH_LANGUAGE_REQUIRED {
+                if allowed_languages.len() >= 2 || e == CANARY_FLASH_LANGUAGE_REQUIRED
+                    || crate::tiny_asr::is_pack(&path)
+                {
                     notify_status(env, context, &format!("Error: {}", e));
                     return Err(e);
                 }
