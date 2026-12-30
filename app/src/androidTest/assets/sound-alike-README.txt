@@ -1,5 +1,5 @@
 Synthetic test audio for the sound-alike device probes (sound_alike_probe,
-preferred_terms_timing, filler_words). The sound-alike-*.wav clips are SYNTHETIC speech generated
+preferred_terms_timing, filler_words, language_pack_audio). The sound-alike-*.wav clips are SYNTHETIC speech generated
 with eSpeak NG 1.52.0 (https://github.com/espeak-ng/espeak-ng, GPL-3.0-or-later),
 then resampled to 16 kHz mono PCM16 with ffmpeg. They contain no recorded human speech.
 

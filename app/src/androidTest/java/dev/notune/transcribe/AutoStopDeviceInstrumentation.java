@@ -49,6 +49,8 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
     private boolean correctionGroups;
     private boolean correctionsAudio;
     private boolean fillerWords;
+    private boolean languagePack;
+    private boolean languagePackAudio;
     private boolean seedUiUpgrade;
     private boolean captureCapability;
     private boolean qualifySetup;
@@ -89,6 +91,8 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         correctionGroups = arguments != null && "true".equals(arguments.getString("correction_groups"));
         correctionsAudio = arguments != null && "true".equals(arguments.getString("corrections_audio"));
         fillerWords = arguments != null && "true".equals(arguments.getString("filler_words"));
+        languagePack = arguments != null && "true".equals(arguments.getString("language_pack"));
+        languagePackAudio = arguments != null && "true".equals(arguments.getString("language_pack_audio"));
         seedUiUpgrade = arguments != null && "true".equals(arguments.getString("seed_ui_upgrade"));
         bluetoothMic = arguments != null && "true".equals(arguments.getString("bluetooth_mic"));
         installedModelsUi = arguments != null && "true".equals(arguments.getString("installed_models_ui"));
@@ -240,6 +244,8 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         if (correctionGroups) { testCorrectionGroups(); return; }
         if (correctionsAudio) { SoundAlikeDeviceTest.runCorrections(this); return; }
         if (fillerWords) { SoundAlikeDeviceTest.runFillerWords(this); return; }
+        if (languagePack) { ModelQualificationDeviceTest.runLanguagePack(this); return; }
+        if (languagePackAudio) { SoundAlikeDeviceTest.runLanguagePackAudio(this); return; }
         Bundle result = new Bundle();
         result.putBoolean("caller_audio_ran", false);
         File directory = getTargetContext().getFilesDir();

@@ -123,6 +123,63 @@ final class ModelQualificationDeviceTest {
         test.finish(code, result);
     }
 
+    /** A TinyASR pack: download, one chosen language at each thread setting, a saved list, and a switch away and back. */
+    static void runLanguagePack(Instrumentation test) {
+        ModelQualificationDeviceTest fixture = new ModelQualificationDeviceTest(test);
+        Bundle result = new Bundle();
+        int code = Activity.RESULT_OK;
+        try {
+            fixture.check(test.getTargetContext().getPackageName().equals("app.offlinespeechtotext.validation"), "isolated package required");
+            fixture.languagePack();
+            fixture.report.put("status", "PASS");
+        } catch (Throwable error) {
+            code = Activity.RESULT_CANCELED;
+            try { fixture.report.put("status", "FAIL"); fixture.report.put("failure", error.toString()); }
+            catch (Exception ignored) { }
+        } finally {
+            fixture.closeFile();
+            if (fixture.models != null) test.runOnMainSync(fixture.models::finish);
+        }
+        result.putString("language_pack", fixture.report.toString());
+        test.finish(code, result);
+    }
+
+    private void languagePack() throws Exception {
+        ModelDescriptor pack = ModelCatalog.findByFileName("pl-cs-sk.tzf.gz");
+        check(ModelCatalog.curatedDownloads().contains(pack), "pack is not offered");
+        File threads = new File(directory, "model_threads");
+        SpokenLanguages.write(directory, java.util.Collections.singletonList("sk"));
+        Files.deleteIfExists(threads.toPath());
+        models = test.startActivitySync(new Intent(test.getTargetContext(), ModelsActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        download(pack);
+        for (int count : new int[] {0, 1, 4, 2}) {
+            if (count > 0) Files.write(threads.toPath(), Integer.toString(count).getBytes(StandardCharsets.UTF_8));
+            expectedThreads = count;
+            select(pack.fileName);
+            slovak(count == 0 ? "automatic_threads" : "threads_" + count);
+        }
+        slovak("warm");
+        downloadDetector(ModelCatalog.languageId(), pack.fileName);
+        SpokenLanguages.write(directory, java.util.Arrays.asList("cs", "sk"));
+        select(pack.fileName);
+        slovak("czech_and_slovak_list");
+        SpokenLanguages.write(directory, java.util.Collections.singletonList("sk"));
+        ModelDescriptor other = ModelCatalog.findByFileName(REFERENCE);
+        download(other);
+        select(other.fileName);
+        report.put("switch_to_reference", transcribe());
+        select(pack.fileName);
+        slovak("switch_back");
+    }
+
+    private void slovak(String key) throws Exception {
+        JSONObject run = transcribe("fleurs-sk.wav", "87bb277cd46efdae0747510be7c6c63cd2a0bc37fcd31645fc09113887d45a9b",
+                "madagaskar je zďaleka tým najväčším a je sám o sebe kontinentom keď ide o divokú prírodu");
+        report.put(key, run);
+        check(run.getDouble("word_error_rate") <= 0.2, key + ": " + run.getString("text"));
+    }
+
     /** The 2B model hears preferred words as a keyword prompt and takes punctuation from a plain decode. */
     private void keywordRun() throws Exception {
         File terms = new File(directory, CustomTerms.FILE_NAME);
@@ -186,23 +243,7 @@ final class ModelQualificationDeviceTest {
     private void bilingual(String name) throws Exception {
         check("canary-1b-v2-Q4_K_M.gguf".equals(name), "bilingual fixture requires pinned Canary v2");
         ModelDescriptor detector = ModelCatalog.languageId();
-        stage("download language detector");
-        java.util.concurrent.CountDownLatch terminal = new java.util.concurrent.CountDownLatch(1);
-        String[] failure = new String[1];
-        ModelDownloadTask.Handle handle = ModelDownloadTask.start(directory, detector, new ModelDownloadTask.Listener() {
-            public void onStarted(ModelDownloadTask.Handle handle) { }
-            public void onProgress(long downloaded, long total) { }
-            public void onComplete(String installed) { terminal.countDown(); }
-            public void onFailure(String reason) { failure[0] = reason; terminal.countDown(); }
-        });
-        if (!terminal.await(180, java.util.concurrent.TimeUnit.SECONDS)) {
-            handle.cancel();
-            check(terminal.await(40, java.util.concurrent.TimeUnit.SECONDS), "detector cancellation did not finish");
-            throw new AssertionError("detector download timed out");
-        }
-        check(failure[0] == null, "detector download failed: " + failure[0]);
-        check(SpokenLanguages.detectorInstalled(directory), "auxiliary download missing provenance");
-        check(new String(Files.readAllBytes(new File(directory, "active_model").toPath()), StandardCharsets.UTF_8).trim().equals(name), "auxiliary model changed selection");
+        downloadDetector(detector, name);
         File auxiliary = new File(new File(directory, ModelInstaller.AUXILIARY_DIRECTORY), detector.fileName);
         check(hash(auxiliary).equals(detector.sha256), "detector bytes not pinned");
         Files.write(new File(directory, "model_language").toPath(), "en".getBytes(StandardCharsets.UTF_8));
@@ -256,6 +297,26 @@ final class ModelQualificationDeviceTest {
         report.put("english_only_switch", english);
         select(name);
         report.put("canary_switch_back", transcribe());
+    }
+
+    private void downloadDetector(ModelDescriptor detector, String name) throws Exception {
+        stage("download language detector");
+        java.util.concurrent.CountDownLatch terminal = new java.util.concurrent.CountDownLatch(1);
+        String[] failure = new String[1];
+        ModelDownloadTask.Handle handle = ModelDownloadTask.start(directory, detector, new ModelDownloadTask.Listener() {
+            public void onStarted(ModelDownloadTask.Handle handle) { }
+            public void onProgress(long downloaded, long total) { }
+            public void onComplete(String installed) { terminal.countDown(); }
+            public void onFailure(String reason) { failure[0] = reason; terminal.countDown(); }
+        });
+        if (!terminal.await(180, java.util.concurrent.TimeUnit.SECONDS)) {
+            handle.cancel();
+            check(terminal.await(40, java.util.concurrent.TimeUnit.SECONDS), "detector cancellation did not finish");
+            throw new AssertionError("detector download timed out");
+        }
+        check(failure[0] == null, "detector download failed: " + failure[0]);
+        check(SpokenLanguages.detectorInstalled(directory), "auxiliary download missing provenance");
+        check(new String(Files.readAllBytes(new File(directory, "active_model").toPath()), StandardCharsets.UTF_8).trim().equals(name), "auxiliary model changed selection");
     }
 
     private void stage(String name) throws Exception {
