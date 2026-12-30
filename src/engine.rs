@@ -634,7 +634,7 @@ impl Engine {
             punctuates_keyword_runs_separately: false,
             custom_terms_path: files_dir.join(crate::custom_terms::FILE_NAME),
             files_dir,
-            bounded_window_samples: Some(crate::tiny_asr::MAX_WINDOW_SAMPLES),
+            bounded_window_samples: Some(crate::tiny_asr::WINDOW_SAMPLES),
             ready_status,
         })
     }

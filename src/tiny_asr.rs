@@ -15,8 +15,8 @@ const MAX_PIECE_SAMPLES: usize = 20 * crate::long_audio::SAMPLE_RATE;
 /// Silence before the first word, without which it can be lost.
 const LEAD_SAMPLES: usize = crate::long_audio::SAMPLE_RATE / 2;
 const TAIL_SAMPLES: usize = crate::audio_finalization::final_decode_silence_samples();
-/// Longest recording window that still fits one piece, after the silence every engine's window gets and our own.
-pub(crate) const MAX_WINDOW_SAMPLES: usize = MAX_PIECE_SAMPLES - LEAD_SAMPLES - 2 * TAIL_SAMPLES;
+/// The engine's usual recording window. It is cut into pieces here, at pauses the engine's own cuts would miss.
+pub(crate) const WINDOW_SAMPLES: usize = crate::long_audio::DEFAULT_MAX_WINDOW_SAMPLES - TAIL_SAMPLES;
 /// Some packs skip words when one piece holds several sentences, so a longer piece is cut at its pauses.
 const JOINED_SAMPLES: usize = 10 * crate::long_audio::SAMPLE_RATE;
 const PAUSE_FRAME: usize = crate::long_audio::SAMPLE_RATE / 50;
@@ -62,14 +62,19 @@ impl Model {
         &self.languages
     }
 
-    /// The text of one bounded piece of speech. `language` is one of [`Self::languages`].
+    /// The text of one recording window. `language` is one of [`Self::languages`].
     pub(crate) fn transcribe(&self, speech: &[f32], language: &str, vocabulary: &[String]) -> Result<String, String> {
         let phrases: Vec<&str> = vocabulary.iter().map(String::as_str).collect();
         let mut text = String::new();
         let mut audio = Vec::new();
         for part in split_at_pauses(speech) {
-            pad_piece(&speech[part], &mut audio);
-            let words = self.recognizer.transcribe(&audio, language, BEAM, &phrases)?;
+            let part = &speech[part];
+            let mut words = String::new();
+            for piece in pieces(part) {
+                pad_piece(&part[piece], &mut audio);
+                let next = self.recognizer.transcribe(&audio, language, BEAM, &phrases)?;
+                crate::long_audio::stitch_into(&mut words, &next);
+            }
             if !text.is_empty() && !words.is_empty() {
                 text.push(' ');
             }
@@ -77,6 +82,11 @@ impl Model {
         }
         Ok(text)
     }
+}
+
+/// Usually all of `part`. Speech without a pause for longer than a piece needs overlapping cuts.
+fn pieces(part: &[f32]) -> Vec<Range<usize>> {
+    crate::long_audio::windows(part, MAX_PIECE_SAMPLES - LEAD_SAMPLES - TAIL_SAMPLES)
 }
 
 fn pad_piece(speech: &[f32], audio: &mut Vec<f32>) {
@@ -205,12 +215,17 @@ mod tests {
     }
 
     #[test]
-    fn a_full_window_fits_one_piece() {
-        // The engine pads the window's end once, then an unbroken window becomes one padded piece.
-        let window = MAX_WINDOW_SAMPLES + TAIL_SAMPLES;
+    fn no_piece_is_longer_than_the_encoder_allows() {
         let mut audio = Vec::new();
-        pad_piece(&vec![0.1; window], &mut audio);
+        pad_piece(&vec![0.1; 19 * 16_000], &mut audio);
         assert_eq!(audio.len(), MAX_PIECE_SAMPLES);
+        assert_eq!(pieces(&vec![0.1; 19 * 16_000]), [0..19 * 16_000]);
+        let unbroken = vec![0.1; WINDOW_SAMPLES + TAIL_SAMPLES];
+        assert_eq!(split_at_pauses(&unbroken).len(), 1);
+        let cut = pieces(&unbroken);
+        assert_eq!((cut[0].start, cut[cut.len() - 1].end), (0, unbroken.len()));
+        assert!(cut.iter().all(|piece| piece.len() <= 19 * 16_000), "{cut:?}");
+        assert!(cut.windows(2).all(|pair| pair[0].start < pair[1].start && pair[1].start < pair[0].end));
     }
 
     #[test]
