@@ -39,6 +39,7 @@ public final class BehaviorTest {
         processInterruptedDownloadsRequireExplicitRetry();
         downloadTrustBoundaryRejectsUntrustedHostsAndDiscardsCancelledStaging();
         importedModelNamesStayInsidePrivateModelStorage();
+        importingTheLongestNameTwiceKeepsAndSelectsBoth();
         verifiedInstallerRechecksStagedBytesAndDestinationPath();
         verifiedModelLabelsRequirePersistedProvenance();
         setupStatesAreExplicit();
@@ -702,7 +703,22 @@ public final class BehaviorTest {
         assertEquals(true, ModelInstaller.isSafeModelName(longest), "a 200-character import is accepted");
         assertEquals(false, ModelInstaller.isSafeModelName("m" + longest), "a longer import is rejected");
         assertEquals(true, ModelInstaller.isSafeSpeechModelName("m".repeat(195) + "-2.gguf"),
-                "a second import of the longest name stays usable");
+                "a longer name from an earlier version stays usable");
+    }
+
+    private static void importingTheLongestNameTwiceKeepsAndSelectsBoth() throws Exception {
+        // 200 characters and 245 bytes: the receipt name of a longer copy would not fit on disk.
+        String name = "\u00e9".repeat(45) + "m".repeat(150) + ".gguf";
+        Path files = Files.createTempDirectory("offline-stt-long-import-test");
+        for (int copy = 1; copy <= 2; copy++) {
+            Path staged = Files.write(files.resolve("staged"), new byte[] {(byte) copy});
+            String installed = ModelInstaller.installImported(files.toFile(), staged.toFile(), name);
+            assertEquals(true, ModelInstaller.isSafeModelName(installed), "the copy keeps an importable name");
+            assertEquals(copy, (int) Files.readAllBytes(files.resolve("models").resolve(installed))[0],
+                    "each import keeps its own file");
+            assertEquals(installed, SpeechModelInventory.selectedModel(files.toFile()).getName(),
+                    "the newest import is selected");
+        }
     }
 
     private static void verifiedInstallerRechecksStagedBytesAndDestinationPath()

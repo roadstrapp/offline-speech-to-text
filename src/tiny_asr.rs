@@ -20,8 +20,8 @@ pub(crate) const MAX_WINDOW_SAMPLES: usize = MAX_PIECE_SAMPLES - LEAD_SAMPLES - 
 /// Some packs skip words when one piece holds several sentences, so a longer piece is cut at its pauses.
 const JOINED_SAMPLES: usize = 10 * crate::long_audio::SAMPLE_RATE;
 const PAUSE_FRAME: usize = crate::long_audio::SAMPLE_RATE / 50;
-/// Half a second, less the frame that smoothing the level takes from each end.
-const PAUSE_FRAMES: usize = 23;
+/// Half a second, less one frame that it may straddle and one that smoothing the level takes from each end.
+const PAUSE_FRAMES: usize = 22;
 /// The publisher's setting for finished recordings.
 const BEAM: usize = 4;
 
@@ -198,7 +198,9 @@ mod tests {
 
     #[test]
     fn a_pause_of_half_a_second_is_long_enough() {
-        assert_eq!(split_at_pauses(&tones(&[45, 5, 45, 15], 0.001)).len(), 2);
+        let speech = tones(&[45, 5, 45, 15], 0.001);
+        assert_eq!(split_at_pauses(&speech).len(), 2);
+        assert_eq!(split_at_pauses(&speech[PAUSE_FRAME / 2..]).len(), 2, "a pause that starts inside a frame");
         assert_eq!(split_at_pauses(&tones(&[45, 4, 45, 15], 0.001)).len(), 1);
     }
 

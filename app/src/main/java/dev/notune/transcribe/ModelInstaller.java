@@ -79,10 +79,11 @@ final class ModelInstaller {
     }
 
     static final String PACK_EXTENSION = ".tzf.gz";
+    private static final int MAX_IMPORT_NAME = 200;
 
     /**
      * Any speech model the app may hold: an imported or downloaded GGUF, or a downloaded language pack.
-     * No length limit, because {@link #uniqueDestination} may have added a number to a long import name.
+     * No length limit, because earlier versions could add a number to an import name of the greatest length.
      */
     static boolean isSafeSpeechModelName(String name) {
         return isSafeName(name, ".gguf") || isSafeName(name, PACK_EXTENSION);
@@ -90,7 +91,7 @@ final class ModelInstaller {
 
     /** A name offered for a new import. */
     static boolean isSafeModelName(String name) {
-        return isSafeName(name, ".gguf") && name.length() <= 200;
+        return isSafeName(name, ".gguf") && name.length() <= MAX_IMPORT_NAME;
     }
 
     /** Auxiliary downloads may be one pinned zip archive, such as the AI cleanup pack. */
@@ -141,7 +142,11 @@ final class ModelInstaller {
         int dot = requestedName.toLowerCase(Locale.ROOT).lastIndexOf(".gguf");
         String stem = dot > 0 ? requestedName.substring(0, dot) : requestedName;
         for (int suffix = 2; suffix < 1000; suffix++) {
-            File candidate = new File(directory, stem + "-" + suffix + ".gguf");
+            // A numbered name stays within the import limit, so its receipt name still fits on disk.
+            String ending = "-" + suffix + ".gguf";
+            int kept = Math.min(stem.length(), MAX_IMPORT_NAME - ending.length());
+            if (Character.isHighSurrogate(stem.charAt(kept - 1))) kept--;
+            File candidate = new File(directory, stem.substring(0, kept) + ending);
             if (!candidate.exists()) return candidate;
         }
         throw new IOException("too many models use this filename");
