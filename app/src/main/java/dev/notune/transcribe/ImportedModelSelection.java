@@ -12,7 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.concurrent.locks.ReentrantLock;
 
-/** Persists the active imported GGUF selection after a successful import. */
+/** Persists which installed speech model is active. */
 final class ImportedModelSelection {
     private static final String ACTIVE_MODEL_FILE = "active_model";
     static final ReentrantLock PROCESS_LOCK = new ReentrantLock();
@@ -20,8 +20,8 @@ final class ImportedModelSelection {
     private ImportedModelSelection() {}
 
     static void activate(File filesDir, String modelName) throws IOException {
-        if (!ModelInstaller.isSafeModelName(modelName)) {
-            throw new IllegalArgumentException("modelName must be a safe GGUF filename");
+        if (!ModelInstaller.isSafeSpeechModelName(modelName)) {
+            throw new IllegalArgumentException("modelName must be a safe model filename");
         }
         PROCESS_LOCK.lock();
         try {

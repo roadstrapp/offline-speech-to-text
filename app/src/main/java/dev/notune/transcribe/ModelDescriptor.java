@@ -111,6 +111,8 @@ public final class ModelDescriptor {
             return languageDetection == Capability.SUPPORTED;
         }
         String language = Locale.forLanguageTag(languageTag).getLanguage();
+        // Android still reports Hebrew by its older code.
+        if ("iw".equals(language)) language = "he";
         return !language.isEmpty() && languages.contains(language);
     }
 

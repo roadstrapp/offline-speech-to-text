@@ -31,7 +31,7 @@ final class RecognitionModelReadiness {
         File selected = SpeechModelInventory.selectedModel(filesDir);
         if (selected != null) {
             ModelDescriptor model = ModelCatalog.findByFileName(selected.getName());
-            if (!hasGgufHeader(selected)) {
+            if (!hasModelHeader(selected)) {
                 if (!bundled && !SpeechModelInventory.hasRetainedBuiltInModel(filesDir)) {
                     return withoutModel(tag, transfer);
                 }
@@ -83,7 +83,15 @@ final class RecognitionModelReadiness {
         // Keep this aligned with language_selection::model_policy. The shared engine
         // still needs to load the user's configuration before applying a request hint.
         List<String> spoken = SpokenLanguages.read(filesDir);
-        if (SpokenLanguages.needsDetector(spoken)) {
+        if (ModelGuidance.isLanguagePack(model)) {
+            // Keep this aligned with language_selection::pack_languages.
+            int languages = ModelGuidance.packLanguages(
+                    model, spoken, SpokenLanguages.fixedHint(filesDir)).size();
+            if (languages == 0) return result(State.SETUP_REQUIRED, tag);
+            if (languages > 1 && !SpokenLanguages.detectorInstalled(filesDir)) {
+                return withoutDetector(filesDir, tag, transfer);
+            }
+        } else if (SpokenLanguages.needsDetector(spoken)) {
             if (ModelGuidance.isEnglishOnly(model)) {
                 if (ModelGuidance.excludesEnglish(model, spoken)) return result(State.SETUP_REQUIRED, tag);
             } else if (ModelGuidance.isAutomaticGranite(model)) {
@@ -93,12 +101,7 @@ final class RecognitionModelReadiness {
                     if (!model.supportsLanguage(code)) return result(State.SETUP_REQUIRED, tag);
                 }
                 if (!SpokenLanguages.detectorInstalled(filesDir)) {
-                    File detector = new File(new File(filesDir, ModelInstaller.AUXILIARY_DIRECTORY),
-                            ModelCatalog.languageId().fileName);
-                    // The native loader can still use an older detector without a receipt.
-                    if (hasGgufHeader(detector)) return result(State.UNKNOWN, tag);
-                    return result(transfer == ModelCatalog.languageId()
-                            ? State.PENDING : State.SETUP_REQUIRED, tag);
+                    return withoutDetector(filesDir, tag, transfer);
                 }
             }
         } else if (ModelCatalog.CANARY_FLASH_FILE.equals(model.fileName)
@@ -106,6 +109,16 @@ final class RecognitionModelReadiness {
             return result(State.SETUP_REQUIRED, tag);
         }
         return new RecognitionModelReadiness(State.READY, tag, tag == null ? null : modelFile);
+    }
+
+    private static RecognitionModelReadiness withoutDetector(
+            File filesDir, String tag, ModelDescriptor transfer) {
+        File detector = new File(new File(filesDir, ModelInstaller.AUXILIARY_DIRECTORY),
+                ModelCatalog.languageId().fileName);
+        // The native loader can still use an older detector without a receipt.
+        if (hasGgufHeader(detector)) return result(State.UNKNOWN, tag);
+        return result(transfer == ModelCatalog.languageId()
+                ? State.PENDING : State.SETUP_REQUIRED, tag);
     }
 
     private static RecognitionModelReadiness withoutModel(String tag, ModelDescriptor transfer) {
@@ -127,6 +140,15 @@ final class RecognitionModelReadiness {
 
     private static RecognitionModelReadiness result(State state, String tag) {
         return new RecognitionModelReadiness(state, tag, null);
+    }
+
+    private static boolean hasModelHeader(File file) {
+        if (!file.getName().endsWith(ModelInstaller.PACK_EXTENSION)) return hasGgufHeader(file);
+        try (FileInputStream in = new FileInputStream(file)) {
+            return in.read() == 0x1f && in.read() == 0x8b;
+        } catch (IOException unavailable) {
+            return false;
+        }
     }
 
     private static boolean hasGgufHeader(File file) {

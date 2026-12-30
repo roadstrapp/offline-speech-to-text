@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Offline catalog for exact model artifacts supported by transcribe.cpp 0.6.0.
+ * Offline catalog for exact model artifacts supported by transcribe.cpp 0.6.0 and TinyASR.
  */
 public final class ModelCatalog {
     static final String PARAKEET_V2_FILE = "parakeet-tdt-0.6b-v2-Q4_K_M.gguf";
@@ -24,6 +24,8 @@ public final class ModelCatalog {
     static final String RUMBLE_2_FLASH_FILE = "rumble-2-flash-Q8_0.gguf";
     /** Filename of the pinned Granite Speech 4.1 2B download. */
     static final String GRANITE_4_1_2B_FILE = "granite-speech-4.1-2b-Q4_K_M.gguf";
+    /** Family of the small language packs, which the TinyASR engine runs. */
+    static final String TINY_ASR = "TinyASR";
     private static final LinkedHashSet<String> PARAKEET_V3_LANGUAGES =
             new LinkedHashSet<>(Arrays.asList(
                     "bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de",
@@ -274,6 +276,19 @@ public final class ModelCatalog {
         add(models, "Whisper", "whisper-large-v2-gguf", "86dd8fbcd7324624f86d826e7fc241f4922ee987", "whisper-large-v2-Q4_K_M.gguf", 996526080L, "76aa37b205abc1fb7a9e7aaf0655b8747995b81e6bb72c18f4b1acf59e222f79");
         add(models, "Whisper", "whisper-large-v3-gguf", "274ad1d1cf680b7ee53cc70f78461394cd3a344b", "whisper-large-v3-Q4_K_M.gguf", 997303008L, "6fe933811cec4cd3159debc46520ecd3aac6c7e322ece2ac61fcfdab184e1fe0");
         add(models, "Whisper", "whisper-large-v3-turbo-gguf", "ceea6c8a94a21ab85be244d311e874a39344dbf5", WHISPER_TURBO_FILE, 536069728L, "ecfe9b6beb4ab18fef49187cc968cc74b5168b94629c8830e2ca6b794c6e25ed");
+        addPack(models, "fa.tzf.gz", 35815690L, "88dce8f9af55e337f325834222808017fe5764a35e5a8ac52375b4779808e71f", "fa");
+        addPack(models, "he.tzf.gz", 37799563L, "dcda824d137c690816796803af6dfccaab82beb3a1d9387e446803b12aa2d365", "he");
+        addPack(models, "tr-az.tzf.gz", 31313496L, "8c24de3262e4615cb0734a32be7ebf9e48eaddf60d9a9bfd4f95d16bb0691a78", "tr", "az");
+        addPack(models, "hi-mr-ur.tzf.gz", 31845582L, "e3e961db0dfb0fc7508b70015280a1e7aae97d5a458840ca08b7d475e59a94ed", "hi", "mr", "ur");
+        addPack(models, "ta-te-kn-ml.tzf.gz", 38749394L, "650a602c38c3472f0edc7aed79419fa059dc1b8887dc2e49e2333503add04853", "ta", "te", "kn", "ml");
+        addPack(models, "gu-bn-pa-si-or-as.tzf.gz", 38290793L, "5199fb8981ed019731d7baa1b078043607814b9c10ee76f0ef741a4583d9c83d", "gu", "bn", "pa", "si", "or", "as");
+        addPack(models, "el.tzf.gz", 35845004L, "d3f8672c1908d2bcc34c92ee33b32ea89deea0c0e94559b923d5b4a7f3cc2361", "el");
+        addPack(models, "bg-sr-hr-bs-sl-mk.tzf.gz", 36792910L, "5a0818f88129b4ca15a6e5684901329a056661d9b8b8025d69ac8bb242d9d189", "bg", "sr", "hr", "bs", "sl", "mk");
+        addPack(models, "pl-cs-sk.tzf.gz", 31813763L, "66ecf9a7b787e9dc77e8b1eb56357e38f309101ea8c531825b34961f8da891fd", "pl", "cs", "sk");
+        addPack(models, "hu-fi-et.tzf.gz", 37774766L, "1a9748a89206e1dd0d34111d36e9c26e6ce81118da9258287601adcaaebca353", "hu", "fi", "et");
+        addPack(models, "lt-lv.tzf.gz", 36807639L, "908d833e27a77289c20ff114b9567e45836d33eb7b79af037df649906b7d6991", "lt", "lv");
+        addPack(models, "ro-sq.tzf.gz", 36809390L, "3ded1e7a2330cf38ebabbf1521d90f91ab6f3c32fbf01be009910fc190546d91", "ro", "sq");
+        addPack(models, "en-ru-uk.tzf.gz", 33400935L, "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53", "en", "ru", "uk");
         DOWNLOADS = Collections.unmodifiableList(models);
     }
 
@@ -311,7 +326,7 @@ public final class ModelCatalog {
                 RUMBLE_2_FLASH_FILE));
         List<ModelDescriptor> result = new ArrayList<>();
         for (ModelDescriptor model : DOWNLOADS) {
-            if (choices.contains(model.fileName)) result.add(model);
+            if (choices.contains(model.fileName) || ModelGuidance.isLanguagePack(model)) result.add(model);
         }
         return Collections.unmodifiableList(result);
     }
@@ -336,6 +351,25 @@ public final class ModelCatalog {
     private static void add(List<ModelDescriptor> models, String family, String repository, String revision,
                             String fileName, long bytes, String sha256) {
         models.add(pinned(family, repository, revision, fileName, bytes, sha256));
+    }
+
+    /**
+     * One gzipped TinyASR pack, installed as published. It covers only its own languages and
+     * writes in the one it is told, so a pack with several needs a choice or the detector.
+     */
+    private static void addPack(List<ModelDescriptor> models, String fileName, long bytes, String sha256,
+                                String... languages) {
+        String codes = fileName.substring(0, fileName.length() - ModelInstaller.PACK_EXTENSION.length());
+        String source = "https://huggingface.co/TelegramMessenger/TinyASR";
+        ModelDescriptor.Capability unsupported = ModelDescriptor.Capability.UNSUPPORTED;
+        models.add(new ModelDescriptor(
+                "tinyasr-" + codes, TINY_ASR + " " + codes, TINY_ASR, TINY_ASR, fileName, bytes, sha256,
+                source + "/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/" + fileName + "?download=true",
+                source, "Apache-2.0", "https://www.apache.org/licenses/LICENSE-2.0",
+                Collections.singleton("arm64-v8a"), false, false,
+                new LinkedHashSet<>(Arrays.asList(languages)), unsupported, unsupported, unsupported, unsupported,
+                1024L * MIB, bytes + 64L * MIB, ModelDescriptor.Provenance.EXACT_PINNED, false,
+                languages.length > 1 ? ModelDescriptor.Capability.SUPPORTED : unsupported));
     }
 
     private static ModelDescriptor pinned(String family, String repository, String revision, String fileName,

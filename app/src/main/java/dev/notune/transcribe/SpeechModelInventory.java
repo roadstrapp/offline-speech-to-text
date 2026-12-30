@@ -21,7 +21,7 @@ final class SpeechModelInventory {
             if (selected.isFile()) {
                 String name = new String(Files.readAllBytes(selected.toPath()),
                         StandardCharsets.UTF_8).trim();
-                if (isSafeModelName(name)) {
+                if (ModelInstaller.isSafeSpeechModelName(name)) {
                     File model = new File(new File(filesDir, "models"), name);
                     if (model.isFile()) return model;
                 }
@@ -35,10 +35,5 @@ final class SpeechModelInventory {
         File retained = new File(directory, DefaultModelContract.FILE_NAME);
         return new File(directory, ".extraction_complete").isFile()
                 && retained.isFile() && retained.length() == DefaultModelContract.BYTE_SIZE;
-    }
-
-    private static boolean isSafeModelName(String name) {
-        return !name.isEmpty() && name.equals(new File(name).getName())
-                && name.toLowerCase(java.util.Locale.ROOT).endsWith(".gguf");
     }
 }

@@ -32,10 +32,29 @@ public final class ModelPresentationTest {
         assert ModelGuidance.translation(v2) == ModelDescriptor.Capability.UNSUPPORTED;
         assert ModelGuidance.preferredWords(v2) == ModelGuidance.PreferredWords.WORD_BOOST;
         checkComparisonRows();
+        checkLanguagePacks();
         String imported = ModelPresentation.nameForFile("my_local_recording_model.gguf");
         assert "my local recording model".equals(imported);
         assert !imported.contains(".gguf");
         assert ModelPresentation.importedName("a".repeat(70) + ".gguf").length() <= 49;
+    }
+
+    private static void checkLanguagePacks() {
+        java.util.Locale device = java.util.Locale.getDefault();
+        java.util.Locale.setDefault(java.util.Locale.ENGLISH);
+        assert "TinyASR Persian".equals(ModelPresentation.nameForFile("fa.tzf.gz"));
+        assert "TinyASR Turkish, Azerbaijani".equals(ModelPresentation.nameForFile("tr-az.tzf.gz"));
+        assert "TinyASR Tamil, Telugu +2".equals(ModelPresentation.nameForFile("ta-te-kn-ml.tzf.gz"));
+        java.util.Locale.setDefault(device);
+        for (ModelDescriptor pack : ModelCatalog.verifiedDownloads()) {
+            if (!ModelGuidance.isLanguagePack(pack)) continue;
+            assert pack.isVerifiedDownload() && ModelInstaller.isSafeSpeechModelName(pack.fileName);
+            assert !ModelInstaller.isSafeModelName(pack.fileName) : "packs cannot be imported";
+            assert pack.fileName.equals(String.join("-", pack.languages) + ".tzf.gz");
+            assert ModelGuidance.detection(pack) == ModelDescriptor.Capability.UNSUPPORTED;
+            assert (ModelGuidance.languageLock(pack) == ModelDescriptor.Capability.SUPPORTED)
+                    == pack.languages.size() > 1;
+        }
     }
 
     private static void checkComparisonRows() {

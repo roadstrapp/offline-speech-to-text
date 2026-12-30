@@ -54,7 +54,7 @@ final class VerifiedModelProvenance {
         }
     }
     static void forget(File filesDir, String fileName) throws IOException {
-        if (!ModelInstaller.isSafeModelName(fileName)
+        if (!ModelInstaller.isSafeSpeechModelName(fileName)
                 && !ModelInstaller.isSafeArchiveName(fileName)) return;
         Files.deleteIfExists(marker(filesDir, fileName).toPath());
     }

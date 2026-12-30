@@ -8,6 +8,7 @@ final class ModelGuidanceText {
         switch (ModelGuidance.speed(model)) {
             case X8: return R.string.guidance_speed_8;
             case X10: return R.string.guidance_speed_10;
+            case X40: return R.string.guidance_speed_40;
             case X6: return R.string.guidance_speed_6;
             case X5: return R.string.guidance_speed_5;
             case X3: return R.string.guidance_speed_3;
@@ -27,6 +28,7 @@ final class ModelGuidanceText {
     }
 
     static int subtitle(ModelDescriptor model) {
+        if (ModelGuidance.isLanguagePack(model)) return R.string.guidance_language_pack;
         switch (model.fileName) {
             case ModelCatalog.GRANITE_5_FILE: return R.string.guidance_granite_5;
             case ModelCatalog.GRANITE_4_1_2B_FILE: return R.string.guidance_granite_4;

@@ -93,6 +93,12 @@ final class HomeSetup {
             if (model != null && ModelGuidance.isEnglishOnly(model)) {
                 display = host.getString(R.string.guidance_english);
                 settings.setDetail(display);
+            } else if (model != null && ModelGuidance.isLanguagePack(model)) {
+                List<String> used = ModelGuidance.packLanguages(model, spoken, SpokenLanguages.fixedHint(files));
+                if (!used.isEmpty()) {
+                    display = languageNames(used);
+                    settings.setDetail(display);
+                }
             } else if (model != null && ModelGuidance.languageLock(model) == ModelDescriptor.Capability.UNSUPPORTED
                     && ModelGuidance.detection(model) == ModelDescriptor.Capability.SUPPORTED) {
                 display = host.getString(R.string.ostt_auto);

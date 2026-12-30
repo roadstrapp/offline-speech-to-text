@@ -7,7 +7,7 @@ final class ModelGuidance {
     enum DeviceFit { GOOD, DEMANDING, UNSUPPORTED, NOT_ENOUGH_RAM, NOT_ENOUGH_STORAGE }
 
     enum PreferredWords { AUDIO_CHECK, TEXT_HINTS, WORD_BOOST, TEXT_ONLY, UNKNOWN }
-    enum Speed { BELOW_REALTIME, X3, X5, X6, X8, X10, UNKNOWN }
+    enum Speed { BELOW_REALTIME, X3, X5, X6, X8, X10, X40, UNKNOWN }
 
     private ModelGuidance() {}
 
@@ -24,6 +24,33 @@ final class ModelGuidance {
     static boolean isAutomaticGranite(ModelDescriptor model) {
         return ModelCatalog.GRANITE_5_FILE.equals(model.fileName)
                 || ModelCatalog.GRANITE_4_1_2B_FILE.equals(model.fileName);
+    }
+
+    static boolean isLanguagePack(ModelDescriptor model) {
+        return ModelCatalog.TINY_ASR.equals(model.architecture);
+    }
+
+    /**
+     * The languages a pack would use, matching language_selection::pack_languages. Empty means the
+     * user has to change the language choice first; the detector picks among several.
+     */
+    static List<String> packLanguages(ModelDescriptor pack, List<String> spoken, String hint) {
+        java.util.Set<String> chosen = new java.util.LinkedHashSet<>();
+        for (String code : spoken.isEmpty() ? java.util.Collections.singletonList(hint) : spoken) {
+            for (String own : pack.languages) {
+                if (new java.util.Locale(own).getLanguage().equals(new java.util.Locale(code).getLanguage())) {
+                    chosen.add(own);
+                }
+            }
+        }
+        if (chosen.isEmpty() && spoken.size() < 2 && pack.languages.size() == 1) chosen.addAll(pack.languages);
+        return new java.util.ArrayList<>(chosen);
+    }
+
+    /** Whether the saved languages rule this model out until the user changes them. */
+    static boolean needsLanguageChoice(ModelDescriptor model, List<String> spoken, String hint) {
+        return isLanguagePack(model) ? packLanguages(model, spoken, hint).isEmpty()
+                : excludesEnglish(model, spoken);
     }
 
     static ModelDescriptor.Capability detection(ModelDescriptor model) {
@@ -44,6 +71,7 @@ final class ModelGuidance {
     /** Personal corrections apply to every final transcript, independent of these preferences. */
     static PreferredWords preferredWords(ModelDescriptor model) {
         if (model.prompt == ModelDescriptor.Capability.SUPPORTED) return PreferredWords.TEXT_HINTS;
+        if (isLanguagePack(model)) return PreferredWords.WORD_BOOST;
         switch (model.fileName) {
             case ModelCatalog.GRANITE_5_FILE:
                 return PreferredWords.AUDIO_CHECK;
@@ -86,6 +114,7 @@ final class ModelGuidance {
      * Leave untested versions unrated even when a sibling has similar size.
      */
     static Speed speed(ModelDescriptor model) {
+        if (isLanguagePack(model)) return Speed.X40;
         switch (model.fileName) {
             case ModelCatalog.CANARY_FLASH_FILE:
                 return Speed.X8;

@@ -31,7 +31,7 @@ final class ModelInstaller {
         checkCancelled(cancelled);
         if (!staged.isFile()) throw new IOException("staged model is missing");
         if (descriptor == null || !descriptor.isVerifiedDownload()
-                || !(isSafeModelName(descriptor.fileName)
+                || !(isSafeSpeechModelName(descriptor.fileName)
                     || descriptor.auxiliary && isSafeArchiveName(descriptor.fileName))) {
             throw new IOException("verified model descriptor is invalid");
         }
@@ -76,6 +76,13 @@ final class ModelInstaller {
         } finally {
             ImportedModelSelection.PROCESS_LOCK.unlock();
         }
+    }
+
+    static final String PACK_EXTENSION = ".tzf.gz";
+
+    /** Any speech model the app may hold: an imported or downloaded GGUF, or a downloaded language pack. */
+    static boolean isSafeSpeechModelName(String name) {
+        return isSafeModelName(name) || isSafeName(name, PACK_EXTENSION);
     }
 
     static boolean isSafeModelName(String name) {

@@ -59,7 +59,44 @@ public final class RecognitionModelReadinessTest {
         RecognitionModelReadiness required = RecognitionModelReadiness.evaluateRequest(
                 root, false, null, "de", true);
         assert required.state == UNKNOWN && required.languageTag.equals("de");
+        checkLanguagePacks();
         System.out.println("Recognition model readiness passed");
+    }
+
+    /** Same cases as language_selection::a_pack_uses_only_languages_it_has. */
+    private static void checkLanguagePacks() throws Exception {
+        File root = Files.createTempDirectory("pack-readiness").toFile();
+        File active = select(root, ModelCatalog.findByFileName("fa.tzf.gz"), true);
+        check(root, null, null, READY);
+        assert active.equals(check(root, null, "fa-IR", READY).modelFile);
+        check(root, null, "en", UNSUPPORTED);
+        SpokenLanguages.write(root, Arrays.asList("en", "fa"));
+        check(root, null, null, READY);
+        SpokenLanguages.write(root, Arrays.asList("en", "de"));
+        check(root, null, null, SETUP_REQUIRED);
+        Files.delete(new File(root, SpokenLanguages.LIST_FILE).toPath());
+        try (RandomAccessFile damaged = new RandomAccessFile(active, "rw")) {
+            damaged.writeBytes("GGUF");
+        }
+        check(root, null, null, SETUP_REQUIRED);
+
+        select(root, ModelCatalog.findByFileName("tr-az.tzf.gz"), true);
+        check(root, null, null, SETUP_REQUIRED);
+        SpokenLanguages.write(root, Arrays.asList("en"));
+        check(root, null, null, SETUP_REQUIRED);
+        SpokenLanguages.write(root, Arrays.asList("tr"));
+        check(root, null, null, READY);
+        SpokenLanguages.write(root, Arrays.asList("en", "tr"));
+        check(root, null, null, READY);
+        SpokenLanguages.write(root, Arrays.asList("az", "tr"));
+        check(root, null, null, SETUP_REQUIRED);
+        check(root, ModelCatalog.languageId(), null, PENDING);
+
+        // Android can report Hebrew by its older code.
+        SpokenLanguages.write(root, Arrays.asList("iw", "en"));
+        select(root, ModelCatalog.findByFileName("he.tzf.gz"), true);
+        check(root, null, "iw", READY);
+        check(root, null, null, READY);
     }
 
     private static File select(File root, ModelDescriptor model, boolean verified) throws Exception {
@@ -68,7 +105,8 @@ public final class RecognitionModelReadinessTest {
         File path = new File(dir, model.fileName);
         try (RandomAccessFile modelFile = new RandomAccessFile(path, "rw")) {
             modelFile.setLength(model.byteSize);
-            modelFile.writeBytes("GGUF");
+            if (model.fileName.endsWith(".gz")) modelFile.write(new byte[] {0x1f, (byte) 0x8b});
+            else modelFile.writeBytes("GGUF");
         }
         if (verified) VerifiedModelProvenance.markVerified(root, path, model);
         else VerifiedModelProvenance.forget(root, model.fileName);

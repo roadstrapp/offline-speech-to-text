@@ -484,6 +484,7 @@ public class ModelsActivity extends AppCompatActivity {
             case "Cohere": return getString(R.string.models_cohere_summary);
             case "GigaAM": return getString(R.string.models_gigaam_summary);
             case "Nemotron": return getString(R.string.models_nemotron_summary);
+            case ModelCatalog.TINY_ASR: return getString(R.string.guidance_language_pack);
             default: return getString(R.string.models_family_specialist);
         }
     }
@@ -524,9 +525,11 @@ public class ModelsActivity extends AppCompatActivity {
             }
         }
         ui.section(downloadCatalog, R.string.models_other_models, false);
-        for (String file : Arrays.asList(ModelCatalog.GRANITE_5_FILE, ModelCatalog.COHERE_2_NANO_FILE,
+        List<String> others = packsForUser();
+        others.addAll(Arrays.asList(ModelCatalog.GRANITE_5_FILE, ModelCatalog.COHERE_2_NANO_FILE,
                 "whisper-base-Q4_K_M.gguf",
-                DefaultModelContract.FILE_NAME, ModelCatalog.PARAKEET_V2_FILE, "canary-1b-v2-Q4_K_M.gguf")) {
+                DefaultModelContract.FILE_NAME, ModelCatalog.PARAKEET_V2_FILE, "canary-1b-v2-Q4_K_M.gguf"));
+        for (String file : others) {
             ModelDescriptor model = ModelCatalog.findByFileName(file);
             if (model == null || catalogModel(model.id) == null || isInstalled(model)
                     || (!hasInstalledModels && model == recommendedModel)) continue;
@@ -541,6 +544,21 @@ public class ModelsActivity extends AppCompatActivity {
         ui.row(downloadCatalog, R.drawable.models_folder, getString(R.string.models_import_link),
                 null, null, false, () -> showPage(PAGE_IMPORT)).setId(R.id.btn_models_import);
         findViewById(R.id.btn_models_import).setEnabled(!transferBusy());
+    }
+
+    /** Language packs for the saved languages, or for the device's language when none is saved. */
+    private List<String> packsForUser() {
+        List<String> wanted = SpokenLanguages.read(getFilesDir());
+        String hint = SpokenLanguages.fixedHint(getFilesDir());
+        if (wanted.isEmpty()) wanted.add(hint.isEmpty() || "auto".equals(hint)
+                ? Locale.getDefault().getLanguage() : hint);
+        List<String> packs = new ArrayList<>();
+        for (ModelDescriptor model : ModelCatalog.curatedDownloads()) {
+            if (ModelGuidance.isLanguagePack(model) && wanted.stream().anyMatch(model::supportsLanguage)) {
+                packs.add(model.fileName);
+            }
+        }
+        return packs;
     }
 
     private void renderFamilies() {
@@ -565,11 +583,17 @@ public class ModelsActivity extends AppCompatActivity {
         ui.note(downloadCatalog, 0, familyDescription(family, true));
         ui.section(downloadCatalog, R.string.models_versions, false);
         for (ModelDescriptor model : versions) {
-            String subtitle = languageSummary(model);
+            // A pack's name already lists its languages, unless there are too many.
+            String subtitle = !ModelGuidance.isLanguagePack(model) ? languageSummary(model)
+                    : model.languages.size() <= 3 ? null
+                    : String.join(", ", ModelPresentation.languageNames(model.languages));
             int separator = model.displayName.lastIndexOf(" · ");
             if (separator > 0) subtitle = pair(subtitle, model.displayName.substring(separator + 3));
-            if (isInstalled(model)) subtitle = pair(subtitle, getString(
-                    model == activeKnownModel() ? R.string.models_in_use : R.string.models_installed));
+            if (isInstalled(model)) {
+                String state = getString(
+                        model == activeKnownModel() ? R.string.models_in_use : R.string.models_installed);
+                subtitle = subtitle == null ? state : pair(subtitle, state);
+            }
             View row = ui.row(downloadCatalog, 0, ModelPresentation.shortName(model),
                     subtitle, size(model), false, () -> showModelDetails(model));
             row.setId(R.id.models_version);
@@ -620,10 +644,10 @@ public class ModelsActivity extends AppCompatActivity {
         }
         ui.note(downloadCatalog, 0, description);
         List<String> spoken = SpokenLanguages.read(getFilesDir());
-        boolean needsEnglish = ModelGuidance.excludesEnglish(model, spoken);
-        showCompatibility(model, spoken, needsEnglish);
+        boolean needsLanguage = needsLanguage(model);
+        showCompatibility(model, spoken, needsLanguage);
         List<String> names = new ArrayList<>();
-        for (String tag : model.languages) names.add(Locale.forLanguageTag(tag).getDisplayLanguage());
+        names.addAll(ModelPresentation.languageNames(model.languages));
         names.sort(java.text.Collator.getInstance());
         String languages = android.icu.text.ListFormatter.getInstance().format(names);
         ui.row(downloadCatalog, R.drawable.ostt_globe, languageCount(model),
@@ -637,7 +661,7 @@ public class ModelsActivity extends AppCompatActivity {
         }
         ui.row(downloadCatalog, R.drawable.ostt_info, getString(R.string.models_details_title),
                 null, null, false, () -> technicalDetails(model)).setId(R.id.models_details);
-        if (needsEnglish) {
+        if (needsLanguage) {
             ui.action(actions, true, getString(R.string.ostt_language_options), R.drawable.ostt_globe,
                     () -> showPage(PAGE_LANGUAGE)).setEnabled(!busy);
         } else if (active) {
@@ -665,15 +689,16 @@ public class ModelsActivity extends AppCompatActivity {
         return routes.size() < 2 ? -1 : routes.get(routes.size() - 2).getInt(EXTRA_PAGE);
     }
 
-    private void showCompatibility(ModelDescriptor model, List<String> languages, boolean needsEnglish) {
+    private void showCompatibility(ModelDescriptor model, List<String> languages, boolean needsLanguage) {
         if (!SpokenLanguages.needsDetector(languages)) {
             String hint = readConfig("model_language");
             languages.clear();
             if (!hint.isEmpty() && !"auto".equalsIgnoreCase(hint)) languages.add(hint);
         }
-        if (needsEnglish) {
+        boolean pack = ModelGuidance.isLanguagePack(model);
+        if (needsLanguage && !pack) {
             ui.note(downloadCatalog, R.drawable.ostt_info, getString(R.string.models_needs_english));
-        } else if (SpokenLanguages.needsDetector(languages)
+        } else if (!pack && SpokenLanguages.needsDetector(languages)
                 && model.languageChoice == ModelDescriptor.Capability.UNSUPPORTED) {
             ui.note(downloadCatalog, R.drawable.ostt_info, getString(R.string.models_list_ignored));
         } else if (languages.stream().anyMatch(language -> !model.supportsLanguage(language))) {
@@ -684,7 +709,7 @@ public class ModelsActivity extends AppCompatActivity {
             ui.note(downloadCatalog, R.drawable.ostt_info, getString(R.string.models_translation_mismatch));
         }
         if (ModelGuidance.detection(model) == ModelDescriptor.Capability.UNSUPPORTED
-                && model.languages.size() > 1 && previousPage() != PAGE_LANGUAGE) {
+                && model.languages.size() > 1 && !needsLanguage && previousPage() != PAGE_LANGUAGE) {
             ui.row(downloadCatalog, R.drawable.models_translate, getString(R.string.ostt_language_options),
                     null, null, false, () -> showPage(PAGE_LANGUAGE));
         }
@@ -821,7 +846,7 @@ public class ModelsActivity extends AppCompatActivity {
             "sn", "yo", "so", "af", "oc", "ka", "be", "tg", "sd", "gu", "am",
             "yi", "lo", "uz", "fo", "ht", "ps", "tk", "nn", "sa", "lb", "my",
             "bo", "tl", "mg", "as", "tt", "haw", "ln", "ha", "ba", "jw", "su",
-            "yue",
+            "yue", "or",
     };
 
     private void setupLanguageSpinner() {
@@ -1029,7 +1054,7 @@ public class ModelsActivity extends AppCompatActivity {
         activeFile = readConfig("active_model");
         installedNames.clear();
         File[] files = modelsDir().listFiles(
-                (dir, name) -> name.toLowerCase(Locale.ROOT).endsWith(".gguf"));
+                (dir, name) -> ModelInstaller.isSafeSpeechModelName(name));
         if (files != null) {
             for (File f : files) {
                 if (f.isFile()) installedNames.add(f.getName());
@@ -1402,12 +1427,17 @@ public class ModelsActivity extends AppCompatActivity {
         return DOWNLOAD_LIFECYCLE.isRunning() || IMPORT_LIFECYCLE.isRunning();
     }
 
+    private boolean needsLanguage(ModelDescriptor model) {
+        return ModelGuidance.needsLanguageChoice(model, SpokenLanguages.read(getFilesDir()),
+                SpokenLanguages.fixedHint(getFilesDir()));
+    }
+
     // Recheck on retries and selection, including a list changed in another activity.
     private boolean needsLanguageChange(ModelDescriptor model) {
-        if (model == null || !ModelGuidance.excludesEnglish(model, SpokenLanguages.read(getFilesDir()))) {
-            return false;
-        }
-        snackbar(getString(R.string.models_needs_english));
+        if (model == null || !needsLanguage(model)) return false;
+        snackbar(getString(!ModelGuidance.isLanguagePack(model) ? R.string.models_needs_english
+                : SpokenLanguages.read(getFilesDir()).isEmpty() ? R.string.ostt_language_options
+                : R.string.models_mismatch));
         // A failed download can cover the language page. Keep it available for retry.
         expanded = false;
         if (page == PAGE_LANGUAGE) {

@@ -17,4 +17,5 @@
     <string name="guidance_gigaam_multilingual">21 idiomas, incluindo russo e idiomas da Ásia Central</string>
     <string name="guidance_translation">Traduz a fala para inglês</string>
     <string name="guidance_english">Apenas inglês</string>
+    <string name="guidance_language_pack">Pequeno e rápido, para idiomas específicos</string>
 </resources>

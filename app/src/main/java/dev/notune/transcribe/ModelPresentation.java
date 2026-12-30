@@ -33,8 +33,22 @@ public final class ModelPresentation {
             case ModelCatalog.NEMOTRON_UNIFIED_FILE: return "Nemotron Unified";
             case ModelCatalog.RUMBLE_2_FLASH_FILE: return "Rumble 2 Flash";
         }
+        if (ModelGuidance.isLanguagePack(descriptor)) return packName(descriptor);
         String label = descriptor.displayName.replaceAll("\\s*·\\s*Q[0-9][A-Za-z0-9_]*$", "");
         return label.trim();
+    }
+
+    /** A pack is known by its languages, in the device's language; long lists are shortened. */
+    private static String packName(ModelDescriptor pack) {
+        java.util.List<String> names = languageNames(pack.languages);
+        String shown = String.join(", ", names.size() <= 3 ? names : names.subList(0, 2));
+        return pack.architecture + " " + shown + (names.size() <= 3 ? "" : " +" + (names.size() - 2));
+    }
+
+    static java.util.List<String> languageNames(java.util.Collection<String> tags) {
+        java.util.List<String> names = new java.util.ArrayList<>();
+        for (String tag : tags) names.add(java.util.Locale.forLanguageTag(tag).getDisplayLanguage());
+        return names;
     }
 
     public static String importedName(String fileName) {

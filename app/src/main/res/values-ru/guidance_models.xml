@@ -17,4 +17,5 @@
     <string name="guidance_gigaam_multilingual">21 язык, включая русский и языки Центральной Азии</string>
     <string name="guidance_translation">Переводит речь на английский</string>
     <string name="guidance_english">Только английский</string>
+    <string name="guidance_language_pack">Небольшая и быстрая, для конкретных языков</string>
 </resources>
