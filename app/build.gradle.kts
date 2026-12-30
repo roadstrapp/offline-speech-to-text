@@ -29,8 +29,8 @@ android {
         applicationId = "app.offlinespeechtotext"
         minSdk = 26
         targetSdk = 36
-        versionCode = 93
-        versionName = "0.40.0"
+        versionCode = 94
+        versionName = "0.41.0"
         testInstrumentationRunner = "dev.notune.transcribe.AutoStopDeviceInstrumentation"
         buildConfigField("boolean", "HAS_BUNDLED_MODEL", includeBundledModel.toString())
         manifestPlaceholders["appLabel"] = "@string/app_name"

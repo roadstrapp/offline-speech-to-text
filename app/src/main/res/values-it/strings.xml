@@ -167,4 +167,11 @@
     <string name="ime_dictation_title">Dettatura in corso</string>
     <string name="ime_dictation_text">La registrazione continua a schermo spento. Ferma per inserire il testo.</string>
     <string name="ime_dictation_stop">Ferma</string>
+    <string name="setting_recognize_panel_position">Posizione del pannello vocale</string>
+    <string name="setting_recognize_panel_position_desc">In basso è più ampio. Su un lato copre meno l\'app in uso ed è più facile da raggiungere con una mano.</string>
+    <string-array name="recognize_panel_positions">
+        <item>In basso</item>
+        <item>Lato destro</item>
+        <item>Lato sinistro</item>
+    </string-array>
 </resources>

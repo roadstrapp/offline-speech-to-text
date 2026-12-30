@@ -894,7 +894,7 @@ class ReleaseConfigurationTest(unittest.TestCase):
         self.assertIn("setRequestProperty(\"Range\"", downloader)
         self.assertIn("setRequestProperty(\"If-Range\"", downloader)
         # Three Parakeet entries, Granite Speech 5, Granite Speech 4.1 2B, Rumble 2 Flash,
-        # the generic pinned() builder, and the auxiliary language detector.
+        # the generic pinned() and language pack builders, and the auxiliary language detector.
         self.assertEqual(9, catalog.count("ModelDescriptor.Provenance.EXACT_PINNED"))
         self.assertIn("SenseVoice", catalog)
         self.assertIn("Whisper", catalog)

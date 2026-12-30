@@ -167,4 +167,11 @@
     <string name="ime_dictation_title">Diktat läuft</string>
     <string name="ime_dictation_text">Die Aufnahme läuft auch bei ausgeschaltetem Bildschirm weiter. Zum Einfügen des Textes stoppen.</string>
     <string name="ime_dictation_stop">Stopp</string>
+    <string name="setting_recognize_panel_position">Position des Spracheingabe-Panels</string>
+    <string name="setting_recognize_panel_position_desc">Unten ist das Panel größer. Seitlich verdeckt es weniger von der aktuellen App und ist einhändig leichter erreichbar.</string>
+    <string-array name="recognize_panel_positions">
+        <item>Unten</item>
+        <item>Rechte Seite</item>
+        <item>Linke Seite</item>
+    </string-array>
 </resources>

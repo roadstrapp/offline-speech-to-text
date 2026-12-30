@@ -167,4 +167,11 @@
     <string name="ime_dictation_title">Идёт диктовка</string>
     <string name="ime_dictation_text">Запись продолжается при выключенном экране. Остановите, чтобы вставить текст.</string>
     <string name="ime_dictation_stop">Стоп</string>
+    <string name="setting_recognize_panel_position">Расположение панели голосового ввода</string>
+    <string name="setting_recognize_panel_position_desc">Снизу панель больше. Сбоку она меньше перекрывает текущее приложение и до неё проще дотянуться одной рукой.</string>
+    <string-array name="recognize_panel_positions">
+        <item>Снизу</item>
+        <item>Справа</item>
+        <item>Слева</item>
+    </string-array>
 </resources>

@@ -288,7 +288,6 @@ public final class ModelCatalog {
         addPack(models, "hu-fi-et.tzf.gz", 37774766L, "1a9748a89206e1dd0d34111d36e9c26e6ce81118da9258287601adcaaebca353", "hu", "fi", "et");
         addPack(models, "lt-lv.tzf.gz", 36807639L, "908d833e27a77289c20ff114b9567e45836d33eb7b79af037df649906b7d6991", "lt", "lv");
         addPack(models, "ro-sq.tzf.gz", 36809390L, "3ded1e7a2330cf38ebabbf1521d90f91ab6f3c32fbf01be009910fc190546d91", "ro", "sq");
-        addPack(models, "en-ru-uk.tzf.gz", 33400935L, "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53", "en", "ru", "uk");
         DOWNLOADS = Collections.unmodifiableList(models);
     }
 

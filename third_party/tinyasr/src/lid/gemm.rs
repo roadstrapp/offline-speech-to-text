@@ -231,4 +231,3 @@ fn kernel<const R: usize>(a: &[f32], k: usize, panel: &[f32], init: &[f32; NR], 
         }
     }
 }
-

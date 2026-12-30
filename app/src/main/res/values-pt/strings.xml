@@ -167,4 +167,11 @@
     <string name="ime_dictation_title">Ditado em curso</string>
     <string name="ime_dictation_text">Continua a gravar com o ecrã desligado. Pare para inserir o texto.</string>
     <string name="ime_dictation_stop">Parar</string>
+    <string name="setting_recognize_panel_position">Posição do painel de voz</string>
+    <string name="setting_recognize_panel_position_desc">Na parte inferior, o painel é maior. Em um dos lados, cobre menos o app atual e fica mais fácil de alcançar com uma mão.</string>
+    <string-array name="recognize_panel_positions">
+        <item>Parte inferior</item>
+        <item>Lado direito</item>
+        <item>Lado esquerdo</item>
+    </string-array>
 </resources>

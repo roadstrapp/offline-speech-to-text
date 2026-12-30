@@ -167,4 +167,11 @@
     <string name="ime_dictation_title">Dictée en cours</string>
     <string name="ime_dictation_text">L\'enregistrement continue écran éteint. Arrêtez pour insérer le texte.</string>
     <string name="ime_dictation_stop">Arrêter</string>
+    <string name="setting_recognize_panel_position">Position du panneau vocal</string>
+    <string name="setting_recognize_panel_position_desc">En bas, le panneau est plus grand. Sur un côté, il recouvre moins l\'application en cours et il est plus facile à atteindre d\'une seule main.</string>
+    <string-array name="recognize_panel_positions">
+        <item>En bas</item>
+        <item>Côté droit</item>
+        <item>Côté gauche</item>
+    </string-array>
 </resources>
