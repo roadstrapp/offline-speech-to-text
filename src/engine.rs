@@ -634,9 +634,7 @@ impl Engine {
             punctuates_keyword_runs_separately: false,
             custom_terms_path: files_dir.join(crate::custom_terms::FILE_NAME),
             files_dir,
-            bounded_window_samples: Some(
-                crate::tiny_asr::MAX_PIECE_SAMPLES - crate::audio_finalization::final_decode_silence_samples(),
-            ),
+            bounded_window_samples: Some(crate::tiny_asr::MAX_WINDOW_SAMPLES),
             ready_status,
         })
     }
@@ -1059,6 +1057,8 @@ impl Engine {
         if let Weights::TinyAsr(pack) = &self.speech_model.weights {
             let language = detected.or_else(|| self.language.clone())
                 .ok_or(crate::language_selection::PACK_LANGUAGE_REQUIRED)?;
+            // Android may ask for Hebrew by its older code.
+            let language = crate::language_selection::recognition_code(&language).to_owned();
             let text = pack.transcribe(samples, &language, vocabulary)?;
             let transcript = transcribe_cpp::Transcript { text, language: Some(language), ..Default::default() };
             return Ok((transcript, Default::default()));

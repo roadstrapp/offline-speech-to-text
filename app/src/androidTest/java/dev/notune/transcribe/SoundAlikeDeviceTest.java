@@ -264,7 +264,7 @@ final class SoundAlikeDeviceTest {
         report.putString("clip", oneLine(once));
         String tail = transcribe(join(10, clip), Collections.emptyList());
         report.putString("ten_silent_seconds", oneLine(tail));
-        String words = transcribe(clip, Arrays.asList("Madagaskar", "Zapstore", "Amber"));
+        String words = transcribe(clip, Arrays.asList("o sebe", "Zapstore", "Amber"));
         report.putString("preferred_words", oneLine(words));
         long start = SystemClock.elapsedRealtime();
         String recording = transcribe(join(0, clip, clip, clip, clip, clip, clip), Collections.emptyList());
@@ -272,7 +272,9 @@ final class SoundAlikeDeviceTest {
         report.putString("recording", oneLine(recording));
         int length = once.split("\\s+").length;
         if (length < 14 || Math.abs(tail.split("\\s+").length - length) > 1) throw new AssertionError("silence changed the text: " + tail);
-        if (count(words, "Madagaskar") != 1 || words.contains("Zapstore") || words.contains("Amber")) {
+        // The pack alone writes "osebe"; only a preferred word that reaches it corrects that.
+        if (once.contains(" o sebe") || !words.contains(" o sebe")
+                || words.contains("Zapstore") || words.contains("Amber")) {
             throw new AssertionError("preferred words: " + words);
         }
         int all = recording.split("\\s+").length;

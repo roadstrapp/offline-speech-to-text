@@ -698,6 +698,11 @@ public final class BehaviorTest {
                 "nested paths are rejected before creating a part file");
         assertEquals(false, ModelInstaller.isSafeModelName(" model.gguf"),
                 "ambiguous padded names are rejected");
+        String longest = "m".repeat(195) + ".gguf";
+        assertEquals(true, ModelInstaller.isSafeModelName(longest), "a 200-character import is accepted");
+        assertEquals(false, ModelInstaller.isSafeModelName("m" + longest), "a longer import is rejected");
+        assertEquals(true, ModelInstaller.isSafeSpeechModelName("m".repeat(195) + "-2.gguf"),
+                "a second import of the longest name stays usable");
     }
 
     private static void verifiedInstallerRechecksStagedBytesAndDestinationPath()

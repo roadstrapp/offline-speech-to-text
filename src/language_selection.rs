@@ -98,8 +98,9 @@ pub(crate) fn pack_languages(pack: &[String], allowed: &[String], hint: Option<&
 {
     let hinted = hint.map(parse_allowed).unwrap_or_default();
     let wanted = if allowed.is_empty() { &hinted } else { allowed };
-    let chosen: Vec<String> = pack.iter()
-        .filter(|code| wanted.iter().any(|w| recognition_code(w) == recognition_code(code)))
+    // The user's order, because speech too short to identify falls back to the first one.
+    let chosen: Vec<String> = wanted.iter()
+        .filter_map(|w| pack.iter().find(|code| recognition_code(w) == recognition_code(code)))
         .cloned().collect();
     if !chosen.is_empty() { return Ok(chosen); }
     if allowed.len() >= 2 { return Err("This model supports none of the languages in your list"); }
@@ -126,7 +127,7 @@ mod tests {
         assert_eq!(choose("tr,az", "", None), Err(PACK_LANGUAGE_REQUIRED));
         assert_eq!(choose("tr,az", "en", None), Err(PACK_LANGUAGE_REQUIRED));
         assert_eq!(choose("tr,az", "tr,en", None).unwrap(), ["tr"]);
-        assert_eq!(choose("bg,sr,hr,bs", "hr,en,sr", Some("hr")).unwrap(), ["sr", "hr"]);
+        assert_eq!(choose("bg,sr,hr,bs", "hr,en,sr", Some("hr")).unwrap(), ["hr", "sr"]);
     }
 
     #[test]

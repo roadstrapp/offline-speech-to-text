@@ -917,6 +917,7 @@ public class ModelsActivity extends AppCompatActivity {
             for (String tag : LANGUAGE_TAGS) {
                 if (!tag.isEmpty()) codes.add(Locale.forLanguageTag(tag).getLanguage());
             }
+            codes.removeAll(SpokenLanguages.NOT_DETECTED);
             SpokenLanguagesDialog.show(this, getFilesDir(), codes, () -> {
                 setupLanguageSpinner();
                 updateRecommendation();

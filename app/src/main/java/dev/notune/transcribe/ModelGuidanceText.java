@@ -8,7 +8,7 @@ final class ModelGuidanceText {
         switch (ModelGuidance.speed(model)) {
             case X8: return R.string.guidance_speed_8;
             case X10: return R.string.guidance_speed_10;
-            case X40: return R.string.guidance_speed_40;
+            case X30: return R.string.guidance_speed_30;
             case X6: return R.string.guidance_speed_6;
             case X5: return R.string.guidance_speed_5;
             case X3: return R.string.guidance_speed_3;

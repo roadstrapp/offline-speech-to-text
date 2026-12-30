@@ -16,6 +16,8 @@ final class SpokenLanguages {
     static final String LIST_FILE = "model_languages";
     private static final String HINT_FILE = "model_language";
     static final int MAX = 8;
+    /** Recognition languages the detector has no label for; it rejects a whole list that names one. */
+    static final List<String> NOT_DETECTED = java.util.Arrays.asList("or", "yue");
 
     private SpokenLanguages() {}
 

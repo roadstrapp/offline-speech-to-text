@@ -80,13 +80,17 @@ final class ModelInstaller {
 
     static final String PACK_EXTENSION = ".tzf.gz";
 
-    /** Any speech model the app may hold: an imported or downloaded GGUF, or a downloaded language pack. */
+    /**
+     * Any speech model the app may hold: an imported or downloaded GGUF, or a downloaded language pack.
+     * No length limit, because {@link #uniqueDestination} may have added a number to a long import name.
+     */
     static boolean isSafeSpeechModelName(String name) {
-        return isSafeModelName(name) || isSafeName(name, PACK_EXTENSION);
+        return isSafeName(name, ".gguf") || isSafeName(name, PACK_EXTENSION);
     }
 
+    /** A name offered for a new import. */
     static boolean isSafeModelName(String name) {
-        return isSafeName(name, ".gguf");
+        return isSafeName(name, ".gguf") && name.length() <= 200;
     }
 
     /** Auxiliary downloads may be one pinned zip archive, such as the AI cleanup pack. */
@@ -95,7 +99,7 @@ final class ModelInstaller {
     }
 
     private static boolean isSafeName(String name, String extension) {
-        return name != null && name.length() <= 200 && name.equals(name.trim())
+        return name != null && name.equals(name.trim())
                 && name.toLowerCase(Locale.ROOT).endsWith(extension)
                 && new File(name).getName().equals(name)
                 && name.indexOf('\0') < 0;

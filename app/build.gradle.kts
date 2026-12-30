@@ -325,7 +325,7 @@ tasks.named("preBuild") {
 val forbiddenApkEntries = listOf(
     Regex("""^assets/ostt-cleanup-pack-.*\.zip$"""),
     Regex("""^assets/cleanup-v\d+/.*"""),
-    Regex("""^assets/.*\.(onnx|gguf|bin|tflite|safetensors)$""", RegexOption.IGNORE_CASE),
+    Regex("""^assets/.*\.(onnx|gguf|bin|tflite|safetensors|tzf|tzf\.gz)$""", RegexOption.IGNORE_CASE),
 )
 val verifyApkContents by tasks.registering {
     description = "Verify the cleanup runtime and reject bundled model data or oversized APKs"

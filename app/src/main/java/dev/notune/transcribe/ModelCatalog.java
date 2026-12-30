@@ -368,7 +368,7 @@ public final class ModelCatalog {
                 Collections.singleton("arm64-v8a"), false, false,
                 new LinkedHashSet<>(Arrays.asList(languages)), unsupported, unsupported, unsupported, unsupported,
                 1024L * MIB, bytes + 64L * MIB, ModelDescriptor.Provenance.EXACT_PINNED, false,
-                languages.length > 1 ? ModelDescriptor.Capability.SUPPORTED : unsupported));
+                ModelDescriptor.Capability.SUPPORTED));
     }
 
     private static ModelDescriptor pinned(String family, String repository, String revision, String fileName,

@@ -56,6 +56,7 @@ mod file;
 mod no_std_runtime;
 mod onnx;
 mod par;
+// Changed from upstream: this module and its `Recognizer` export are added.
 #[cfg(feature = "std")]
 mod piece;
 mod pool;

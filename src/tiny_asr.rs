@@ -11,13 +11,17 @@ const PACK_SUFFIX: &str = ".tzf.gz";
 /// Published packs unpack to 37-43 MB. A larger file is not one of them.
 const MAX_UNPACKED_BYTES: u64 = 128 * 1024 * 1024;
 /// The encoder attends over a whole piece and was published for sentences of up to 20 seconds.
-pub(crate) const MAX_PIECE_SAMPLES: usize = 20 * crate::long_audio::SAMPLE_RATE;
+const MAX_PIECE_SAMPLES: usize = 20 * crate::long_audio::SAMPLE_RATE;
 /// Silence before the first word, without which it can be lost.
 const LEAD_SAMPLES: usize = crate::long_audio::SAMPLE_RATE / 2;
+const TAIL_SAMPLES: usize = crate::audio_finalization::final_decode_silence_samples();
+/// Longest recording window that still fits one piece, after the silence every engine's window gets and our own.
+pub(crate) const MAX_WINDOW_SAMPLES: usize = MAX_PIECE_SAMPLES - LEAD_SAMPLES - 2 * TAIL_SAMPLES;
 /// Some packs skip words when one piece holds several sentences, so a longer piece is cut at its pauses.
 const JOINED_SAMPLES: usize = 10 * crate::long_audio::SAMPLE_RATE;
 const PAUSE_FRAME: usize = crate::long_audio::SAMPLE_RATE / 50;
-const PAUSE_FRAMES: usize = 25;
+/// Half a second, less the frame that smoothing the level takes from each end.
+const PAUSE_FRAMES: usize = 23;
 /// The publisher's setting for finished recordings.
 const BEAM: usize = 4;
 
@@ -60,15 +64,11 @@ impl Model {
 
     /// The text of one bounded piece of speech. `language` is one of [`Self::languages`].
     pub(crate) fn transcribe(&self, speech: &[f32], language: &str, vocabulary: &[String]) -> Result<String, String> {
-        let tail = crate::audio_finalization::final_decode_silence_samples();
         let phrases: Vec<&str> = vocabulary.iter().map(String::as_str).collect();
         let mut text = String::new();
         let mut audio = Vec::new();
         for part in split_at_pauses(speech) {
-            audio.clear();
-            audio.resize(LEAD_SAMPLES, 0.0);
-            audio.extend_from_slice(&speech[part]);
-            audio.resize(audio.len() + tail, 0.0);
+            pad_piece(&speech[part], &mut audio);
             let words = self.recognizer.transcribe(&audio, language, BEAM, &phrases)?;
             if !text.is_empty() && !words.is_empty() {
                 text.push(' ');
@@ -77,6 +77,13 @@ impl Model {
         }
         Ok(text)
     }
+}
+
+fn pad_piece(speech: &[f32], audio: &mut Vec<f32>) {
+    audio.clear();
+    audio.resize(LEAD_SAMPLES, 0.0);
+    audio.extend_from_slice(speech);
+    audio.resize(audio.len() + TAIL_SAMPLES, 0.0);
 }
 
 /// `speech` whole when it is short, otherwise cut in the middle of pauses of half a second or more, with neighbours
@@ -190,6 +197,21 @@ mod tests {
     }
 
     #[test]
+    fn a_pause_of_half_a_second_is_long_enough() {
+        assert_eq!(split_at_pauses(&tones(&[45, 5, 45, 15], 0.001)).len(), 2);
+        assert_eq!(split_at_pauses(&tones(&[45, 4, 45, 15], 0.001)).len(), 1);
+    }
+
+    #[test]
+    fn a_full_window_fits_one_piece() {
+        // The engine pads the window's end once, then an unbroken window becomes one padded piece.
+        let window = MAX_WINDOW_SAMPLES + TAIL_SAMPLES;
+        let mut audio = Vec::new();
+        pad_piece(&vec![0.1; window], &mut audio);
+        assert_eq!(audio.len(), MAX_PIECE_SAMPLES);
+    }
+
+    #[test]
     fn steady_sound_and_silence_at_the_ends_are_not_cut() {
         for speech in [tones(&[150], 0.0), vec![0.0; 240_000], tones(&[0, 20, 150, 20], 0.0), Vec::new()] {
             assert_eq!(split_at_pauses(&speech), [0..speech.len()]);
@@ -197,6 +219,7 @@ mod tests {
     }
 
     /// Needs a downloaded pack and 16 kHz mono f32 speech: `TINYASR_PACK`, `TINYASR_PCM`, `TINYASR_LANG`.
+    /// `TINYASR_TERM` is a preferred word that should replace a wrong one in the plain text.
     #[test]
     #[ignore = "needs a downloaded language pack"]
     fn recognizes_speech_with_a_published_pack() {
@@ -211,6 +234,12 @@ mod tests {
         model.set_threads(2);
         assert_eq!(model.transcribe(&pcm, &language, &[]).unwrap(), one);
         assert!(model.transcribe(&pcm, "xx", &[]).is_err());
+        if let Ok(term) = std::env::var("TINYASR_TERM") {
+            let boosted = model.transcribe(&pcm, &language, &[term.clone()]).unwrap();
+            assert!(!one.contains(&term) && boosted.contains(&term), "{one}\n{boosted}");
+            // The spelling step that follows cannot make this change on its own.
+            assert!(!crate::preferred_terms::apply(&one, &[term.clone()]).contains(&term));
+        }
         assert_eq!(model.transcribe(&vec![0.0; 16_000], &language, &[]).unwrap(), "");
     }
 }

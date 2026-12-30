@@ -7,7 +7,7 @@ final class ModelGuidance {
     enum DeviceFit { GOOD, DEMANDING, UNSUPPORTED, NOT_ENOUGH_RAM, NOT_ENOUGH_STORAGE }
 
     enum PreferredWords { AUDIO_CHECK, TEXT_HINTS, WORD_BOOST, TEXT_ONLY, UNKNOWN }
-    enum Speed { BELOW_REALTIME, X3, X5, X6, X8, X10, X40, UNKNOWN }
+    enum Speed { BELOW_REALTIME, X3, X5, X6, X8, X10, X30, UNKNOWN }
 
     private ModelGuidance() {}
 
@@ -111,10 +111,13 @@ final class ModelGuidance {
      * ratios of 0.21 (Cohere 2 Nano Q4), 0.10 (GigaAM v4 Q8), 0.34 (GigaAM
      * Multilingual v2 Q8) and 0.30 (Nemotron Unified).
      * Nano Q8 took 17.35 s for 112.8 s of English speech in 23 short clips.
+     * Each of the 12 language packs ran four FLEURS clips in its own languages twice.
+     * The ratios were 0.025 (Hindi, Polish and Turkish packs) to 0.037 (Hebrew),
+     * with a median of 0.031. Loading took 0.22-0.27 s and peak memory was 99-122 MB.
      * Leave untested versions unrated even when a sibling has similar size.
      */
     static Speed speed(ModelDescriptor model) {
-        if (isLanguagePack(model)) return Speed.X40;
+        if (isLanguagePack(model)) return Speed.X30;
         switch (model.fileName) {
             case ModelCatalog.CANARY_FLASH_FILE:
                 return Speed.X8;

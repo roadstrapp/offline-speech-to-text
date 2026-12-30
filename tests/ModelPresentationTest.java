@@ -52,8 +52,7 @@ public final class ModelPresentationTest {
             assert !ModelInstaller.isSafeModelName(pack.fileName) : "packs cannot be imported";
             assert pack.fileName.equals(String.join("-", pack.languages) + ".tzf.gz");
             assert ModelGuidance.detection(pack) == ModelDescriptor.Capability.UNSUPPORTED;
-            assert (ModelGuidance.languageLock(pack) == ModelDescriptor.Capability.SUPPORTED)
-                    == pack.languages.size() > 1;
+            assert ModelGuidance.languageLock(pack) == ModelDescriptor.Capability.SUPPORTED;
         }
     }
 
