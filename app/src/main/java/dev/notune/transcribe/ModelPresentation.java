@@ -45,6 +45,12 @@ public final class ModelPresentation {
         return pack.architecture + " " + shown + (names.size() <= 3 ? "" : " +" + (names.size() - 2));
     }
 
+    /** The languages, for a pack whose name had to leave some out; otherwise null. */
+    static String languageList(ModelDescriptor pack) {
+        java.util.List<String> names = languageNames(pack.languages);
+        return names.size() <= 3 ? null : String.join(", ", names);
+    }
+
     static java.util.List<String> languageNames(java.util.Collection<String> tags) {
         java.util.List<String> names = new java.util.ArrayList<>();
         for (String tag : tags) names.add(java.util.Locale.forLanguageTag(tag).getDisplayLanguage());

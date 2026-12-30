@@ -525,16 +525,17 @@ public class ModelsActivity extends AppCompatActivity {
             }
         }
         ui.section(downloadCatalog, R.string.models_other_models, false);
-        List<String> others = packsForUser();
-        others.addAll(Arrays.asList(ModelCatalog.GRANITE_5_FILE, ModelCatalog.COHERE_2_NANO_FILE,
-                "whisper-base-Q4_K_M.gguf",
+        List<String> others = new ArrayList<>(Arrays.asList(ModelCatalog.GRANITE_5_FILE,
+                ModelCatalog.COHERE_2_NANO_FILE, "whisper-base-Q4_K_M.gguf",
                 DefaultModelContract.FILE_NAME, ModelCatalog.PARAKEET_V2_FILE, "canary-1b-v2-Q4_K_M.gguf"));
+        others.addAll(packsForUser());
         for (String file : others) {
             ModelDescriptor model = ModelCatalog.findByFileName(file);
             if (model == null || catalogModel(model.id) == null || isInstalled(model)
                     || (!hasInstalledModels && model == recommendedModel)) continue;
             ui.row(downloadCatalog, familyIcon(model.architecture), ModelPresentation.shortName(model),
-                    getString(ModelGuidanceText.subtitle(model)), size(model), false,
+                    ModelGuidance.isLanguagePack(model) ? ModelPresentation.languageList(model)
+                            : getString(ModelGuidanceText.subtitle(model)), size(model), false,
                     () -> showModelDetails(model)).setTag(model.id);
             ui.divider(downloadCatalog);
         }
@@ -583,10 +584,8 @@ public class ModelsActivity extends AppCompatActivity {
         ui.note(downloadCatalog, 0, familyDescription(family, true));
         ui.section(downloadCatalog, R.string.models_versions, false);
         for (ModelDescriptor model : versions) {
-            // A pack's name already lists its languages, unless there are too many.
-            String subtitle = !ModelGuidance.isLanguagePack(model) ? languageSummary(model)
-                    : model.languages.size() <= 3 ? null
-                    : String.join(", ", ModelPresentation.languageNames(model.languages));
+            String subtitle = ModelGuidance.isLanguagePack(model) ? ModelPresentation.languageList(model)
+                    : languageSummary(model);
             int separator = model.displayName.lastIndexOf(" · ");
             if (separator > 0) subtitle = pair(subtitle, model.displayName.substring(separator + 3));
             if (isInstalled(model)) {

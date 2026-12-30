@@ -45,6 +45,9 @@ public final class ModelPresentationTest {
         assert "TinyASR Persian".equals(ModelPresentation.nameForFile("fa.tzf.gz"));
         assert "TinyASR Turkish, Azerbaijani".equals(ModelPresentation.nameForFile("tr-az.tzf.gz"));
         assert "TinyASR Tamil, Telugu +2".equals(ModelPresentation.nameForFile("ta-te-kn-ml.tzf.gz"));
+        assert ModelPresentation.languageList(ModelCatalog.findByFileName("pl-cs-sk.tzf.gz")) == null;
+        assert "Tamil, Telugu, Kannada, Malayalam".equals(
+                ModelPresentation.languageList(ModelCatalog.findByFileName("ta-te-kn-ml.tzf.gz")));
         java.util.Locale.setDefault(device);
         for (ModelDescriptor pack : ModelCatalog.verifiedDownloads()) {
             if (!ModelGuidance.isLanguagePack(pack)) continue;
