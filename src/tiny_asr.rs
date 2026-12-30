@@ -4,6 +4,7 @@
 //! out while loading; nothing keeps the unpacked file.
 
 use std::io::Read;
+use std::ops::Range;
 use std::path::Path;
 
 const PACK_SUFFIX: &str = ".tzf.gz";
@@ -13,6 +14,10 @@ const MAX_UNPACKED_BYTES: u64 = 128 * 1024 * 1024;
 pub(crate) const MAX_PIECE_SAMPLES: usize = 20 * crate::long_audio::SAMPLE_RATE;
 /// Silence before the first word, without which it can be lost.
 const LEAD_SAMPLES: usize = crate::long_audio::SAMPLE_RATE / 2;
+/// Some packs skip words when one piece holds several sentences, so a longer piece is cut at its pauses.
+const JOINED_SAMPLES: usize = 10 * crate::long_audio::SAMPLE_RATE;
+const PAUSE_FRAME: usize = crate::long_audio::SAMPLE_RATE / 50;
+const PAUSE_FRAMES: usize = 25;
 /// The publisher's setting for finished recordings.
 const BEAM: usize = 4;
 
@@ -56,13 +61,67 @@ impl Model {
     /// The text of one bounded piece of speech. `language` is one of [`Self::languages`].
     pub(crate) fn transcribe(&self, speech: &[f32], language: &str, vocabulary: &[String]) -> Result<String, String> {
         let tail = crate::audio_finalization::final_decode_silence_samples();
-        let mut audio = Vec::with_capacity(LEAD_SAMPLES + speech.len() + tail);
-        audio.resize(LEAD_SAMPLES, 0.0);
-        audio.extend_from_slice(speech);
-        audio.resize(audio.len() + tail, 0.0);
         let phrases: Vec<&str> = vocabulary.iter().map(String::as_str).collect();
-        self.recognizer.transcribe(&audio, language, BEAM, &phrases)
+        let mut text = String::new();
+        let mut audio = Vec::new();
+        for part in split_at_pauses(speech) {
+            audio.clear();
+            audio.resize(LEAD_SAMPLES, 0.0);
+            audio.extend_from_slice(&speech[part]);
+            audio.resize(audio.len() + tail, 0.0);
+            let words = self.recognizer.transcribe(&audio, language, BEAM, &phrases)?;
+            if !text.is_empty() && !words.is_empty() {
+                text.push(' ');
+            }
+            text.push_str(&words);
+        }
+        Ok(text)
     }
+}
+
+/// `speech` whole when it is short, otherwise cut in the middle of pauses of half a second or more, with neighbours
+/// kept together up to [`JOINED_SAMPLES`]. The parts cover every sample.
+fn split_at_pauses(speech: &[f32]) -> Vec<Range<usize>> {
+    if speech.len() <= JOINED_SAMPLES {
+        return vec![0..speech.len()];
+    }
+    let power: Vec<f32> = speech.chunks(PAUSE_FRAME)
+        .map(|frame| frame.iter().map(|x| x * x).sum::<f32>() / frame.len() as f32)
+        .collect();
+    let level: Vec<f32> = (0..power.len())
+        .map(|i| {
+            let near = &power[i.saturating_sub(1)..(i + 2).min(power.len())];
+            (near.iter().sum::<f32>() / near.len() as f32).sqrt()
+        })
+        .collect();
+    let mut sorted = level.clone();
+    sorted.sort_unstable_by(f32::total_cmp);
+    let (floor, loud) = (sorted[sorted.len() / 10], sorted[sorted.len() * 19 / 20]);
+    // Near the recording's own noise floor, or 40 dB under its speech when that floor is digital silence.
+    let quiet = (floor * 3.0).min(floor + (loud - floor) * 0.1).max(loud * 0.01);
+
+    let mut cuts = Vec::new();
+    let mut first = 0;
+    for frame in 0..=level.len() {
+        if level.get(frame).is_some_and(|&level| level <= quiet) {
+            continue;
+        }
+        if first > 0 && frame < level.len() && frame - first >= PAUSE_FRAMES {
+            cuts.push((first + frame) / 2 * PAUSE_FRAME);
+        }
+        first = frame + 1;
+    }
+    cuts.push(speech.len());
+
+    let mut parts = Vec::new();
+    let mut start = 0;
+    for (index, &cut) in cuts.iter().enumerate() {
+        if cuts.get(index + 1).is_none_or(|next| next - start > JOINED_SAMPLES) {
+            parts.push(start..cut);
+            start = cut;
+        }
+    }
+    parts
 }
 
 fn unpack(packed: impl Read, limit: u64) -> Result<Vec<u8>, String> {
@@ -102,6 +161,39 @@ mod tests {
         assert!(unpack(gz.as_slice(), 999).unwrap_err().contains("too large"));
         assert!(unpack(&gz[..gz.len() - 6], 1000).unwrap_err().contains("damaged"));
         assert!(unpack(&b"GGUF"[..], 1000).is_err());
+    }
+
+    /// Alternating tone and near-silence, in tenths of a second.
+    fn tones(lengths: &[usize], silence: f32) -> Vec<f32> {
+        lengths.iter().enumerate().flat_map(|(i, &tenths)| {
+            let level = if i % 2 == 0 { 0.1 } else { silence };
+            (0..tenths * 1600).map(move |s| if s % 8 < 4 { level } else { -level })
+        }).collect()
+    }
+
+    #[test]
+    fn long_speech_is_cut_only_inside_real_pauses() {
+        for silence in [0.0, 0.001] {
+            // Pauses of 1.0, 0.3 and 0.6 s; the middle one is too short to cut at.
+            let speech = tones(&[60, 10, 40, 3, 30, 6, 40], silence);
+            let parts = split_at_pauses(&speech);
+            assert_eq!(parts.len(), 3, "{parts:?}");
+            assert_eq!((parts[0].start, parts[2].end), (0, speech.len()));
+            assert!(parts.windows(2).all(|pair| pair[0].end == pair[1].start));
+            for (cut, tenths) in [(parts[0].end, 65), (parts[1].end, 146)] {
+                assert!(cut.abs_diff(tenths * 1600) <= 2 * PAUSE_FRAME, "{parts:?}");
+            }
+            // Short neighbours stay together, and so does everything under ten seconds.
+            assert_eq!(split_at_pauses(&tones(&[30, 10, 30, 10, 80], silence)).len(), 2);
+            assert_eq!(split_at_pauses(&tones(&[40, 10, 40], silence)).len(), 1);
+        }
+    }
+
+    #[test]
+    fn steady_sound_and_silence_at_the_ends_are_not_cut() {
+        for speech in [tones(&[150], 0.0), vec![0.0; 240_000], tones(&[0, 20, 150, 20], 0.0), Vec::new()] {
+            assert_eq!(split_at_pauses(&speech), [0..speech.len()]);
+        }
     }
 
     /// Needs a downloaded pack and 16 kHz mono f32 speech: `TINYASR_PACK`, `TINYASR_PCM`, `TINYASR_LANG`.
