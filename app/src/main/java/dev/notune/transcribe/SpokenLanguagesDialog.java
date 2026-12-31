@@ -103,14 +103,14 @@ final class SpokenLanguagesDialog {
                 .show();
     }
 
-    private static void download(AppCompatActivity activity, File filesDir, ModelDescriptor detector,
+    static void download(AppCompatActivity activity, File filesDir, ModelDescriptor detector,
                                  Runnable onChanged) {
         ModelDownloadDialog.start(activity, filesDir, detector,
                 activity.getText(R.string.spoken_languages_downloading),
                 activity.getText(R.string.spoken_languages_detector_title), null, onChanged);
     }
 
-    private static String displayName(String code) {
+    static String displayName(String code) {
         String name = Locale.forLanguageTag(code).getDisplayLanguage(Locale.getDefault());
         return name.isEmpty() ? code : name.substring(0, 1).toUpperCase(Locale.getDefault())
                 + name.substring(1);

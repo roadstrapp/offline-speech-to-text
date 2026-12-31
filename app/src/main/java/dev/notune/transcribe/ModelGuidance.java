@@ -85,25 +85,37 @@ final class ModelGuidance {
         return false;
     }
 
+    /** The packs the engine loads together: the active one and its companions. Empty for other models. */
+    static List<ModelDescriptor> packsInUse(java.io.File filesDir, ModelDescriptor active) {
+        if (active == null || !isLanguagePack(active)) return java.util.Collections.emptyList();
+        List<String> spoken = SpokenLanguages.read(filesDir);
+        return spoken.size() < 2 ? java.util.Collections.singletonList(active)
+                : selectInstalledPacks(filesDir, active, spoken);
+    }
+
+    /** Verified packs in {@code models/}, by file name. */
+    static List<ModelDescriptor> installedPacks(java.io.File filesDir) {
+        List<ModelDescriptor> packs = new java.util.ArrayList<>();
+        java.io.File[] files = new java.io.File(filesDir, "models").listFiles();
+        if (files == null) return packs;
+        for (java.io.File file : files) {
+            if (!file.isFile() || !file.getName().endsWith(ModelInstaller.PACK_EXTENSION)) continue;
+            ModelDescriptor pack = ModelCatalog.findByFileName(file.getName());
+            if (pack != null && isLanguagePack(pack)
+                    && VerifiedModelProvenance.isVerified(filesDir, file, pack)) {
+                packs.add(pack);
+            }
+        }
+        packs.sort(java.util.Comparator.comparing(pack -> pack.fileName));
+        return packs;
+    }
+
     private static List<ModelDescriptor> selectInstalledPacks(
             java.io.File filesDir, ModelDescriptor activePack, List<String> spoken) {
         List<ModelDescriptor> selected = new java.util.ArrayList<>();
         selected.add(activePack);
-        java.io.File modelsDir = new java.io.File(filesDir, "models");
-        java.io.File[] files = modelsDir.listFiles();
-        if (files == null) return selected;
-
-        List<ModelDescriptor> companions = new java.util.ArrayList<>();
-        for (java.io.File file : files) {
-            if (!file.isFile() || !file.getName().endsWith(ModelInstaller.PACK_EXTENSION)) continue;
-            if (file.getName().equals(activePack.fileName)) continue;
-            ModelDescriptor desc = ModelCatalog.findByFileName(file.getName());
-            if (desc != null && isLanguagePack(desc)
-                    && VerifiedModelProvenance.isVerified(filesDir, file, desc)) {
-                companions.add(desc);
-            }
-        }
-        companions.sort(java.util.Comparator.comparing(d -> d.fileName));
+        List<ModelDescriptor> companions = installedPacks(filesDir);
+        companions.remove(activePack);
 
         boolean[] covered = new boolean[spoken.size()];
         for (int i = 0; i < spoken.size(); i++) {

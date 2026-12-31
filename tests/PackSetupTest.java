@@ -1,0 +1,185 @@
+package dev.notune.transcribe;
+
+import java.io.File;
+import java.io.RandomAccessFile;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+
+import static dev.notune.transcribe.PackSetup.Step.*;
+
+public final class PackSetupTest {
+    private static final ModelDescriptor PERSIAN = pack("fa.tzf.gz");
+    private static final ModelDescriptor HINDI = pack("hi-mr-ur.tzf.gz");
+    private static final ModelDescriptor SLOVAK = pack("pl-cs-sk.tzf.gz");
+    private static final ModelDescriptor NORDIC = pack("nl-sv-no-da-is-af.tzf.gz");
+    private static final ModelDescriptor WESTERN = pack("en-es-it-pt.tzf.gz");
+    private static final ModelDescriptor EASTERN = pack("en-ru-uk.tzf.gz");
+    private static final ModelDescriptor PARAKEET = ModelCatalog.verifiedDefault();
+    private static final ModelDescriptor GRANITE = ModelCatalog.findByFileName(ModelCatalog.GRANITE_5_FILE);
+    private static final ModelDescriptor WHISPER = ModelCatalog.findByFileName("whisper-small-Q4_K_M.gguf");
+
+    public static void main(String[] args) throws Exception {
+        freshInstall();
+        besideAnotherModel();
+        besideAnotherPack();
+        fifthPack();
+        installedPack();
+        pageOrder();
+        missingLanguages();
+        afterDeletion();
+        System.out.println("Language pack setup passed");
+    }
+
+    private static void freshInstall() throws Exception {
+        File root = root();
+        check(plan(root, PERSIAN, null, "de", null), READY, "fa");
+        check(plan(root, SLOVAK, null, "sk", null), SAVE, "sk");
+        check(plan(root, NORDIC, null, "nb", null), SAVE, "no");
+        check(plan(root, pack("he.tzf.gz"), null, "iw", null), READY, "he");
+        PackSetup ask = plan(root, SLOVAK, null, "de", null);
+        check(ask, ASK, "pl");
+        assert ask.choices.equals(Arrays.asList("pl", "cs", "sk")) : ask.choices;
+        PackSetup answered = plan(root, SLOVAK, null, "de", "cs");
+        check(answered, SAVE, "cs");
+        assert answered.missingDetector(root, SLOVAK) == null;
+        answered.save(root);
+        assert SpokenLanguages.fixedHint(root).equals("cs");
+        // The same answer again, for example after a failed download.
+        check(plan(root, SLOVAK, null, "de", null), READY, "cs");
+    }
+
+    private static void besideAnotherModel() throws Exception {
+        File root = root();
+        check(plan(root, HINDI, PARAKEET, "hi", null), SAVE, "hi");
+        // Whisper would follow the saved language at once, so the user has to choose it.
+        check(plan(root, HINDI, WHISPER, "hi", null), ASK, "hi");
+        SpokenLanguages.write(root, Arrays.asList("en"));
+        check(plan(root, HINDI, PARAKEET, "en", "ur"), SAVE, "ur");
+        SpokenLanguages.write(root, Arrays.asList("en", "fr"));
+        check(plan(root, HINDI, PARAKEET, "en", "ur"), SAVE, "en", "fr", "ur");
+        check(plan(root, HINDI, GRANITE, "en", "ur"), CHANGE_LIST, "en", "fr");
+        check(plan(root, HINDI, WHISPER, "en", "ur"), SAVE, "en", "fr", "ur");
+    }
+
+    private static void besideAnotherPack() throws Exception {
+        File root = root();
+        install(root, PERSIAN);
+        PackSetup added = plan(root, HINDI, PERSIAN, "fa", "hi");
+        check(added, SAVE, "fa", "hi");
+        assert added.missingDetector(root, HINDI) == ModelCatalog.tinyLanguageId();
+        added.save(root);
+        assert SpokenLanguages.read(root).equals(Arrays.asList("fa", "hi"));
+        install(root, HINDI);
+        assert ModelGuidance.packsInUse(root, HINDI).equals(Arrays.asList(HINDI, PERSIAN));
+        check(plan(root, SLOVAK, HINDI, "sk", null), SAVE, "fa", "hi", "sk");
+
+        root = root();
+        install(root, WESTERN);
+        SpokenLanguages.write(root, Arrays.asList("en"));
+        // English already works, so the second pack is for one of its other languages.
+        PackSetup ask = plan(root, EASTERN, WESTERN, "en", null);
+        check(ask, ASK, "en", "ru");
+        assert ask.choices.equals(Arrays.asList("ru", "uk")) : ask.choices;
+        PackSetup odia = plan(root, pack("gu-bn-pa-si-or-as.tzf.gz"), WESTERN, "en", null);
+        assert !odia.choices.contains("or") : "the detector cannot tell Odia apart";
+        SpokenLanguages.write(root, Arrays.asList("en", "de", "fr", "es", "it", "pt", "nl", "sv"));
+        check(plan(root, SLOVAK, WESTERN, "sk", null), CHANGE_LIST,
+                "en", "de", "fr", "es", "it", "pt", "nl", "sv");
+    }
+
+    private static void fifthPack() throws Exception {
+        File root = root();
+        install(root, WESTERN);
+        install(root, SLOVAK);
+        install(root, HINDI);
+        SpokenLanguages.write(root, Arrays.asList("es", "sk", "hi"));
+        check(plan(root, PERSIAN, HINDI, "fa", null), SAVE, "es", "sk", "hi", "fa");
+        install(root, NORDIC);
+        SpokenLanguages.write(root, Arrays.asList("es", "sk", "hi", "sv"));
+        check(plan(root, PERSIAN, HINDI, "fa", null), CHANGE_LIST, "es", "sk", "hi", "sv");
+    }
+
+    private static void installedPack() throws Exception {
+        File root = root();
+        install(root, WESTERN);
+        install(root, EASTERN);
+        SpokenLanguages.write(root, Arrays.asList("en"));
+        // Switching to an installed pack that has the saved language asks nothing.
+        check(plan(root, EASTERN, WESTERN, "en", null), READY, "en");
+        assert ModelGuidance.packsInUse(root, WESTERN).equals(Arrays.asList(WESTERN));
+        assert ModelGuidance.packsInUse(root, GRANITE).isEmpty();
+        assert ModelGuidance.packsInUse(root, null).isEmpty();
+    }
+
+    private static void pageOrder() {
+        List<ModelDescriptor> packs = new ArrayList<>(ModelCatalog.curatedDownloads());
+        packs.removeIf(model -> !ModelGuidance.isLanguagePack(model));
+        List<ModelDescriptor> sorted = PackSetup.sorted(packs, HINDI::equals, Arrays.asList("sk"));
+        assert sorted.size() == packs.size();
+        assert sorted.get(0) == HINDI && sorted.get(1) == SLOVAK : sorted.get(1).fileName;
+        assert PackSetup.sorted(packs, model -> false, Arrays.asList("nb")).get(0) == NORDIC;
+    }
+
+    private static void missingLanguages() throws Exception {
+        File root = root();
+        assert PackSetup.forMissingLanguages(root, PARAKEET) == null;
+        SpokenLanguages.write(root, Arrays.asList("fa"));
+        assert PackSetup.forMissingLanguages(root, PARAKEET) == PERSIAN;
+        assert PackSetup.forMissingLanguages(root, WHISPER) == null;
+        SpokenLanguages.write(root, Arrays.asList("en", "sk", "cs", "fa"));
+        assert PackSetup.forMissingLanguages(root, GRANITE) == SLOVAK;
+        install(root, WESTERN);
+        install(root, SLOVAK);
+        assert PackSetup.forMissingLanguages(root, WESTERN) == PERSIAN;
+        SpokenLanguages.write(root, Arrays.asList("en", "ja"));
+        assert PackSetup.forMissingLanguages(root, WESTERN) == null;
+    }
+
+    private static void afterDeletion() throws Exception {
+        File root = root();
+        assert PackSetup.replacement(root) == null;
+        install(root, HINDI);
+        assert PackSetup.replacement(root) == null : "nothing says the user speaks its languages";
+        SpokenLanguages.write(root, Arrays.asList("fa", "hi"));
+        assert PackSetup.replacement(root) == HINDI;
+        SpokenLanguages.write(root, Arrays.asList("fa", "sk"));
+        assert PackSetup.replacement(root) == null;
+        SpokenLanguages.write(root, Arrays.asList("hi", "ur"));
+        assert PackSetup.replacement(root) == null : "it cannot run without a detector";
+    }
+
+    private static PackSetup plan(File root, ModelDescriptor pack, ModelDescriptor active,
+                                  String phone, String picked) {
+        return PackSetup.plan(root, pack, active, phone, picked);
+    }
+
+    private static void check(PackSetup setup, PackSetup.Step step, String... languages) {
+        assert setup.step == step : "Expected " + step + ", got " + setup.step;
+        assert setup.languages.equals(Arrays.asList(languages)) : setup.languages;
+        assert step == ASK || setup.choices.equals(Collections.emptyList());
+    }
+
+    private static ModelDescriptor pack(String file) {
+        return ModelCatalog.findByFileName(file);
+    }
+
+    private static File root() throws Exception {
+        return Files.createTempDirectory("pack-setup").toFile();
+    }
+
+    private static void install(File root, ModelDescriptor model) throws Exception {
+        File dir = new File(root, "models");
+        Files.createDirectories(dir.toPath());
+        File path = new File(dir, model.fileName);
+        try (RandomAccessFile file = new RandomAccessFile(path, "rw")) {
+            file.setLength(model.byteSize);
+            file.write(new byte[] {0x1f, (byte) 0x8b});
+        }
+        VerifiedModelProvenance.markVerified(root, path, model);
+        Files.write(new File(root, "active_model").toPath(), model.fileName.getBytes(StandardCharsets.UTF_8));
+    }
+}

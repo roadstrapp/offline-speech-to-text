@@ -78,6 +78,8 @@ javac -d "$OUT" \
   "$ROOT/tests/ImeCorrectionOfferTest.java" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/SpokenLanguages.java" \
   "$ROOT/tests/SpokenLanguagesTest.java" \
+  "$ROOT/app/src/main/java/dev/notune/transcribe/PackSetup.java" \
+  "$ROOT/tests/PackSetupTest.java" \
   "$ROOT/tests/PendingTranscriptRecordTest.java" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/FileTranscriptionContract.java" \
   "$ROOT/tests/FileTranscriptionContractTest.java" \
@@ -103,6 +105,7 @@ java -ea -cp "$OUT" dev.notune.transcribe.PersonalCorrectionsStoreTest
 java -ea -cp "$OUT" dev.notune.transcribe.ImeCorrectionOfferTest
 java -ea -cp "$OUT" dev.notune.transcribe.PendingTranscriptRecordTest
 java -ea -cp "$OUT" dev.notune.transcribe.SpokenLanguagesTest
+java -ea -cp "$OUT" dev.notune.transcribe.PackSetupTest
 java -ea -cp "$OUT" dev.notune.transcribe.FileTranscriptionContractTest
 java -ea -cp "$OUT" dev.notune.transcribe.BluetoothMicPolicyTest
 

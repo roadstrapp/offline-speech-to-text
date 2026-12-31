@@ -1,0 +1,166 @@
+package dev.notune.transcribe;
+
+import java.io.File;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.function.Predicate;
+
+/**
+ * Works out which saved languages a TinyASR pack needs, so a user can add one from its own page.
+ * The languages of a pack already in use are kept, because packs run side by side.
+ */
+final class PackSetup {
+    /** CHANGE_LIST: only the user can decide, on the language page. */
+    enum Step { READY, SAVE, ASK, CHANGE_LIST }
+
+    final Step step;
+    /** The languages to offer; only for {@link Step#ASK}. */
+    final List<String> choices;
+    /** The saved languages once this pack is in use. ASK assumes the first choice. */
+    final List<String> languages;
+
+    private PackSetup(Step step, List<String> choices, List<String> languages) {
+        this.step = step;
+        this.choices = choices;
+        this.languages = languages;
+    }
+
+    /**
+     * @param active the model in use, or null
+     * @param phoneLanguage picked without asking when the pack has it and no current model would change
+     * @param picked the user's answer to an earlier ASK, or null
+     */
+    static PackSetup plan(File filesDir, ModelDescriptor pack, ModelDescriptor active,
+                          String phoneLanguage, String picked) {
+        ModelDescriptor current = active == pack ? null : active;
+        boolean besidePacks = current != null && ModelGuidance.isLanguagePack(current);
+        List<String> saved = SpokenLanguages.read(filesDir);
+        String hint = SpokenLanguages.fixedHint(filesDir);
+        List<String> inUse = besidePacks
+                ? ModelGuidance.installedPackLanguages(filesDir, current, saved, hint) : Collections.emptyList();
+        List<String> base = !saved.isEmpty() ? saved : !inUse.isEmpty() ? inUse
+                : hint.isEmpty() ? Collections.emptyList() : Collections.singletonList(hint);
+
+        // An installed pack is being switched to, a new one is being added for something else.
+        boolean installed = ModelGuidance.installedPacks(filesDir).contains(pack);
+        for (String code : base) {
+            if (find(pack.languages, code) != null && (installed || find(inUse, code) == null)) {
+                return new PackSetup(Step.READY, Collections.emptyList(), base);
+            }
+        }
+        boolean additive = besidePacks ? !base.isEmpty() : saved.size() >= 2;
+        if (!additive && pack.languages.size() == 1) {
+            return new PackSetup(Step.READY, Collections.emptyList(), new ArrayList<>(pack.languages));
+        }
+
+        List<String> choices = new ArrayList<>();
+        for (String own : pack.languages) {
+            if (find(base, own) == null && !(additive && SpokenLanguages.NOT_DETECTED.contains(own))) choices.add(own);
+        }
+        String choice = picked == null ? null : find(choices, picked);
+        if (choice == null && choices.size() == 1) choice = choices.get(0);
+        // Whisper and Canary keep following the saved language until the pack replaces them.
+        boolean followsSaved = current != null && !besidePacks
+                && ModelGuidance.languageLock(current) == ModelDescriptor.Capability.SUPPORTED;
+        if (choice == null && !followsSaved) choice = find(choices, phoneLanguage);
+        boolean ask = choice == null;
+        if (ask && !choices.isEmpty()) choice = choices.get(0);
+
+        List<String> languages = new ArrayList<>(additive ? base : Collections.emptyList());
+        if (choice != null) languages.add(choice);
+        boolean currentRefuses = additive && current != null && !besidePacks && choice != null
+                && (followsSaved || ModelGuidance.isAutomaticGranite(current)) && !current.supportsLanguage(choice);
+        // One more pack would push out another one and its languages.
+        boolean packsFull = ModelGuidance.packsInUse(filesDir, current).size() == ModelGuidance.MAX_LOADED_PACKS;
+        if (choice == null || languages.size() > SpokenLanguages.MAX || currentRefuses || packsFull) {
+            return new PackSetup(Step.CHANGE_LIST, Collections.emptyList(), base);
+        }
+        return ask ? new PackSetup(Step.ASK, choices, languages)
+                : new PackSetup(Step.SAVE, Collections.emptyList(), languages);
+    }
+
+    /** The detector to download before the pack can choose between {@link #languages}, or null. */
+    ModelDescriptor missingDetector(File filesDir, ModelDescriptor pack) {
+        return SpokenLanguages.missingDetector(filesDir, pack, languages);
+    }
+
+    void save(File filesDir) throws IOException {
+        if (step == Step.SAVE) SpokenLanguages.write(filesDir, languages);
+    }
+
+    /** Installed packs first, then packs for {@code wanted} languages, then the rest by name. */
+    static List<ModelDescriptor> sorted(List<ModelDescriptor> packs, Predicate<ModelDescriptor> installed,
+                                        List<String> wanted) {
+        List<ModelDescriptor> sorted = new ArrayList<>(packs);
+        sorted.sort(Comparator.<ModelDescriptor>comparingInt(pack -> installed.test(pack) ? 0
+                        : count(pack, wanted) > 0 ? 1 : 2)
+                .thenComparing(ModelPresentation::languageList, java.text.Collator.getInstance()));
+        return sorted;
+    }
+
+    /** The languages the user chose, or the phone's language before any choice. */
+    static List<String> wanted(File filesDir, String phoneLanguage) {
+        List<String> chosen = chosen(filesDir);
+        return chosen.isEmpty() ? Collections.singletonList(phoneLanguage) : chosen;
+    }
+
+    /** The pack for chosen languages the active model cannot recognize, or null. */
+    static ModelDescriptor forMissingLanguages(File filesDir, ModelDescriptor active) {
+        if (active == null) return null;
+        List<String> missing = new ArrayList<>(chosen(filesDir));
+        if (ModelGuidance.isLanguagePack(active)) {
+            List<String> inUse = ModelGuidance.installedPackLanguages(filesDir, active,
+                    SpokenLanguages.read(filesDir), SpokenLanguages.fixedHint(filesDir));
+            missing.removeIf(code -> find(inUse, code) != null);
+        } else {
+            missing.removeIf(active::supportsLanguage);
+        }
+        List<ModelDescriptor> packs = new ArrayList<>(ModelCatalog.curatedDownloads());
+        packs.removeIf(model -> !ModelGuidance.isLanguagePack(model) || model == active);
+        return best(packs, missing);
+    }
+
+    /** The installed pack to use after the active one is deleted, or null. */
+    static ModelDescriptor replacement(File filesDir) {
+        List<String> spoken = SpokenLanguages.read(filesDir);
+        List<ModelDescriptor> packs = ModelGuidance.installedPacks(filesDir);
+        packs.removeIf(pack -> SpokenLanguages.missingDetector(filesDir, pack, spoken) != null);
+        return best(packs, chosen(filesDir));
+    }
+
+    private static ModelDescriptor best(List<ModelDescriptor> packs, List<String> languages) {
+        ModelDescriptor best = null;
+        for (ModelDescriptor pack : packs) {
+            if (count(pack, languages) > (best == null ? 0 : count(best, languages))) best = pack;
+        }
+        return best;
+    }
+
+    private static List<String> chosen(File filesDir) {
+        List<String> spoken = SpokenLanguages.read(filesDir);
+        String hint = SpokenLanguages.fixedHint(filesDir);
+        return !spoken.isEmpty() || hint.isEmpty() ? spoken : Collections.singletonList(hint);
+    }
+
+    private static int count(ModelDescriptor pack, List<String> languages) {
+        int count = 0;
+        for (String code : languages) if (find(pack.languages, code) != null) count++;
+        return count;
+    }
+
+    /** The entry of {@code codes} for the same language, or null. */
+    private static String find(Iterable<String> codes, String code) {
+        for (String candidate : codes) if (language(candidate).equals(language(code))) return candidate;
+        return null;
+    }
+
+    /** Android reports Norwegian as Bokmål or Nynorsk, and Hebrew by an older code on some versions. */
+    private static String language(String code) {
+        String language = new Locale(code == null ? "" : code).getLanguage();
+        return "nb".equals(language) || "nn".equals(language) ? "no" : language;
+    }
+}

@@ -113,6 +113,7 @@ public class ModelsActivity extends AppCompatActivity {
     private com.google.android.material.materialswitch.MaterialSwitch translateSwitch;
     private final Map<String, List<ModelDescriptor>> families = new LinkedHashMap<>();
     private final List<String> installedNames = new ArrayList<>();
+    private List<ModelDescriptor> installedPacks = new ArrayList<>();
     private String activeFile = "";
     private boolean builtInAvailable;
     private boolean hasInstalledModels;
@@ -576,7 +577,9 @@ public class ModelsActivity extends AppCompatActivity {
         boolean builtin = builtInAvailable && model == ModelCatalog.verifiedDefault()
                 && !current().getBoolean("downloaded");
         boolean installed = builtin || isVerified(model);
-        boolean active = installed && (builtin ? activeFile.isEmpty() : model.fileName.equals(activeFile));
+        boolean active = installed && (builtin ? activeFile.isEmpty() : model.fileName.equals(activeFile)
+                || ModelGuidance.packsInUse(getFilesDir(), activeKnownModel()).contains(model));
+        PackSetup setup = ModelGuidance.isLanguagePack(model) && !active ? packSetup(model, null) : null;
         boolean busy = transferBusy();
         ModelGuidance.DeviceFit fit = downloadFit(model);
         if (active) ui.section(downloadCatalog, R.string.models_in_use, true);
@@ -589,9 +592,9 @@ public class ModelsActivity extends AppCompatActivity {
             description = pair(description, deviceFitLabel(fit));
         }
         ui.note(downloadCatalog, 0, description);
-        List<String> spoken = SpokenLanguages.read(getFilesDir());
-        boolean needsLanguage = needsLanguage(model);
-        showCompatibility(model, spoken, needsLanguage);
+        boolean needsLanguage = setup == null ? needsLanguage(model)
+                : setup.step == PackSetup.Step.CHANGE_LIST;
+        showCompatibility(model, setup == null ? savedLanguages() : setup.languages, needsLanguage);
         List<String> names = new ArrayList<>();
         names.addAll(ModelPresentation.languageNames(model.languages));
         names.sort(java.text.Collator.getInstance());
@@ -619,7 +622,7 @@ public class ModelsActivity extends AppCompatActivity {
                     R.drawable.ostt_check, () -> selectModel(builtin ? null : model.fileName))
                     .setEnabled(!busy);
         } else if (catalogModel(model.id) != null) {
-            String label = getString(R.string.ostt_download_size, size(model));
+            String label = getString(R.string.ostt_download_size, downloadSize(model));
             switch (fit) {
                 case UNSUPPORTED: label = getString(R.string.models_device_unsupported); break;
                 case NOT_ENOUGH_RAM: label = getString(R.string.models_needs_memory); break;
@@ -635,7 +638,9 @@ public class ModelsActivity extends AppCompatActivity {
         return routes.size() < 2 ? -1 : routes.get(routes.size() - 2).getInt(EXTRA_PAGE);
     }
 
-    private void showCompatibility(ModelDescriptor model, List<String> languages, boolean needsLanguage) {
+    /** The list, or the fixed language, or nothing for automatic. */
+    private List<String> savedLanguages() {
+        List<String> languages = SpokenLanguages.read(getFilesDir());
         if (!SpokenLanguages.needsDetector(languages)) {
             String hint = readConfig("model_language");
             languages.clear();
@@ -647,6 +652,10 @@ public class ModelsActivity extends AppCompatActivity {
         } else if (!pack && SpokenLanguages.needsDetector(languages)
                 && model.languageChoice == ModelDescriptor.Capability.UNSUPPORTED) {
             ui.note(downloadCatalog, R.drawable.ostt_info, getString(R.string.models_list_ignored));
+        return languages;
+    }
+
+    private void showCompatibility(ModelDescriptor model, List<String> languages, boolean needsLanguage) {
         } else if (pack ? ModelGuidance.installedPackLanguages(getFilesDir(), model, languages, "").size() < languages.size()
                 : languages.stream().anyMatch(language -> !model.supportsLanguage(language))) {
             ui.note(downloadCatalog, R.drawable.ostt_info, getString(R.string.models_mismatch));
@@ -911,6 +920,7 @@ public class ModelsActivity extends AppCompatActivity {
         updateRecommendation();
         renderPage();
     }
+        installedPacks = ModelGuidance.installedPacks(getFilesDir());
 
     private boolean isVerified(ModelDescriptor model) {
         return model != null && VerifiedModelProvenance.isVerified(
@@ -1000,7 +1010,7 @@ public class ModelsActivity extends AppCompatActivity {
                 downloadButton.setEnabled(!active && !transferBusy());
             } else {
                 downloadButton.setEnabled(!transferBusy());
-                downloadButton.setText(getString(R.string.ostt_download_size, size(result.model)));
+                downloadButton.setText(getString(R.string.ostt_download_size, downloadSize(result.model)));
             }
         } else {
             findViewById(R.id.btn_recommended_details).setVisibility(View.GONE);
@@ -1057,14 +1067,15 @@ public class ModelsActivity extends AppCompatActivity {
             refreshList();
             return;
         }
-        if (needsLanguageChange(model)) return;
+        boolean pack = ModelGuidance.isLanguagePack(model);
+        if (!pack && needsLanguageChange(model)) return;
         ModelGuidance.DeviceFit fit = downloadFit(model);
         if (!fits(fit)) {
             snackbar(deviceFitLabel(fit));
             renderPage();
             return;
         }
-        if (offersDetector(model, () -> whenVisible(() -> beginDownload(model, origin)))) return;
+        if (!pack && offersDetector(model, () -> whenVisible(() -> beginDownload(model, origin)))) return;
         if (!hasUsableNetworkAccess()) {
             showNetworkAccessDialog(model, origin, null);
             return;
@@ -1082,6 +1093,11 @@ public class ModelsActivity extends AppCompatActivity {
             @Override public void onStart(androidx.lifecycle.LifecycleOwner visible) {
                 visible.getLifecycle().removeObserver(this);
                 action.run();
+        beginDownload(model, origin, null);
+    }
+
+    /** @param language the answer when a pack needed one, or null */
+    private void beginDownload(ModelDescriptor model, String origin, String language) {
             }
         });
     }
@@ -1100,9 +1116,59 @@ public class ModelsActivity extends AppCompatActivity {
             if (snapshot.state == ModelDownloadLifecycle.State.RUNNING) {
                 if (transferCard.getVisibility() != View.VISIBLE || snapshot.total <= 0L) renderPage();
                 else renderProgress(snapshot);
+        if (pack) {
+            PackSetup setup = packSetup(model, language);
+            if (asksLanguage(setup, chosen -> beginDownload(model, origin, chosen))) return;
+            ModelDescriptor detector = setup.missingDetector(getFilesDir(), model);
+            if (detector != null) {
+                // The button already showed the size of both.
+                SpokenLanguagesDialog.download(this, getFilesDir(), detector,
+                        () -> whenVisible(() -> beginDownload(model, origin, language)));
+                return;
+            }
+            // The download service loads the pack itself, so it has to find these languages.
+            if (!savesLanguages(setup)) return;
+        }
                 return;
             }
             if (snapshot.state == ModelDownloadLifecycle.State.IDLE) return;
+    private PackSetup packSetup(ModelDescriptor pack, String language) {
+        return PackSetup.plan(getFilesDir(), pack, activeKnownModel(), Locale.getDefault().getLanguage(), language);
+    }
+
+    /** What the user downloads: a pack brings the detector when it needs one. */
+    private String downloadSize(ModelDescriptor model) {
+        ModelDescriptor detector = ModelGuidance.isLanguagePack(model)
+                ? packSetup(model, null).missingDetector(getFilesDir(), model) : null;
+        return Formatter.formatShortFileSize(this, model.byteSize + (detector == null ? 0L : detector.byteSize));
+    }
+
+    /** Asks which of the pack's languages to use, unless that is already clear. */
+    private boolean asksLanguage(PackSetup setup, java.util.function.Consumer<String> next) {
+        if (setup.step == PackSetup.Step.CHANGE_LIST) {
+            showLanguagePage(R.string.models_mismatch);
+            return true;
+        }
+        if (setup.step != PackSetup.Step.ASK) return false;
+        String[] names = setup.choices.stream().map(SpokenLanguagesDialog::displayName).toArray(String[]::new);
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.ostt_language_options)
+                .setItems(names, (dialog, index) -> next.accept(setup.choices.get(index)))
+                .setNegativeButton(android.R.string.cancel, null).show();
+        return true;
+    }
+
+    private boolean savesLanguages(PackSetup setup) {
+        try {
+            setup.save(getFilesDir());
+        } catch (IOException error) {
+            snackbar(getString(R.string.spoken_languages_save_failed));
+            return false;
+        }
+        languages.refresh();
+        return true;
+    }
+
             if (snapshot.state == ModelDownloadLifecycle.State.COMPLETE) {
                 DOWNLOAD_LIFECYCLE.clearTerminal();
                 if (!ModelDownloadService.hasActivation(snapshot.installedName)) {
@@ -1283,9 +1349,14 @@ public class ModelsActivity extends AppCompatActivity {
     // Recheck on retries and selection, including a list changed in another activity.
     private boolean needsLanguageChange(ModelDescriptor model) {
         if (model == null || !needsLanguage(model)) return false;
-        snackbar(getString(!ModelGuidance.isLanguagePack(model) ? R.string.models_needs_english
+        showLanguagePage(!ModelGuidance.isLanguagePack(model) ? R.string.models_needs_english
                 : SpokenLanguages.read(getFilesDir()).isEmpty() ? R.string.ostt_language_options
-                : R.string.models_mismatch));
+                : R.string.models_mismatch);
+        return true;
+    }
+
+    private void showLanguagePage(int reason) {
+        snackbar(getString(reason));
         // A failed download can cover the language page. Keep it available for retry.
         expanded = false;
         if (page == PAGE_LANGUAGE) {
@@ -1294,13 +1365,12 @@ public class ModelsActivity extends AppCompatActivity {
         } else {
             showPage(PAGE_LANGUAGE);
         }
-        return true;
     }
 
     /** Without its detector the engine refuses the model, so offer it first and then run {@code next}. */
     private boolean offersDetector(ModelDescriptor model, Runnable next) {
         ModelDescriptor missing = model == null ? null
-                : SpokenLanguages.missingDetector(getFilesDir(), model, SpokenLanguages.read(getFilesDir()));
+                : SpokenLanguages.missingDetector(getFilesDir(), model, spoken);
         if (missing != null) SpokenLanguagesDialog.offerDetector(this, getFilesDir(), missing, next);
         return missing != null;
     }
@@ -1308,7 +1378,12 @@ public class ModelsActivity extends AppCompatActivity {
     private void selectModel(String fileNameOrNull) {
         if (transferBusy()) { snackbar(getString(R.string.models_busy)); return; }
         ModelDescriptor model = ModelCatalog.findByFileName(fileNameOrNull);
-        if (needsLanguageChange(model)
+        if (installedPacks.contains(model)) {
+            PackSetup setup = packSetup(model, language);
+            if (asksLanguage(setup, chosen -> selectModel(fileNameOrNull, chosen))
+                    || offersDetector(model, setup.languages, () -> selectModel(fileNameOrNull, language))
+                    || !savesLanguages(setup)) return;
+        } else if (needsLanguageChange(model)
                 // The name alone doesn't say what an unverified import needs.
                 || offersDetector(isVerified(model) ? model : null, () -> selectModel(fileNameOrNull))) return;
         try {
@@ -1322,14 +1397,17 @@ public class ModelsActivity extends AppCompatActivity {
             return;
         }
         showModelStatus(getString(R.string.models_loading));
-        // Without a selection, the deleted model may still be writing a recording or live subtitles.
-        if (fileNameOrNull == null) reloadModelWhenIdle();
+        if (whenIdle) reloadModelWhenIdle();
         else reloadModel(this);
         installed();
     }
 
     private void confirmDelete(String fileName) {
         if (DOWNLOAD_LIFECYCLE.isRunning() || IMPORT_LIFECYCLE.isRunning()) {
+        return offersDetector(model, SpokenLanguages.read(getFilesDir()), next);
+    }
+
+    private boolean offersDetector(ModelDescriptor model, List<String> spoken, Runnable next) {
             snackbar(getString(R.string.models_busy));
             return;
         }
@@ -1337,11 +1415,21 @@ public class ModelsActivity extends AppCompatActivity {
                 .setTitle(R.string.models_delete)
                 .setMessage(getString(R.string.models_delete_confirm,
                         (isVerified(ModelCatalog.findByFileName(fileName))
+        selectModel(fileNameOrNull, null);
+    }
+
+    /** @param language the answer when a pack needed one, or null */
+    private void selectModel(String fileNameOrNull, String language) {
                                 ? ModelPresentation.nameForFile(fileName)
                                 : ModelPresentation.importedName(fileName)) + "\n" + fileName))
                 .setPositiveButton(android.R.string.ok, (d, w) -> {
                     if (DOWNLOAD_LIFECYCLE.isRunning() || IMPORT_LIFECYCLE.isRunning()) {
                         snackbar(getString(R.string.models_busy));
+        // Without a selection, the deleted model may still be writing a recording or live subtitles.
+        activate(fileNameOrNull, fileNameOrNull == null);
+    }
+
+    private void activate(String fileNameOrNull, boolean whenIdle) {
                         return;
                     }
                     if (!new File(modelsDir(), fileName).delete()) {

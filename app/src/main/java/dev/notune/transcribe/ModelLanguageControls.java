@@ -68,6 +68,12 @@ final class ModelLanguageControls {
         setupList();
     }
 
+    /** Shows languages saved elsewhere, such as while adding a language pack. */
+    void refresh() {
+        setupHint();
+        update();
+    }
+
     /** The fixed language shown in the dropdown; empty for automatic. */
     String selectedTag() {
         int position = hintSpinner.getSelectedItemPosition();
