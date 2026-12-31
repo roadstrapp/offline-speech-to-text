@@ -37,6 +37,7 @@ final class ImportedModelSelection {
                 if (setup == null) {
                     PackActivation.setModelWhileLocked(filesDir, gate, modelName);
                 } else {
+                    PackActivation.recoverWhileLocked(filesDir, gate);
                     File file = new File(new File(filesDir, "models"), modelName);
                     if (!VerifiedModelProvenance.isVerified(filesDir, file, ModelCatalog.findByFileName(modelName))) {
                         throw new IOException("The language pack is no longer installed.");
@@ -71,7 +72,7 @@ final class ImportedModelSelection {
              FileChannel channel = lock.getChannel();
              FileLock ignored = channel.lock();
              SelectionRevision.Gate gate = SelectionRevision.enter(filesDir)) {
-            PackActivation.restoreSnapshot(filesDir, gate);
+            PackActivation.recoverWhileLocked(filesDir, gate);
             byte[] pointer = PackActivation.readMarker(new File(filesDir, ACTIVE_MODEL_FILE));
             String selected = pointer == null ? "" : new String(pointer, StandardCharsets.UTF_8).trim();
             if (!selected.equals(observed) || selected.isEmpty()) return selected;

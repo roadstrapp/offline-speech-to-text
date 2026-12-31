@@ -40,6 +40,12 @@ final class SelectionRevision {
 
     /** Read a single atomic record. Take the gate to read markers and inventory at the same revision. */
     static State read(File filesDir) throws IOException {
+        if (TinyAsrPublication.hasPending(filesDir)) throw new IOException("TinyASR publication recovery is pending");
+        return readPublicationRecord(filesDir);
+    }
+
+    /** The batch coordinator needs the commit receipt before the batch journal is cleaned up. */
+    static State readPublicationRecord(File filesDir) throws IOException {
         if (PackActivation.hasPending(filesDir)) throw new IOException("Model selection recovery is pending");
         return readRecord(filesDir);
     }
@@ -94,6 +100,11 @@ final class SelectionRevision {
         State read() throws IOException {
             requireHeld();
             return SelectionRevision.read(filesDir);
+        }
+
+        State readPublicationRecord() throws IOException {
+            requireHeld();
+            return SelectionRevision.readPublicationRecord(filesDir);
         }
 
         /** Invalidate previous readers before changing legacy inputs. Keep the last batch receipt. */

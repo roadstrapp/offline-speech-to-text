@@ -37,7 +37,7 @@ final class PackActivation {
 
     static void activateWhileLocked(File filesDir, SelectionRevision.Gate gate, String packFile,
                                     List<String> languages) throws IOException {
-        restoreSnapshot(filesDir, gate);
+        recoverWhileLocked(filesDir, gate);
         byte[][] previous = snapshot(filesDir);
         byte[][] next = languageMarkers(filesDir, previous, languages);
         next[2] = bytes(packFile);
@@ -45,7 +45,7 @@ final class PackActivation {
     }
 
     static void setModelWhileLocked(File filesDir, SelectionRevision.Gate gate, String model) throws IOException {
-        restoreSnapshot(filesDir, gate);
+        recoverWhileLocked(filesDir, gate);
         byte[][] previous = snapshot(filesDir);
         byte[][] next = previous.clone();
         next[2] = model == null ? null : bytes(model);
@@ -53,23 +53,38 @@ final class PackActivation {
     }
 
     static void setLanguages(File filesDir, List<String> languages) throws IOException {
-        try (SelectionRevision.Gate gate = SelectionRevision.enter(filesDir)) {
-            restoreSnapshot(filesDir, gate);
+        withRecoveredGate(filesDir, gate -> {
             byte[][] previous = snapshot(filesDir);
-            apply(filesDir, gate, previous, languageMarkers(filesDir, previous, languages));
-        }
+            return apply(filesDir, gate, previous, languageMarkers(filesDir, previous, languages));
+        });
     }
 
     static boolean setHint(File filesDir, String hint) throws IOException {
-        try (SelectionRevision.Gate gate = SelectionRevision.enter(filesDir)) {
-            restoreSnapshot(filesDir, gate);
+        return withRecoveredGate(filesDir, gate -> {
             byte[][] previous = snapshot(filesDir);
             byte[][] next = previous.clone();
             String old = previous[1] == null ? "" : new String(previous[1], StandardCharsets.UTF_8).trim();
             if (hint.equals(old) || (hint.isEmpty() && "auto".equalsIgnoreCase(old))) return false;
             next[1] = bytes(hint.isEmpty() ? "auto" : hint);
             return apply(filesDir, gate, previous, next);
+        });
+    }
+
+    @FunctionalInterface
+    interface SelectionOperation {
+        boolean run(SelectionRevision.Gate gate) throws IOException;
+    }
+
+    /** A short marker or read operation may need to recover a prior batch before it can proceed. */
+    static boolean withRecoveredGate(File filesDir, SelectionOperation operation) throws IOException {
+        try (SelectionRevision.Gate gate = SelectionRevision.enter(filesDir)) {
+            if (!TinyAsrPublication.hasPending(filesDir)) {
+                restoreSnapshot(filesDir, gate);
+                return operation.run(gate);
+            }
         }
+        // Batch rollback can move models. Reenter in installer-before-selection order.
+        return afterRecovery(filesDir, operation);
     }
 
     private static byte[][] languageMarkers(File filesDir, byte[][] previous, List<String> codes) {
@@ -112,15 +127,33 @@ final class PackActivation {
 
     /** Run before any model or language preferences are read on process start. */
     static void recover(File filesDir) throws IOException {
-        if (!hasPending(filesDir)) return;
+        if (hasPending(filesDir) || TinyAsrPublication.hasPending(filesDir)) {
+            withRecoveredGate(filesDir, gate -> false);
+        }
+    }
+
+    private static boolean afterRecovery(File filesDir, SelectionOperation operation) throws IOException {
         ImportedModelSelection.PROCESS_LOCK.lock();
         try (RandomAccessFile lock = new RandomAccessFile(new File(filesDir, "model_install.lock"), "rw");
              FileChannel channel = lock.getChannel();
              FileLock ignored = channel.lock();
              SelectionRevision.Gate gate = SelectionRevision.enter(filesDir)) {
-            restoreSnapshot(filesDir, gate);
+            recoverWhileLocked(filesDir, gate);
+            return operation.run(gate);
         } finally {
             ImportedModelSelection.PROCESS_LOCK.unlock();
+        }
+    }
+
+    /** Recover all interrupted selection changes under the installer locks and selection gate. */
+    static void recoverWhileLocked(File filesDir, SelectionRevision.Gate gate) throws IOException {
+        if (hasPending(filesDir)) {
+            if (TinyAsrPublication.hasPending(filesDir)) {
+                throw new IOException("Overlapping model selection recovery journals");
+            }
+            restoreSnapshot(filesDir, gate);
+        } else {
+            TinyAsrPublication.recoverWhileLocked(filesDir, gate);
         }
     }
 
@@ -141,7 +174,7 @@ final class PackActivation {
         return buffer.toByteArray();
     }
 
-    static void restoreSnapshot(File filesDir, SelectionRevision.Gate gate) throws IOException {
+    private static void restoreSnapshot(File filesDir, SelectionRevision.Gate gate) throws IOException {
         if (!hasPending(filesDir)) return;
         File pending = new File(filesDir, PENDING);
         byte[][] previous = new byte[MARKERS.length][];

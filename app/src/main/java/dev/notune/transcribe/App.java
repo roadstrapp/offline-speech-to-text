@@ -17,7 +17,7 @@ public class App extends Application {
         try {
             PackActivation.recover(getFilesDir());
         } catch (java.io.IOException e) {
-            Log.e(TAG, "Could not recover interrupted pack activation", e);
+            Log.e(TAG, "Could not recover interrupted model selection", e);
         }
         try {
             int bootCount = android.provider.Settings.Global.getInt(getContentResolver(),

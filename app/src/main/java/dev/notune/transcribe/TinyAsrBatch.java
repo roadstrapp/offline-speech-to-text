@@ -282,7 +282,7 @@ final class TinyAsrBatch {
     /** The selection commit, not the request file, is the source of truth after process death. */
     private long reconcileCompletion(Request request) throws IOException {
         if (request.state != State.READY && request.state != State.COMPLETE) return 0;
-        SelectionRevision.State committed = SelectionRevision.read(filesDir);
+        SelectionRevision.State committed = SelectionRevision.readPublicationRecord(filesDir);
         if (!request.token.equals(committed.completedBatch) || committed.completedRevision != request.revision + 1) {
             return 0;
         }

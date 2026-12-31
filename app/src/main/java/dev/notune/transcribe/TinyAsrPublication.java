@@ -84,8 +84,7 @@ final class TinyAsrPublication {
                        BooleanSupplier stopped, Consumer<String> checkpoint) throws IOException {
         return withInstaller(filesDir, () -> {
             try (SelectionRevision.Gate gate = SelectionRevision.enter(filesDir)) {
-                PackActivation.restoreSnapshot(filesDir, gate);
-                recoverWhileLocked(filesDir, gate);
+                PackActivation.recoverWhileLocked(filesDir, gate);
                 long revision = prepared.selectionRevision;
                 UUID token = prepared.snapshot.token;
                 if (gate.read().revision != revision || revision == Long.MAX_VALUE) {
@@ -130,14 +129,7 @@ final class TinyAsrPublication {
 
     /** The caller must recover before discarding staging or admitting work against a selection. */
     static void recover(File filesDir) throws IOException {
-        if (!hasPending(filesDir)) return;
-        withInstaller(filesDir, () -> {
-            try (SelectionRevision.Gate gate = SelectionRevision.enter(filesDir)) {
-                PackActivation.restoreSnapshot(filesDir, gate);
-                recoverWhileLocked(filesDir, gate);
-            }
-            return null;
-        });
+        PackActivation.recover(filesDir);
     }
 
     static boolean hasPending(File filesDir) throws IOException {
@@ -149,7 +141,7 @@ final class TinyAsrPublication {
         File pending = new File(filesDir, PENDING);
         Journal journal = Journal.read(pending);
         if (journal == null) return;
-        SelectionRevision.State state = gate.read();
+        SelectionRevision.State state = gate.readPublicationRecord();
         if (journal.token.equals(state.completedBatch) && state.completedRevision == journal.revision + 1) {
             sync(filesDir);
             deleteDurably(pending);

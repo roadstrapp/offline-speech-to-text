@@ -41,11 +41,14 @@ final class ModelInstaller {
         return placeAndActivate(filesDir, null, descriptor, cancelled);
     }
 
-    static boolean hasInstalledPackBytes(File filesDir, ModelDescriptor descriptor) {
+    static boolean hasInstalledPackBytes(File filesDir, ModelDescriptor descriptor) throws IOException {
         if (descriptor == null || descriptor.auxiliary || !descriptor.isVerifiedDownload()
                 || !ModelGuidance.isLanguagePack(descriptor) || !isSafeSpeechModelName(descriptor.fileName)) return false;
         File file = new File(new File(filesDir, "models"), descriptor.fileName);
-        return file.isFile() && file.length() == descriptor.byteSize;
+        return PackActivation.withRecoveredGate(filesDir, gate -> {
+            gate.read();
+            return file.isFile() && file.length() == descriptor.byteSize;
+        });
     }
 
     static void verifyStaged(File staged, ModelDescriptor descriptor, BooleanSupplier cancelled)
@@ -82,11 +85,17 @@ final class ModelInstaller {
                  FileChannel lockChannel = lockAccess.getChannel();
                  FileLock ignored = lockChannel.lock()) {
                 checkCancelled(cancelled);
+                // Rollback can return an apparently installed destination to batch staging.
+                if (TinyAsrPublication.hasPending(filesDir)) {
+                    try (SelectionRevision.Gate gate = SelectionRevision.enter(filesDir)) {
+                        PackActivation.recoverWhileLocked(filesDir, gate);
+                    }
+                }
                 File destination = new File(modelsDir, descriptor.fileName);
                 boolean same = destination.isFile() && destination.length() == descriptor.byteSize
                         && descriptor.sha256.equalsIgnoreCase(sha256(destination, cancelled));
                 try (SelectionRevision.Gate gate = SelectionRevision.enter(filesDir)) {
-                    PackActivation.restoreSnapshot(filesDir, gate);
+                    PackActivation.recoverWhileLocked(filesDir, gate);
                     return publishWhileLocked(filesDir, gate, staged, descriptor, destination, pack, same, cancelled);
                 }
             }
@@ -194,7 +203,7 @@ final class ModelInstaller {
                  FileChannel lockChannel = lockAccess.getChannel();
                  FileLock ignored = lockChannel.lock();
                  SelectionRevision.Gate gate = SelectionRevision.enter(filesDir)) {
-                PackActivation.restoreSnapshot(filesDir, gate);
+                PackActivation.recoverWhileLocked(filesDir, gate);
                 File destination = uniqueDestination(modelsDir, requestedName);
                 gate.advance();
                 try {
@@ -219,7 +228,7 @@ final class ModelInstaller {
              FileChannel channel = lock.getChannel();
              FileLock ignored = channel.lock();
              SelectionRevision.Gate gate = SelectionRevision.enter(filesDir)) {
-            PackActivation.restoreSnapshot(filesDir, gate);
+            PackActivation.recoverWhileLocked(filesDir, gate);
             File model = new File(new File(filesDir, "models"), fileName);
             if (!model.isFile()) throw new IOException("The model is no longer installed.");
             gate.advance();

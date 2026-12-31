@@ -98,6 +98,8 @@ public final class ModelDownloadBoundaryTest {
         durableBatchPublishesTheExactOrderedPlan();
         durableBatchRejectsCancellationTamperingAndCollision();
         durableBatchRecoversAtEachPublicationCheckpoint();
+        legacyWritersRecoverInterruptedPublication();
+        invalidPublicationBlocksSelectionReadsAndWrites();
         aPackResumedAfterProcessDeathSavesItsLanguage();
         packsDownloadedInTurnKeepEachOthersLanguages();
         aFailedDetectorLeavesTheSavedLanguagesAlone();
@@ -430,18 +432,19 @@ public final class ModelDownloadBoundaryTest {
             Path priorReceipt = VerifiedModelProvenance.marker(filesDir, fixture.german.fileName).toPath();
             Files.createDirectories(priorReceipt.getParent());
             Files.writeString(priorReceipt, "preexisting receipt bytes\n");
-            Process child = new ProcessBuilder(new File(System.getProperty("java.home"), "bin/java").getPath(),
-                    "-cp", System.getProperty("java.class.path"), ModelDownloadBoundaryTest.class.getName(),
-                    "publish-batch", fixture.files.toString(), checkpoint).inheritIO().start();
-            try {
-                assertTrue(child.waitFor(10, java.util.concurrent.TimeUnit.SECONDS), "child ran through " + checkpoint);
-                assertEquals(73, child.exitValue(), "child died at " + checkpoint);
-            } finally {
-                if (child.isAlive()) child.destroyForcibly();
-            }
-            assertTrue(TinyAsrPublication.hasPending(filesDir), "admission is blocked after death at " + checkpoint);
+            interruptPublication(fixture, checkpoint);
+            assertSelectionUnavailable(filesDir);
             ScriptedConnections none = new ScriptedConnections();
             TinyAsrBatch batch = fixture.publicationCoordinator(none);
+            if (checkpoint.equals("hint") || checkpoint.equals("commit")) {
+                if (checkpoint.equals("commit")) {
+                    UUID token = SelectionRevision.readPublicationRecord(filesDir).completedBatch;
+                    assertTrue(token != null, "the completion receipt is available during recovery");
+                    assertFalse(batch.cancel(token), "committed requests cannot be cancelled before cleanup");
+                }
+                PackActivation.recover(filesDir);
+                assertFalse(TinyAsrPublication.hasPending(filesDir), "startup recovers interrupted publication");
+            }
             TinyAsrBatch.Snapshot request = batch.recover();
             assertFalse(TinyAsrPublication.hasPending(filesDir), "recovery clears pending at " + checkpoint);
             if (checkpoint.equals("commit")) {
@@ -463,6 +466,81 @@ public final class ModelDownloadBoundaryTest {
                 assertEquals(request.token, batch.recover().token, "repeat recovery is stable");
             }
             assertEquals(0, none.openCount, "process recovery performs no network work");
+        }
+    }
+
+    private static void legacyWritersRecoverInterruptedPublication() throws Exception {
+        BatchFixture settings = new BatchFixture();
+        File settingsDir = settings.files.toFile();
+        long revision = SelectionRevision.read(settingsDir).revision;
+        interruptPublication(settings, "selection");
+        assertTrue(SpokenLanguages.writeHint(settingsDir, "it"), "an ordinary setting recovers and updates");
+        assertFalse(TinyAsrPublication.hasPending(settingsDir), "ordinary setting clears the pending rollback");
+        assertEquals("original.gguf", Files.readString(settings.files.resolve("active_model")), "old model restored");
+        assertTrue(SpokenLanguages.read(settingsDir).isEmpty(), "temporary language list removed by rollback");
+        assertEquals("it", SpokenLanguages.fixedHint(settingsDir), "new setting follows rollback");
+        assertEquals(revision + 1, SelectionRevision.read(settingsDir).revision, "only the ordinary setting commits");
+
+        BatchFixture cache = new BatchFixture();
+        File cacheDir = cache.files.toFile();
+        interruptPublication(cache, "asset:german");
+        assertFalse(ModelInstaller.hasInstalledPackBytes(cacheDir, cache.german),
+                "legacy download cannot mistake a temporarily promoted file for a cache hit");
+        assertFalse(TinyAsrPublication.hasPending(cacheDir), "the cache probe recovers pending rollback");
+
+        BatchFixture installer = new BatchFixture();
+        File installDir = installer.files.toFile();
+        interruptPublication(installer, "asset:german");
+        Path legacyPart = Files.write(installer.files.resolve("legacy-german.part"), APPROVED);
+        assertEquals(installer.german.fileName, ModelInstaller.installVerified(
+                installDir, legacyPart.toFile(), installer.german), "legacy install rechecks after rollback");
+        File installed = installer.files.resolve("models").resolve(installer.german.fileName).toFile();
+        assertTrue(VerifiedModelProvenance.isVerified(installDir, installed, installer.german),
+                "the receipt belongs to a verified installed model");
+        assertFalse(TinyAsrPublication.hasPending(installDir), "legacy install clears the pending rollback");
+    }
+
+    private static void invalidPublicationBlocksSelectionReadsAndWrites() throws Exception {
+        BatchFixture fixture = new BatchFixture();
+        File filesDir = fixture.files.toFile();
+        Path journal = Files.write(fixture.files.resolve("tinyasr_publication.pending"), new byte[]{1, 2, 3});
+        assertSelectionUnavailable(filesDir);
+        try {
+            SpokenLanguages.writeHint(filesDir, "it");
+            throw new AssertionError("a corrupt journal must block a later settings write");
+        } catch (IOException expected) {
+            assertEquals("sk", SpokenLanguages.fixedHint(filesDir), "fixed hint was preserved");
+            assertFileBytes(journal, new byte[]{1, 2, 3}, "a failed recovery preserves the pending journal");
+        }
+    }
+
+    private static void interruptPublication(BatchFixture fixture, String checkpoint) throws Exception {
+        Process child = new ProcessBuilder(new File(System.getProperty("java.home"), "bin/java").getPath(),
+                "-cp", System.getProperty("java.class.path"), ModelDownloadBoundaryTest.class.getName(),
+                "publish-batch", fixture.files.toString(), checkpoint).inheritIO().start();
+        try {
+            assertTrue(child.waitFor(10, java.util.concurrent.TimeUnit.SECONDS), "child ran through " + checkpoint);
+            assertEquals(73, child.exitValue(), "child died at " + checkpoint);
+        } finally {
+            if (child.isAlive()) child.destroyForcibly();
+        }
+        assertTrue(TinyAsrPublication.hasPending(fixture.files.toFile()), "journal survives " + checkpoint);
+    }
+
+    private static void assertSelectionUnavailable(File filesDir) throws IOException {
+        try {
+            SelectionRevision.read(filesDir);
+            throw new AssertionError("a pending publication must block a new revision read");
+        } catch (IOException expected) {
+            assertTrue(expected.getMessage().contains("recovery is pending"), "read requires recovery");
+        }
+        try (SelectionRevision.Gate gate = SelectionRevision.enter(filesDir)) {
+            try {
+                gate.read();
+                throw new AssertionError("a pending publication must block a new selection snapshot");
+            } catch (IOException expected) {
+                assertTrue(expected.getMessage().contains("recovery is pending"), "snapshot requires recovery");
+            }
         }
     }
 
