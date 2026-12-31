@@ -61,7 +61,7 @@ public class ModelsActivity extends AppCompatActivity {
             new ModelImportLifecycle();
     private static final String DOWNLOAD_ORIGIN_RECOMMENDED = "recommended";
     private static final String DOWNLOAD_ORIGIN_CATALOG = "catalog";
-    private static final boolean ENABLE_TINY_ASR_LANGUAGE_SETUP = false;
+    private static final boolean ENABLE_TINY_ASR_LANGUAGE_SETUP = true;
 
     static {
         NativeLibraries.load();
