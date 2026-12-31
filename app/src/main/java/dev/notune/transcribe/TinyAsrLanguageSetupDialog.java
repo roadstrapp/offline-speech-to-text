@@ -25,28 +25,48 @@ import java.util.stream.Collectors;
 final class TinyAsrLanguageSetupDialog {
     interface Submitter {
         /** Accept the exact plan for background work, or leave the checklist open. */
-        boolean submit(PackCoveragePlan plan);
+        boolean submit(Consent consent);
+    }
+
+    static final class Consent {
+        final PackCoveragePlan plan;
+        final ModelDescriptor cachedDetector;
+        final long selectionRevision;
+
+        Consent(PackCoveragePlan plan, ModelDescriptor cachedDetector, long selectionRevision) {
+            this.plan = plan;
+            this.cachedDetector = cachedDetector;
+            this.selectionRevision = selectionRevision;
+        }
+
+        boolean matches(Consent prior) {
+            return prior != null && selectionRevision == prior.selectionRevision
+                    && cachedDetector == prior.cachedDetector && plan.status == prior.plan.status
+                    && plan.languages.equals(prior.plan.languages)
+                    && plan.unavailableLanguages.equals(prior.plan.unavailableLanguages)
+                    && plan.packs.equals(prior.plan.packs) && plan.downloads.equals(prior.plan.downloads);
+        }
     }
 
     private final AppCompatActivity activity;
     private final Set<String> selected;
-    private final Function<List<String>, PackCoveragePlan> planFor;
+    private final Function<List<String>, Consent> consentFor;
     private final Consumer<ArrayList<String>> draftChanged;
     private final Submitter submitter;
     private final AlertDialog dialog;
-    private PackCoveragePlan shownPlan;
+    private Consent shownConsent;
 
     static AlertDialog show(AppCompatActivity activity, List<ModelDescriptor> packs, List<String> draft,
-                            Function<List<String>, PackCoveragePlan> planFor,
+                            Function<List<String>, Consent> consentFor,
                             Consumer<ArrayList<String>> draftChanged, Submitter submitter) {
-        return new TinyAsrLanguageSetupDialog(activity, packs, draft, planFor, draftChanged, submitter).dialog;
+        return new TinyAsrLanguageSetupDialog(activity, packs, draft, consentFor, draftChanged, submitter).dialog;
     }
 
     private TinyAsrLanguageSetupDialog(AppCompatActivity activity, List<ModelDescriptor> packs, List<String> draft,
-                                       Function<List<String>, PackCoveragePlan> planFor,
+                                       Function<List<String>, Consent> consentFor,
                                        Consumer<ArrayList<String>> draftChanged, Submitter submitter) {
         this.activity = activity;
-        this.planFor = planFor;
+        this.consentFor = consentFor;
         this.draftChanged = draftChanged;
         this.submitter = submitter;
         selected = new LinkedHashSet<>();
@@ -86,7 +106,7 @@ final class TinyAsrLanguageSetupDialog {
         Button action = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
         action.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         action.setOnClickListener(v -> confirm());
-        showPlan(planFor.apply(new ArrayList<>(selected)));
+        showConsent(consentFor.apply(new ArrayList<>(selected)));
     }
 
     private void select(String language, boolean on) {
@@ -94,12 +114,17 @@ final class TinyAsrLanguageSetupDialog {
         else selected.remove(language);
         ArrayList<String> draft = new ArrayList<>(selected);
         draftChanged.accept(draft);
-        showPlan(planFor.apply(draft));
+        showConsent(consentFor.apply(draft));
     }
 
-    private void showPlan(PackCoveragePlan plan) {
-        shownPlan = plan;
+    private void showConsent(Consent consent) {
+        shownConsent = consent;
         Button action = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        if (consent == null) {
+            action.setEnabled(false);
+            return;
+        }
+        PackCoveragePlan plan = consent.plan;
         action.setEnabled(plan.status == PackCoveragePlan.Status.COVERED || !plan.unavailableLanguages.isEmpty());
         if (plan.downloadBytes > 0) {
             action.setText(activity.getString(R.string.ostt_download_size,
@@ -115,21 +140,23 @@ final class TinyAsrLanguageSetupDialog {
     }
 
     private void confirm() {
-        PackCoveragePlan current = planFor.apply(new ArrayList<>(selected));
-        // A changed plan requires a tap on the updated price and files.
-        if (current.status != shownPlan.status || !current.packs.equals(shownPlan.packs)
-                || !current.downloads.equals(shownPlan.downloads)) {
-            showPlan(current);
+        List<String> checked = new ArrayList<>(selected);
+        Consent currentConsent = consentFor.apply(checked);
+        // Any change to the captured inputs requires a new tap on the refreshed choice.
+        if (currentConsent == null || !currentConsent.matches(shownConsent)) {
+            showConsent(currentConsent);
             return;
         }
+        PackCoveragePlan current = shownConsent.plan;
         if (!current.unavailableLanguages.isEmpty()) {
             String names = current.unavailableLanguages.stream().map(SpokenLanguagesDialog::displayName)
                     .collect(Collectors.joining(", "));
             new MaterialAlertDialogBuilder(activity)
                     .setMessage(activity.getString(R.string.models_pack_setup_unavailable, names))
                     .setPositiveButton(android.R.string.ok, null).show();
-        } else if (current.status == PackCoveragePlan.Status.COVERED && submitter.submit(current)) {
-            dialog.dismiss();
+        } else if (current.status == PackCoveragePlan.Status.COVERED) {
+            if (submitter.submit(shownConsent)) dialog.dismiss();
+            else showConsent(consentFor.apply(checked));
         }
     }
 }

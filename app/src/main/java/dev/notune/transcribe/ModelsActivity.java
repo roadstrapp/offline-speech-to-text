@@ -640,20 +640,45 @@ public class ModelsActivity extends AppCompatActivity {
         if (tinyAsrPicker != null && tinyAsrPicker.isShowing()) return tinyAsrPicker;
         List<ModelDescriptor> packs = families.get(ModelCatalog.TINY_ASR);
         if (tinyAsrDraft == null) {
-            tinyAsrDraft = new ArrayList<>(SpokenLanguages.read(getFilesDir()));
-            String hint = SpokenLanguages.fixedHint(getFilesDir());
-            if (tinyAsrDraft.isEmpty() && !hint.isEmpty()) tinyAsrDraft.add(PackCoveragePlan.routeCode(hint));
+            File root = getFilesDir();
+            try (SelectionRevision.Gate gate = SelectionRevision.enter(root)) {
+                checkedTinyAsrRevision(root, gate);
+                tinyAsrDraft = new ArrayList<>(SpokenLanguages.read(root));
+                String hint = SpokenLanguages.fixedHint(root);
+                if (tinyAsrDraft.isEmpty() && !hint.isEmpty()) tinyAsrDraft.add(PackCoveragePlan.routeCode(hint));
+            } catch (IOException error) {
+                snackbar(getString(R.string.models_select_failed));
+                return null;
+            }
         }
         tinyAsrPicker = TinyAsrLanguageSetupDialog.show(this, packs, tinyAsrDraft,
-                checked -> planTinyAsrLanguages(checked, packs), draft -> tinyAsrDraft = draft,
-                plan -> !transferBusy() && tinyAsrSubmitter != null && tinyAsrSubmitter.submit(plan));
+                checked -> captureTinyAsrConsent(checked, packs), draft -> tinyAsrDraft = draft,
+                consent -> !transferBusy() && tinyAsrSubmitter != null && tinyAsrSubmitter.submit(consent));
         return tinyAsrPicker;
     }
 
-    private PackCoveragePlan planTinyAsrLanguages(List<String> checked, List<ModelDescriptor> packs) {
+    private TinyAsrLanguageSetupDialog.Consent captureTinyAsrConsent(List<String> checked, List<ModelDescriptor> packs) {
         File root = getFilesDir();
-        boolean detector = SpokenLanguages.verifiedPackDetector(root, checked) != null;
-        return PackCoveragePlan.plan(checked, activeKnownModel(), ModelGuidance.installedPacks(root), packs, detector);
+        long revision;
+        ModelDescriptor active;
+        ModelDescriptor detector;
+        List<ModelDescriptor> installed;
+        try (SelectionRevision.Gate gate = SelectionRevision.enter(root)) {
+            revision = checkedTinyAsrRevision(root, gate);
+            byte[] marker = PackActivation.readMarker(new File(root, ImportedModelSelection.ACTIVE_MODEL_FILE));
+            active = marker == null ? null : ModelCatalog.findByFileName(new String(marker, StandardCharsets.UTF_8).trim());
+            installed = ModelGuidance.installedPacks(root);
+            detector = SpokenLanguages.needsDetector(checked) ? SpokenLanguages.verifiedPackDetector(root, checked) : null;
+        } catch (IOException error) {
+            return null;
+        }
+        PackCoveragePlan plan = PackCoveragePlan.plan(checked, active, installed, packs, detector != null);
+        return new TinyAsrLanguageSetupDialog.Consent(plan, detector, revision);
+    }
+
+    private static long checkedTinyAsrRevision(File root, SelectionRevision.Gate gate) throws IOException {
+        if (TinyAsrPublication.hasPending(root)) throw new IOException("TinyASR publication recovery is pending");
+        return gate.read().revision;
     }
 
     private void togglePackSearch() {

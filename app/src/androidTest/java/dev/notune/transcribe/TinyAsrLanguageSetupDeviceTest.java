@@ -40,13 +40,16 @@ final class TinyAsrLanguageSetupDeviceTest {
         ModelsActivity activity = (ModelsActivity) instrumentation.startActivitySync(
                 new Intent(instrumentation.getTargetContext(), ModelsActivity.class)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-        List<PackCoveragePlan> submitted = new ArrayList<>();
+        List<TinyAsrLanguageSetupDialog.Consent> submitted = new ArrayList<>();
         AtomicBoolean accepts = new AtomicBoolean(false);
         AtomicReference<AlertDialog> picker = new AtomicReference<>();
         List<ModelDescriptor> fixtures = new ArrayList<>();
         try {
             onMain(instrumentation, () -> {
-                activity.setTinyAsrLanguageSetupSubmitter(plan -> { submitted.add(plan); return accepts.get(); });
+                activity.setTinyAsrLanguageSetupSubmitter(consent -> {
+                    submitted.add(consent);
+                    return accepts.get();
+                });
                 check(activity.findViewById(R.id.btn_models_browse).performClick(), "Cannot browse models");
                 View tinyAsr = activity.getWindow().getDecorView().findViewWithTag(ModelCatalog.TINY_ASR);
                 check(tinyAsr != null && tinyAsr.performClick(), "Cannot browse TinyASR");
@@ -88,24 +91,19 @@ final class TinyAsrLanguageSetupDeviceTest {
                 check(has(dialog, "en") && has(dialog, "de"), "Draft lost after Back");
                 action(dialog).performClick();
                 check(dialog.isShowing() && submitted.size() == 1, "Rejected submission lost the draft");
-                PackCoveragePlan plan = submitted.get(0);
+                TinyAsrLanguageSetupDialog.Consent consent = submitted.get(0);
+                check(consent.cachedDetector == null, "Missing detector appeared as cached");
+                PackCoveragePlan plan = consent.plan;
                 check(plan.languages.equals(Arrays.asList("en", "de")), "Checked languages changed");
                 check(plan.packs.equals(Arrays.asList(WESTERN, GERMAN)), "Expected two packs");
                 check(plan.downloads.equals(Arrays.asList(DETECTOR, WESTERN, GERMAN)), "Incorrect downloads");
             });
 
             // Sparse files with valid receipts test UI reuse only. The injected submitter cannot load them.
-            for (ModelDescriptor fixture : Arrays.asList(DETECTOR, WESTERN, GERMAN)) {
-                File file = modelFile(root, fixture);
-                check(!file.exists(), "Fixture already exists");
-                Files.createDirectories(file.getParentFile().toPath());
-                fixtures.add(fixture);
-                try (RandomAccessFile bytes = new RandomAccessFile(file, "rw")) {
-                    bytes.setLength(fixture.byteSize);
-                }
-                VerifiedModelProvenance.markVerified(root, file, fixture);
+            ModelDescriptor generalDetector = ModelCatalog.languageId();
+            for (ModelDescriptor fixture : Arrays.asList(generalDetector, WESTERN, GERMAN)) {
+                cacheFixture(root, fixtures, fixture);
             }
-            accepts.set(true);
             onMain(instrumentation, () -> {
                 AlertDialog dialog = picker.get();
                 action(dialog).performClick();
@@ -113,8 +111,36 @@ final class TinyAsrLanguageSetupDeviceTest {
                 check(action(dialog).getText().toString().equals(activity.getString(R.string.dictionary_apply)),
                         "Already installed packs did not switch to Apply");
                 action(dialog).performClick();
-                check(submitted.size() == 2 && !dialog.isShowing(), "Apply did not reach the submitter");
-                check(submitted.get(1).downloads.isEmpty(), "Apply requested a download");
+                check(submitted.size() == 2 && dialog.isShowing(), "Apply did not reach the injected submitter");
+                check(submitted.get(1).cachedDetector == generalDetector, "General detector was not captured");
+                check(submitted.get(1).plan.downloads.isEmpty(), "Apply requested a download");
+            });
+
+            // Install a preferred detector without advancing the selection record to isolate detector equality.
+            cacheFixture(root, fixtures, DETECTOR);
+            onMain(instrumentation, () -> {
+                AlertDialog dialog = picker.get();
+                action(dialog).performClick();
+                check(submitted.size() == 2 && dialog.isShowing(), "Detector-only change bypassed renewed consent");
+                action(dialog).performClick();
+                TinyAsrLanguageSetupDialog.Consent consent = submitted.get(2);
+                check(consent.cachedDetector == DETECTOR && consent.plan.downloads.isEmpty(), "Compact detector missing");
+                check(consent.selectionRevision == submitted.get(1).selectionRevision, "Detector fixture changed revision");
+            });
+
+            long revision;
+            try (SelectionRevision.Gate gate = SelectionRevision.enter(root)) {
+                revision = gate.advance().revision;
+            }
+            accepts.set(true);
+            onMain(instrumentation, () -> {
+                AlertDialog dialog = picker.get();
+                action(dialog).performClick();
+                check(submitted.size() == 3 && dialog.isShowing(), "Revision-only change bypassed renewed consent");
+                action(dialog).performClick();
+                check(submitted.size() == 4 && !dialog.isShowing(), "Confirmed Apply did not close the picker");
+                check(submitted.get(3).selectionRevision == revision, "Accepted consent did not carry the displayed revision");
+                check(submitted.get(3).cachedDetector == DETECTOR, "Confirmed consent lost its detector");
             });
             check(SpokenLanguages.read(root).isEmpty() && SpokenLanguages.fixedHint(root).isEmpty(),
                     "The checklist changed language settings before activation");
@@ -131,6 +157,18 @@ final class TinyAsrLanguageSetupDeviceTest {
                 instrumentation.waitForIdleSync();
             }
         }
+    }
+
+    private static void cacheFixture(File root, List<ModelDescriptor> fixtures, ModelDescriptor fixture)
+            throws Exception {
+        File file = modelFile(root, fixture);
+        check(!file.exists(), "Fixture already exists");
+        Files.createDirectories(file.getParentFile().toPath());
+        fixtures.add(fixture);
+        try (RandomAccessFile bytes = new RandomAccessFile(file, "rw")) {
+            bytes.setLength(fixture.byteSize);
+        }
+        VerifiedModelProvenance.markVerified(root, file, fixture);
     }
 
     private static File modelFile(File root, ModelDescriptor model) {
