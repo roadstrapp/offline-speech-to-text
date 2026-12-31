@@ -40,3 +40,5 @@ app/src/main/jniLibs/
 # macOS
 .DS_Store
 ._*
+# Python bytecode from the test scripts
+__pycache__/
