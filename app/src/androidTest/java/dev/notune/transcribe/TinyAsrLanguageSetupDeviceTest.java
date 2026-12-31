@@ -3,7 +3,9 @@ package dev.notune.transcribe;
 import android.app.Instrumentation;
 import android.content.Intent;
 import android.graphics.Bitmap;
+import android.graphics.Rect;
 import android.os.SystemClock;
+import android.text.Layout;
 import android.text.format.Formatter;
 import android.view.KeyEvent;
 import android.view.View;
@@ -66,7 +68,16 @@ final class TinyAsrLanguageSetupDeviceTest {
                 toggle(dialog, "en");
                 toggle(dialog, "de");
                 checkEnglishGermanQuote(activity, dialog);
+                ListView list = dialog.getListView();
+                list.setSelection(position(list, "en"));
             });
+            AlertDialog checkedPicker = picker.get();
+            waitForWindow(instrumentation, () -> hasVisibleLabel(action(checkedPicker))
+                            && hasVisibleLabel(checkedPicker.getButton(AlertDialog.BUTTON_NEGATIVE)),
+                    "TinyASR checklist must show the full Download and Cancel buttons");
+            waitForWindow(instrumentation, () -> isCheckedRowVisible(checkedPicker, "en")
+                            && isCheckedRowVisible(checkedPicker, "de"),
+                    "TinyASR checklist must show checked English and German after scrolling");
             capture(instrumentation, root, "tinyasr-language-checklist.png");
             onMain(instrumentation, () -> {
                 AlertDialog dialog = picker.get();
@@ -209,6 +220,30 @@ final class TinyAsrLanguageSetupDeviceTest {
     private static boolean has(AlertDialog dialog, String code) {
         ListView list = dialog.getListView();
         return list.isItemChecked(position(list, code));
+    }
+
+    private static boolean hasVisibleLabel(Button button) {
+        if (!isFullyVisible(button)) return false;
+        Layout label = button.getLayout();
+        int textHeight = button.getHeight() - button.getCompoundPaddingTop() - button.getCompoundPaddingBottom();
+        if (label == null || label.getHeight() > textHeight) return false;
+        for (int line = 0; line < label.getLineCount(); line++) {
+            if (label.getEllipsisCount(line) > 0) return false;
+        }
+        return true;
+    }
+
+    private static boolean isCheckedRowVisible(AlertDialog dialog, String code) {
+        ListView list = dialog.getListView();
+        int position = position(list, code);
+        int childIndex = position - list.getFirstVisiblePosition();
+        return list.isItemChecked(position) && isFullyVisible(list.getChildAt(childIndex));
+    }
+
+    private static boolean isFullyVisible(View view) {
+        Rect bounds = new Rect();
+        return view != null && view.getWidth() > 0 && view.getHeight() > 0 && view.getGlobalVisibleRect(bounds)
+                && bounds.width() == view.getWidth() && bounds.height() == view.getHeight();
     }
 
     private static int position(ListView list, String code) {

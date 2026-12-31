@@ -4,6 +4,7 @@ import android.text.format.Formatter;
 import android.view.View;
 import android.widget.Button;
 import android.widget.ListView;
+import android.widget.ScrollView;
 
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
@@ -110,9 +111,22 @@ final class TinyAsrLanguageSetupDialog {
         activity.getLifecycle().addObserver(observer);
         dialog.setOnDismissListener(ignored -> activity.getLifecycle().removeObserver(observer));
         Button action = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        keepActionButtonsVisible(action);
         action.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         action.setOnClickListener(v -> confirm());
         showConsent(consentFor.apply(new ArrayList<>(selected)));
+    }
+
+    private static void keepActionButtonsVisible(Button action) {
+        View bar = (View) action.getParent();
+        if (!(bar.getParent() instanceof ScrollView)) return;
+        ScrollView panel = (ScrollView) bar.getParent();
+        panel.setFillViewport(false);
+        // Reserve the entire stock action bar before giving the remaining space to the checklist.
+        bar.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            int height = bottom - top;
+            if (panel.getMinimumHeight() != height) panel.setMinimumHeight(height);
+        });
     }
 
     private void select(String language, boolean on) {
