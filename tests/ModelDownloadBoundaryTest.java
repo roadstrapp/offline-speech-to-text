@@ -19,6 +19,7 @@ import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Executable downloader/installer trust-boundary regression tests. */
@@ -57,9 +58,125 @@ public final class ModelDownloadBoundaryTest {
         aFailedPackActivationCanBeRetried();
         aKilledPackActivationRestoresThePreviousSettings();
         aDestinationOnlyDownloadCanBeRetriedOffline();
+        batchStagesPacksAndDetectorWithoutPublishing();
+        batchCancellationAndIntegrityFailureStayIsolated();
+        batchRetryResumesItsOwnPrefix();
         aPackResumedAfterProcessDeathSavesItsLanguage();
         packsDownloadedInTurnKeepEachOthersLanguages();
         aFailedDetectorLeavesTheSavedLanguagesAlone();
+    }
+
+    private static void batchStagesPacksAndDetectorWithoutPublishing() throws Exception {
+        Path files = withLanguage("sk");
+        byte[] previous = "original.gguf".getBytes(StandardCharsets.UTF_8);
+        Files.write(files.resolve("active_model"), previous);
+        UUID batch = UUID.randomUUID();
+        ModelDescriptor english = pack("english", "en");
+        ModelDescriptor german = pack("german", "de");
+        ModelDescriptor detector = languageArtifact("detector", "tinylid.bin.gz", true);
+
+        for (ModelDescriptor artifact : new ModelDescriptor[] {english, german, detector}) {
+            StageResult result = stage(files, batch, artifact,
+                    new ScriptedConnections().add(200, APPROVED, headers("ETag", "\"stable\"")),
+                    new AtomicBoolean());
+            Path hidden = files.resolve("models/.downloads/batch-" + batch + "/" + artifact.id + ".part");
+            assertEquals(null, result.failure, "the pinned asset stages successfully");
+            assertEquals(hidden.toFile(), result.part, "verification returns the hidden batch part");
+            assertFileBytes(hidden, APPROVED, "the hidden part keeps exact verified bytes");
+            assertFalse(Files.exists(files.resolve((artifact.auxiliary ? "aux-models/" : "models/")
+                    + artifact.fileName)), "staging exposes no installed artifact");
+            assertFalse(Files.exists(files.resolve("model_provenance/" + artifact.fileName + ".verified")),
+                    "staging writes no installed provenance");
+            assertFileBytes(files.resolve("active_model"), previous, "staging never switches the active model");
+            assertEquals("sk", SpokenLanguages.fixedHint(files.toFile()), "staging never changes the language");
+        }
+
+        ScriptedConnections offline = new ScriptedConnections();
+        StageResult reopened = stage(files, batch, english, offline, new AtomicBoolean());
+        assertTrue(reopened.part != null && reopened.failure == null, "a complete hidden part verifies offline");
+        assertEquals(0, offline.openCount, "a complete hidden part needs no connection");
+
+        Path lockPath = files.resolve("models/.downloads/download.lock");
+        try (RandomAccessFile access = new RandomAccessFile(lockPath.toFile(), "rw");
+             FileLock ignored = access.getChannel().lock()) {
+            StageResult busy = stage(files, batch, english, offline, new AtomicBoolean());
+            assertEquals("Another model download is already running.", busy.failure,
+                    "batch staging uses the existing transfer lock");
+            assertFileBytes(reopened.part.toPath(), APPROVED, "a conflicting stage cannot touch existing bytes");
+        }
+    }
+
+    private static void batchCancellationAndIntegrityFailureStayIsolated() throws Exception {
+        Path files = withLanguage("sk");
+        ModelDescriptor english = pack("english", "en");
+        ModelDescriptor german = pack("german", "de");
+        UUID batch = UUID.randomUUID();
+        UUID earlierBatch = UUID.randomUUID();
+        Path downloads = files.resolve("models/.downloads");
+        Path older = downloads.resolve("batch-" + earlierBatch + "/german.part");
+        Files.createDirectories(older.getParent());
+        Files.write(older, APPROVED);
+        Files.write(downloads.resolve("german.part"), new byte[] {1});
+        Files.writeString(downloads.resolve("german.validator"), "\"ordinary\"");
+        Files.writeString(downloads.resolve("german.language"), "de");
+        StageResult first = stage(files, batch, english,
+                new ScriptedConnections().add(200, APPROVED, headers()), new AtomicBoolean());
+        assertTrue(first.part != null, "the first staged part exists");
+
+        AtomicBoolean cancelled = new AtomicBoolean();
+        StageResult cancelledResult = stage(files, batch, german, new ScriptedConnections().add(
+                200, APPROVED, headers(), () -> cancelled.set(true)), cancelled);
+        assertEquals("Download cancelled.", cancelledResult.failure, "batch part reports explicit cancellation");
+        assertEquals(null, cancelledResult.part, "a cancelled part is never handed off");
+
+        byte[] tampered = APPROVED.clone();
+        tampered[0] ^= 1;
+        StageResult corrupt = stage(files, batch, german,
+                new ScriptedConnections().add(200, tampered, headers()), new AtomicBoolean());
+        assertEquals("Downloaded file failed integrity verification.", corrupt.failure,
+                "the correct length alone cannot establish integrity");
+        assertEquals(null, corrupt.part, "a corrupt part is never handed off");
+        assertFalse(Files.exists(first.part.toPath().resolveSibling("german.part")), "failed part is removed");
+        assertFileBytes(first.part.toPath(), APPROVED, "failure leaves the previous batch part intact");
+        assertFileBytes(older, APPROVED, "failure leaves a different request's part intact");
+        assertFileBytes(downloads.resolve("german.part"), new byte[] {1}, "the ordinary part is untouched");
+        assertEquals("\"ordinary\"", Files.readString(downloads.resolve("german.validator")),
+                "the ordinary validator is preserved");
+        assertEquals("de", PackSetup.remembered(files.toFile(), german), "ordinary pack choice is preserved");
+        assertEquals("sk", SpokenLanguages.fixedHint(files.toFile()), "failure leaves the earlier language");
+    }
+
+    private static void batchRetryResumesItsOwnPrefix() throws Exception {
+        Path files = withLanguage("sk");
+        ModelDescriptor pack = pack("english", "en");
+        UUID batch = UUID.randomUUID();
+        String validator = "\"stable\"";
+        byte[] prefix = java.util.Arrays.copyOf(APPROVED, 8);
+        byte[] suffix = java.util.Arrays.copyOfRange(APPROVED, prefix.length, APPROVED.length);
+        ScriptedConnections broken = new ScriptedConnections()
+                .add(200, prefix, headers("ETag", validator)).add(503, new byte[0], headers());
+        StageResult interrupted = stage(files, batch, pack, broken, new AtomicBoolean());
+        assertTrue(interrupted.failure != null && interrupted.part == null, "a retryable failure leaves stage only");
+        Path hidden = files.resolve("models/.downloads/batch-" + batch + "/english.part");
+        assertFileBytes(hidden, prefix, "retryable failure retains a valid prefix in its own batch");
+        String range = "bytes " + prefix.length + "-" + (APPROVED.length - 1) + "/" + APPROVED.length;
+        ScriptedConnections remaining = new ScriptedConnections().add(206, suffix,
+                headers("ETag", validator, "Content-Range", range));
+        StageResult resumed = stage(files, batch, pack, remaining, new AtomicBoolean());
+        assertEquals(hidden.toFile(), resumed.part, "explicit retry verifies the same hidden part");
+        assertEquals("bytes=" + prefix.length + "-", remaining.firstOpened.requestHeaders.get("Range"),
+                "the shared transport requests just the remaining bytes");
+        assertEquals(validator, remaining.firstOpened.requestHeaders.get("If-Range"),
+                "the shared transport preserves the batch's validator");
+        assertFileBytes(hidden, APPROVED, "the resumed stage contains the pinned bytes");
+    }
+
+    private static StageResult stage(Path files, UUID batch, ModelDescriptor model,
+                                     ScriptedConnections connections, AtomicBoolean cancelled) {
+        StageResult result = new StageResult();
+        ModelDownloadTask.stageForBatch(files.toFile(), batch, model, result,
+                new ModelDownloadTask.Handle(cancelled), connections);
+        return result;
     }
 
     private static void unfinishedPacksLeaveTheSavedLanguagesAlone() throws Exception {
@@ -266,14 +383,19 @@ public final class ModelDownloadBoundaryTest {
     }
 
     private static ModelDescriptor pack(String name, String... languages) throws Exception {
+        return languageArtifact(name, name + ModelInstaller.PACK_EXTENSION, false, languages);
+    }
+
+    private static ModelDescriptor languageArtifact(String name, String fileName, boolean auxiliary,
+                                                    String... languages) throws Exception {
         return new ModelDescriptor(name, name, ModelCatalog.TINY_ASR, "test",
-                name + ModelInstaller.PACK_EXTENSION, APPROVED.length, sha256(APPROVED),
+                fileName, APPROVED.length, sha256(APPROVED),
                 "https://huggingface.co/example/" + name, "https://huggingface.co/example", "test-license",
                 "https://example.invalid/license", Collections.singleton("arm64-v8a"),
                 false, false, new java.util.LinkedHashSet<>(java.util.Arrays.asList(languages)),
                 ModelDescriptor.Capability.UNSUPPORTED, ModelDescriptor.Capability.UNSUPPORTED,
                 ModelDescriptor.Capability.UNKNOWN, ModelDescriptor.Capability.UNKNOWN,
-                1, 1, ModelDescriptor.Provenance.EXACT_PINNED);
+                1, 1, ModelDescriptor.Provenance.EXACT_PINNED, auxiliary);
     }
 
     private static void blossomArchiveInstallsOnlyAsAuxiliaryDownload() throws Exception {
@@ -765,6 +887,14 @@ public final class ModelDownloadBoundaryTest {
         @Override public void onStarted(ModelDownloadTask.Handle handle) {}
         @Override public void onProgress(long downloaded, long total) {}
         @Override public void onComplete(String installedName) { complete = installedName; }
+        @Override public void onFailure(String reason) { failure = reason; }
+    }
+
+    private static final class StageResult implements ModelDownloadTask.StageListener {
+        File part;
+        String failure;
+        @Override public void onProgress(long downloaded, long total) {}
+        @Override public void onStaged(File verifiedPart) { part = verifiedPart; }
         @Override public void onFailure(String reason) { failure = reason; }
     }
 

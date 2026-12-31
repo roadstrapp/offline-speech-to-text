@@ -18,6 +18,8 @@ import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.util.Locale;
+import java.util.Objects;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Explicit-tap-only HTTPS model downloader with safe resume and exact verification. */
@@ -36,11 +38,22 @@ final class ModelDownloadTask {
     private static final ConnectionFactory NETWORK = url ->
             (HttpURLConnection) url.openConnection();
 
-    interface Listener {
-        void onStarted(Handle handle);
+    interface TransferListener {
         void onProgress(long downloaded, long total);
-        void onComplete(String installedName);
         void onFailure(String reason);
+    }
+
+    interface Listener extends TransferListener {
+        void onStarted(Handle handle);
+        void onComplete(String installedName);
+    }
+
+    interface StageListener extends TransferListener {
+        void onStaged(File verifiedPart);
+    }
+
+    private interface Completion {
+        void finish(File part, File validator) throws IOException;
     }
 
     static final class Handle {
@@ -69,7 +82,35 @@ final class ModelDownloadTask {
 
     private static void run(File filesDir, ModelDescriptor descriptor, Listener listener,
                             Handle handle, ConnectionFactory connections) {
-        if (!descriptor.isVerifiedDownload()) {
+        transfer(filesDir, descriptor, listener, handle, connections, null, (part, validator) -> {
+            String installed = part == null
+                    ? ModelInstaller.resumeInstalledPack(filesDir, descriptor, handle::isStopped)
+                    : ModelInstaller.installVerified(filesDir, part, descriptor, handle::isStopped);
+            clearValidator(validator);
+            listener.onComplete(installed);
+        });
+    }
+
+    /** Run on a worker. Completion reports the hidden part while the download lock is held. */
+    static void stageForBatch(File filesDir, UUID batch, ModelDescriptor descriptor,
+                              StageListener listener, Handle handle) {
+        stageForBatch(filesDir, batch, descriptor, listener, handle, NETWORK);
+    }
+
+    static void stageForBatch(File filesDir, UUID batch, ModelDescriptor descriptor,
+                              StageListener listener, Handle handle, ConnectionFactory connections) {
+        Objects.requireNonNull(batch);
+        transfer(filesDir, descriptor, listener, handle, connections, batch, (part, validator) -> {
+            checkStopped(handle);
+            clearValidator(validator);
+            listener.onStaged(part);
+        });
+    }
+
+    private static void transfer(File filesDir, ModelDescriptor descriptor, TransferListener listener,
+                                 Handle handle, ConnectionFactory connections, UUID batch,
+                                 Completion completion) {
+        if (!descriptor.isVerifiedDownload() || (batch != null && !canStageForBatch(descriptor))) {
             listener.onFailure("This model is not approved for automatic download.");
             return;
         }
@@ -78,8 +119,9 @@ final class ModelDownloadTask {
             listener.onFailure("Private model storage is unavailable.");
             return;
         }
-        File part = new File(downloads, descriptor.id + ".part");
-        File validatorFile = new File(downloads, descriptor.id + ".validator");
+        File staging = batch == null ? downloads : new File(downloads, "batch-" + batch);
+        File part = new File(staging, descriptor.id + ".part");
+        File validatorFile = new File(staging, descriptor.id + ".validator");
         File lockFile = new File(downloads, "download.lock");
         try (RandomAccessFile lockAccess = new RandomAccessFile(lockFile, "rw");
              FileChannel lockChannel = lockAccess.getChannel();
@@ -88,13 +130,12 @@ final class ModelDownloadTask {
                 throw new IOException("Another model download is already running.");
             }
             try {
-                sweepStaleDownloads(filesDir, System.currentTimeMillis());
+                if (batch == null) sweepStaleDownloads(filesDir, System.currentTimeMillis());
                 checkStopped(handle);
-                if (ModelInstaller.hasInstalledPackBytes(filesDir, descriptor)) {
+                if (batch != null) Files.createDirectories(staging.toPath());
+                if (batch == null && ModelInstaller.hasInstalledPackBytes(filesDir, descriptor)) {
                     listener.onProgress(descriptor.byteSize, descriptor.byteSize);
-                    String installed = ModelInstaller.resumeInstalledPack(filesDir, descriptor, handle::isStopped);
-                    clearValidator(validatorFile);
-                    listener.onComplete(installed);
+                    completion.finish(null, validatorFile);
                     return;
                 }
                 Files.deleteIfExists(replacementPart(part).toPath());
@@ -116,16 +157,13 @@ final class ModelDownloadTask {
                     Files.deleteIfExists(validatorFile.toPath());
                     throw new IOException("Downloaded file failed integrity verification.");
                 }
-                String installed = ModelInstaller.installVerified(
-                        filesDir, part, descriptor, handle::isStopped);
-                clearValidator(validatorFile);
-                listener.onComplete(installed);
+                completion.finish(part, validatorFile);
             } catch (IOException | RuntimeException error) {
                 Exception reported = error;
                 if (handle.isCancelled()) {
                     reported = new IOException("Download cancelled.");
                     try {
-                        discardStagedDownload(filesDir, descriptor);
+                        discardFailedTransfer(filesDir, descriptor, batch, part, validatorFile);
                     } catch (IOException cleanupError) {
                         reported = cleanupError;
                     }
@@ -134,7 +172,7 @@ final class ModelDownloadTask {
                 } else if (error.getMessage() != null
                         && error.getMessage().startsWith("Download exceeded")) {
                     try {
-                        discardStagedDownload(filesDir, descriptor);
+                        discardFailedTransfer(filesDir, descriptor, batch, part, validatorFile);
                         reported = new IOException(
                                 "Downloaded file failed integrity verification.");
                     } catch (IOException cleanupError) {
@@ -153,11 +191,22 @@ final class ModelDownloadTask {
         }
     }
 
+    private static boolean canStageForBatch(ModelDescriptor descriptor) {
+        if (descriptor.id == null || !descriptor.id.matches("[a-zA-Z0-9_-]+")) return false;
+        if (descriptor.auxiliary) {
+            return ModelInstaller.isSafeArchiveName(descriptor.fileName)
+                    || ModelInstaller.isSafeSpeechModelName(descriptor.fileName);
+        }
+        return ModelGuidance.isLanguagePack(descriptor)
+                && ModelInstaller.isSafeSpeechModelName(descriptor.fileName)
+                && descriptor.fileName.endsWith(ModelInstaller.PACK_EXTENSION);
+    }
+
     private static void clearValidator(File validator) {
         try {
             Files.deleteIfExists(validator.toPath());
         } catch (IOException ignoredCleanup) {
-            // Activation succeeded. The stale staging sweep can remove this file.
+            // A completed transfer no longer needs the validator.
         }
     }
 
@@ -178,11 +227,21 @@ final class ModelDownloadTask {
     static void discardStagedDownload(File filesDir, ModelDescriptor descriptor)
             throws IOException {
         File downloads = new File(new File(filesDir, "models"), ".downloads");
-        File part = new File(downloads, descriptor.id + ".part");
+        discardTransferFiles(new File(downloads, descriptor.id + ".part"),
+                new File(downloads, descriptor.id + ".validator"));
+        PackSetup.forget(filesDir, descriptor);
+    }
+
+    private static void discardFailedTransfer(File filesDir, ModelDescriptor descriptor,
+                                              UUID batch, File part, File validator) throws IOException {
+        discardTransferFiles(part, validator);
+        if (batch == null) PackSetup.forget(filesDir, descriptor);
+    }
+
+    private static void discardTransferFiles(File part, File validator) throws IOException {
         Files.deleteIfExists(part.toPath());
         Files.deleteIfExists(replacementPart(part).toPath());
-        Files.deleteIfExists(new File(downloads, descriptor.id + ".validator").toPath());
-        PackSetup.forget(filesDir, descriptor);
+        Files.deleteIfExists(validator.toPath());
     }
 
     private static File replacementPart(File part) {
@@ -213,7 +272,7 @@ final class ModelDownloadTask {
     }
 
     private static void download(ModelDescriptor descriptor, File part, File validatorFile,
-                                 Listener listener, Handle handle,
+                                 TransferListener listener, Handle handle,
                                  ConnectionFactory connections) throws IOException {
         long existing = part.isFile() ? part.length() : 0;
         if (existing >= descriptor.byteSize) {
@@ -255,7 +314,7 @@ final class ModelDownloadTask {
 
     private static void receiveBody(HttpURLConnection connection, ModelDescriptor descriptor,
                                     File part, File validatorFile, long offset, String savedValidator,
-                                    String validator, Listener listener, Handle handle) throws IOException {
+                                    String validator, TransferListener listener, Handle handle) throws IOException {
         BufferedInputStream body;
         try {
             body = new BufferedInputStream(connection.getInputStream());
