@@ -170,8 +170,8 @@ public class MainActivity extends AppCompatActivity {
         voiceTryButton.setOnClickListener(v -> launchVoiceTest());
         findViewById(R.id.btn_foreground_record).setOnClickListener(v ->
                 startActivity(new Intent(this, ForegroundRecordingActivity.class)));
-        voiceHelpButton.setOnClickListener(v -> showHelpDialog());
-        findViewById(R.id.input_help).setOnClickListener(v -> showHelpDialog());
+        voiceHelpButton.setOnClickListener(v -> showInfo(R.string.voice_help_title, R.string.voice_help_body));
+        findViewById(R.id.input_help).setOnClickListener(v -> showInfo(R.string.voice_help_title, R.string.voice_help_body));
         findViewById(R.id.home_mic).setOnClickListener(v -> dictate());
         findViewById(R.id.home_mic_label).setOnClickListener(v -> dictate());
         findViewById(R.id.nav_file).setOnClickListener(v -> pickAudio());
@@ -370,13 +370,9 @@ public class MainActivity extends AppCompatActivity {
                 startActivity(new Intent(this, ModelsActivity.class)
                         .putExtra(ModelsActivity.EXTRA_PAGE, ModelsActivity.PAGE_PREFERENCES)));
         findViewById(R.id.btn_privacy_info).setOnClickListener(view ->
-                new MaterialAlertDialogBuilder(this).setTitle(R.string.home_diagnostics_info)
-                        .setMessage(R.string.setting_diagnostic_logging_desc)
-                        .setPositiveButton(android.R.string.ok, null).show());
+                showInfo(R.string.home_diagnostics_info, R.string.setting_diagnostic_logging_desc));
         findViewById(R.id.btn_predecode_info).setOnClickListener(view ->
-                new MaterialAlertDialogBuilder(this).setTitle(R.string.home_predecode_info)
-                        .setMessage(R.string.background_predecode_description)
-                        .setPositiveButton(android.R.string.ok, null).show());
+                showInfo(R.string.home_predecode_info, R.string.background_predecode_description));
         String initial = OsttNavigation.SETTINGS.equals(getIntent().getAction()) ? "settings" : "home";
         showHomeDestination(saved == null ? initial : saved.getString("home_destination"));
     }
@@ -1112,10 +1108,10 @@ public class MainActivity extends AppCompatActivity {
                 .show();
     }
 
-    private void showHelpDialog() {
+    private void showInfo(int title, int message) {
         new MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.voice_help_title)
-                .setMessage(R.string.voice_help_body)
+                .setTitle(title)
+                .setMessage(message)
                 .setPositiveButton(android.R.string.ok, null)
                 .show();
     }
