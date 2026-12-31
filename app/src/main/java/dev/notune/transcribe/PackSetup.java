@@ -78,8 +78,10 @@ final class PackSetup {
             if (find(base, own) == null && !(additive && SpokenLanguages.NOT_DETECTED.contains(own))) choices.add(own);
         }
         String choice = picked == null ? null : find(choices, picked);
-        if (choice == null && choices.size() == 1) choice = choices.get(0);
-        if (choice == null) choice = find(choices, phoneLanguage);
+        boolean chooseNorwegian = choices.contains("no") && (base.contains("nb") || base.contains("nn"));
+        if (choice == null && !chooseNorwegian) {
+            choice = choices.size() == 1 ? choices.get(0) : find(choices, phonePackLanguage(phoneLanguage));
+        }
         boolean ask = choice == null;
         if (ask && !choices.isEmpty()) choice = choices.get(0);
 
@@ -178,7 +180,7 @@ final class PackSetup {
     /** The languages the user chose, or the phone's language before any choice. */
     static List<String> wanted(File filesDir, String phoneLanguage) {
         List<String> chosen = chosen(filesDir);
-        return chosen.isEmpty() ? Collections.singletonList(phoneLanguage) : chosen;
+        return chosen.isEmpty() ? Collections.singletonList(phonePackLanguage(phoneLanguage)) : chosen;
     }
 
     /** The pack for chosen languages the active model cannot recognize, or null. */
@@ -231,9 +233,13 @@ final class PackSetup {
         return null;
     }
 
-    /** Android reports Norwegian as Bokmål or Nynorsk, and Hebrew by an older code on some versions. */
-    private static String language(String code) {
-        String language = new Locale(code == null ? "" : code).getLanguage();
+    /** A phone locale suggests a pack. A saved speech language must match a supported route. */
+    private static String phonePackLanguage(String code) {
+        String language = language(code);
         return "nb".equals(language) || "nn".equals(language) ? "no" : language;
+    }
+
+    private static String language(String code) {
+        return new Locale(code == null ? "" : code).getLanguage();
     }
 }

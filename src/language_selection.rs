@@ -330,6 +330,18 @@ mod tests {
     }
 
     #[test]
+    fn nordic_pack_routes_the_catalog_norwegian_code() {
+        let nordic = pack_filename_languages("nl-sv-no-da-is-af.tzf.gz");
+        for hint in ["nn", "nb"] {
+            assert!(plan_pack_routes::<()>(&nordic, &[], &[], Some(hint), MAX_LOADED_PACKS).is_err());
+        }
+        assert_eq!(
+            plan_pack_routes::<()>(&nordic, &[], &[], Some("no"), MAX_LOADED_PACKS).unwrap(),
+            [("no".to_string(), None)]
+        );
+    }
+
+    #[test]
     fn multi_pack_routes_combine_two_and_three_packs_in_user_order() {
         let langs = |s: &str| parse_allowed(s);
         let companions = vec![

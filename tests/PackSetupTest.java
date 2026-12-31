@@ -24,6 +24,7 @@ public final class PackSetupTest {
 
     public static void main(String[] args) throws Exception {
         freshInstall();
+        savedNorwegianVarietiesRequireAChoice();
         besideAnotherModel();
         besideAnotherPack();
         fifthPack();
@@ -42,6 +43,7 @@ public final class PackSetupTest {
         check(plan(root, PERSIAN, null, "de", null), READY, "fa");
         check(plan(root, SLOVAK, null, "sk", null), SAVE, "sk");
         check(plan(root, NORDIC, null, "nb", null), SAVE, "no");
+        check(plan(root, NORDIC, null, "nn", null), SAVE, "no");
         check(plan(root, pack("he.tzf.gz"), null, "iw", null), READY, "he");
         PackSetup ask = plan(root, SLOVAK, null, "de", null);
         check(ask, ASK, "pl");
@@ -53,6 +55,32 @@ public final class PackSetupTest {
         assert SpokenLanguages.fixedHint(root).equals("cs");
         // The same answer again, for example after a failed download.
         check(plan(root, SLOVAK, null, "de", null), READY, "cs");
+    }
+
+    private static void savedNorwegianVarietiesRequireAChoice() throws Exception {
+        for (String saved : Arrays.asList("nb", "nn")) {
+            File root = root();
+            install(root, NORDIC);
+            ImportedModelSelection.activate(root, WHISPER.fileName);
+            SpokenLanguages.write(root, Arrays.asList(saved));
+
+            PackSetup prompt = plan(root, NORDIC, WHISPER, saved, null);
+            assert prompt.step == ASK && prompt.choices.contains("no") : prompt.step;
+            assert PackSetup.forDownload(root, NORDIC, WHISPER, saved, null).step == ASK;
+            assert SpokenLanguages.fixedHint(root).equals(saved);
+            assert ModelGuidance.needsLanguageChoice(root, NORDIC, SpokenLanguages.read(root), saved);
+
+            PackSetup accepted = plan(root, NORDIC, WHISPER, saved, "no");
+            check(accepted, SAVE, "no");
+            ImportedModelSelection.activate(root, NORDIC.fileName, accepted);
+            assert SpokenLanguages.fixedHint(root).equals("no");
+            assert ModelGuidance.packLanguages(NORDIC, SpokenLanguages.read(root),
+                    SpokenLanguages.fixedHint(root)).equals(Arrays.asList("no"));
+        }
+        File root = root();
+        SpokenLanguages.write(root, Arrays.asList("en", "nn"));
+        PackSetup accepted = plan(root, NORDIC, WHISPER, "nn", "no");
+        check(accepted, SAVE, "en", "nn", "no");
     }
 
     private static void besideAnotherModel() throws Exception {
@@ -139,13 +167,13 @@ public final class PackSetupTest {
         assert PackSetup.remembered(fresh, PERSIAN) == null : "a pack with one language needs no choice";
     }
 
-    private static void pageOrder() {
+    private static void pageOrder() throws Exception {
         List<ModelDescriptor> packs = new ArrayList<>(ModelCatalog.curatedDownloads());
         packs.removeIf(model -> !ModelGuidance.isLanguagePack(model));
         List<ModelDescriptor> sorted = PackSetup.sorted(packs, HINDI::equals, Arrays.asList("sk"));
         assert sorted.size() == packs.size();
         assert sorted.get(0) == HINDI && sorted.get(1) == SLOVAK : sorted.get(1).fileName;
-        assert PackSetup.sorted(packs, model -> false, Arrays.asList("nb")).get(0) == NORDIC;
+        assert PackSetup.sorted(packs, model -> false, PackSetup.wanted(root(), "nb")).get(0) == NORDIC;
     }
 
     private static void changesDuringAReadyDownloadAreRechecked() throws Exception {
