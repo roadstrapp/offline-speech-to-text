@@ -420,6 +420,7 @@ impl SpeechModel {
 pub struct Engine {
     speech_model: SpeechModel,
     generation: u64,
+    selection_revision: u64,
     threads: i32,
     diagnostic_family: i32,
     /// `None` for TinyASR, which runs straight from its weights.
@@ -638,6 +639,7 @@ impl Engine {
         } else { None };
         Ok(Engine {
             generation: 0,
+            selection_revision: 0,
             threads,
             diagnostic_family: match model.arch().as_str() {
                 "whisper" => 1,
@@ -736,6 +738,7 @@ impl Engine {
         } else { "Ready" };
         Ok(Engine {
             generation: 0,
+            selection_revision: 0,
             threads,
             diagnostic_family: TINYASR_FAMILY,
             session: None,
@@ -787,8 +790,12 @@ impl Engine {
         &self,
         request: &RecognitionRequest,
     ) -> Result<TranscriptionJob, String> {
+        let current_identity = request.model_identity.as_deref()
+            .and_then(|pin| pin.split_once('|'))
+            .filter(|(revision, _)| revision.parse::<u64>() == Ok(self.selection_revision))
+            .map(|(_, identity)| identity);
         let language_is_pinned = request.language.is_some()
-            && self.speech_model.source.accepts_identity(request.model_identity.as_deref());
+            && self.speech_model.source.accepts_identity(current_identity);
         if (request.language.is_some() || request.model_identity.is_some()) && !language_is_pinned {
             return Err("The speech model changed; try again".into());
         }
@@ -1312,8 +1319,14 @@ fn without_control_markers(mut transcript: transcribe_cpp::Transcript, markers: 
     transcript
 }
 
-/// Holds the loaded engine singleton.
-static GLOBAL_ENGINE: Lazy<Mutex<Option<Arc<Mutex<Engine>>>>> = Lazy::new(|| Mutex::new(None));
+struct LoadedEngine {
+    revision: u64,
+    status: &'static str,
+    engine: Arc<Mutex<Engine>>,
+}
+
+/// Keep admission metadata outside the engine's inference lock.
+static GLOBAL_ENGINE: Lazy<Mutex<Option<LoadedEngine>>> = Lazy::new(|| Mutex::new(None));
 
 /// Loading coordination state + condvar for waiters.
 static LOAD_STATE: Lazy<(Mutex<LoadState>, Condvar)> =
@@ -1324,25 +1337,30 @@ enum LoadState {
     Idle(Option<SpeechModel>),
     /// A thread is currently loading the model
     Loading,
-    /// Loading completed successfully
-    Done,
 }
 
 pub fn get_engine() -> Option<Arc<Mutex<Engine>>> {
-    GLOBAL_ENGINE.lock().unwrap().clone()
+    GLOBAL_ENGINE.lock().unwrap().as_ref().map(|loaded| loaded.engine.clone())
 }
 
-pub(crate) fn keyboard_preview_model() -> Option<crate::ime_preview::ModelConfig> {
-    let engine = get_engine()?;
+pub(crate) fn keyboard_preview_model(
+    env: &mut JNIEnv, target: &JObject,
+) -> Option<crate::ime_preview::ModelConfig> {
+    let engine = pin_current_engine(env, target).ok()?;
     let engine = engine.try_lock().ok()?;
     engine.keyboard_preview_model()
 }
 
-fn install_engine(mut engine: Engine) -> Option<Arc<Mutex<Engine>>> {
+fn install_engine(mut engine: Engine, revision: u64) -> Option<LoadedEngine> {
     let mut active = GLOBAL_ENGINE.lock().unwrap();
     let threads = engine.threads;
     engine.generation = NEXT_ENGINE_GENERATION.fetch_add(1, Ordering::Relaxed);
-    let old = active.replace(Arc::new(Mutex::new(engine)));
+    engine.selection_revision = revision;
+    let old = active.replace(LoadedEngine {
+        revision,
+        status: engine.ready_status,
+        engine: Arc::new(Mutex::new(engine)),
+    });
     ACTIVE_THREADS.store(threads, Ordering::Relaxed);
     old
 }
@@ -1419,7 +1437,7 @@ pub fn reset() {
     // Never take a model from a pinned job or a poisoned session. An active
     // transcription can keep using its own engine to completion.
     let previous = old
-        .and_then(|engine| Arc::try_unwrap(engine).ok())
+        .and_then(|loaded| Arc::try_unwrap(loaded.engine).ok())
         .and_then(|engine| engine.into_inner().ok())
         .map(|engine| engine.speech_model);
     ACTIVE_THREADS.store(0, Ordering::Relaxed);
@@ -1457,92 +1475,165 @@ fn notify_status(env: &mut JNIEnv, obj: &JObject, msg: &str) {
     }
 }
 
-/// Ensures the engine is loaded. Safe to call from multiple threads
-/// concurrently; reports status via the target's `onStatusUpdate` callback.
-///
-/// Convenience wrapper around [`ensure_loaded_from_thread`] for JNI entry
-/// points that already hold an attached `JNIEnv`.
-pub fn ensure_loaded(env: &mut JNIEnv, context: &JObject) -> Result<(), String> {
-    let jvm = Arc::new(env.get_java_vm().map_err(|e| e.to_string())?);
-    let context_ref = env.new_global_ref(context).map_err(|e| e.to_string())?;
-    ensure_loaded_from_thread(&jvm, &context_ref)
+const SELECTION_BRIDGE: &str = "dev.notune.transcribe.NativeSelectionBridge";
+
+struct HeldSelection<'borrow, 'local> {
+    env: &'borrow mut JNIEnv<'local>,
+    guard: JObject<'local>,
 }
 
-/// Ensures the engine is loaded. Safe to call from multiple threads concurrently.
-///
-/// - If already loaded, returns immediately.
-/// - If another thread is loading, waits for it to finish.
-/// - If no one is loading, this thread takes ownership of loading.
-/// - If a previous load failed, retries.
-///
-/// Reports status via the target's `onStatusUpdate` JNI callback.
-pub fn ensure_loaded_from_thread(
-    jvm: &Arc<jni::JavaVM>,
-    target_ref: &GlobalRef,
-) -> Result<(), String> {
-    let notify = |msg: &str| {
-        if let Ok(mut env) = jvm.attach_current_thread() {
-            notify_status(&mut env, target_ref.as_obj(), msg);
+impl Drop for HeldSelection<'_, '_> {
+    fn drop(&mut self) {
+        // A failed field lookup must still release the Java gate.
+        if self.env.exception_check().unwrap_or(false) {
+            let _ = self.env.exception_clear();
         }
-    };
+        let _ = self.env.call_method(&self.guard, "close", "()V", &[]);
+    }
+}
 
-    // Fast path: already loaded
-    if is_engine_loaded() {
-        notify("Ready");
-        return Ok(());
+fn with_selection_gate<T>(
+    env: &mut JNIEnv,
+    target: &JObject,
+    files_dir: &Path,
+    apply: impl FnOnce(u64) -> Result<T, String>,
+) -> Result<T, String> {
+    let result: jni::errors::Result<Result<T, String>> = env.with_local_frame(8, |env| {
+        let loader = env.call_method(target, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+        let name = env.new_string(SELECTION_BRIDGE)?;
+        let bridge = env.call_method(loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;",
+            &[(&name).into()])?.l()?;
+        let directory = env.new_string(files_dir.to_string_lossy())?;
+        let guard = env.call_static_method(
+            jni::objects::JClass::from(bridge),
+            "enter",
+            "(Ljava/lang/String;)Ldev/notune/transcribe/NativeSelectionBridge$Guard;",
+            &[(&directory).into()],
+        )?.l()?;
+        let held = HeldSelection { env, guard };
+        let revision = held.env.get_field(&held.guard, "revision", "J")?.j()?;
+        let revision = u64::try_from(revision).map_err(|_| "Invalid model selection revision".to_string());
+        Ok(revision.and_then(apply))
+    });
+    if env.exception_check().unwrap_or(false) {
+        let _ = env.exception_clear();
+        return Err("Model selection unavailable".to_string());
+    }
+    result.map_err(|error| format!("Model selection unavailable: {error}"))?
+}
+
+struct AndroidSelectionGate<'borrow, 'local, 'target> {
+    env: &'borrow mut JNIEnv<'local>,
+    target: &'borrow JObject<'target>,
+    files_dir: &'borrow Path,
+}
+
+impl SelectionRevisionGate for AndroidSelectionGate<'_, '_, '_> {
+    fn with_current<T>(&mut self, expected: u64, apply: impl FnOnce() -> T) -> Result<Option<T>, String> {
+        with_selection_gate(self.env, self.target, self.files_dir, |revision| {
+            Ok((revision == expected).then(apply))
+        })
+    }
+}
+
+fn current_engine(revision: u64) -> Option<(Arc<Mutex<Engine>>, &'static str)> {
+    let loaded = GLOBAL_ENGINE.lock().unwrap();
+    let loaded = loaded.as_ref().filter(|loaded| loaded.revision == revision)?;
+    Some((loaded.engine.clone(), loaded.status))
+}
+
+/// Java holds the selection gate and has already checked the committed revision.
+#[no_mangle]
+pub extern "system" fn Java_dev_notune_transcribe_NativeSelectionBridge_isLoadedAtRevision(
+    _env: JNIEnv, _class: jni::objects::JClass, revision: jni::sys::jlong,
+) -> jni::sys::jboolean {
+    u8::from(u64::try_from(revision).is_ok_and(|revision| current_engine(revision).is_some()))
+}
+
+fn admitted_engine(
+    env: &mut JNIEnv, target: &JObject, files_dir: &Path,
+) -> Result<Option<(Arc<Mutex<Engine>>, &'static str)>, String> {
+    with_selection_gate(env, target, files_dir, |revision| Ok(current_engine(revision)))
+}
+
+/// Pin the currently committed engine to a new request without loading or sending status.
+pub(crate) fn pin_current_engine(
+    env: &mut JNIEnv, target: &JObject,
+) -> Result<Arc<Mutex<Engine>>, String> {
+    let files_dir = assets::files_dir(env, target).map_err(|err| err.to_string())?;
+    admitted_engine(env, target, &files_dir)?
+        .map(|(engine, _)| engine)
+        .ok_or_else(|| "Model selection changed before transcription started".into())
+}
+
+/// Load or reuse the committed engine and report status to the attached caller.
+pub fn ensure_loaded(env: &mut JNIEnv, target: &JObject) -> Result<(), String> {
+    load_current_engine(env, target).map(|_| ())
+}
+
+pub fn ensure_loaded_from_thread(
+    jvm: &Arc<jni::JavaVM>, target: &GlobalRef,
+) -> Result<(), String> {
+    load_current_engine_from_thread(jvm, target).map(|_| ())
+}
+
+/// Atomically pin the current engine for the caller. Already-running requests
+/// retain their own Arc when a later selection replaces the global engine.
+pub(crate) fn load_current_engine_from_thread(
+    jvm: &Arc<jni::JavaVM>, target: &GlobalRef,
+) -> Result<Arc<Mutex<Engine>>, String> {
+    let mut env = jvm.attach_current_thread().map_err(|err| err.to_string())?;
+    load_current_engine(&mut env, target.as_obj())
+}
+
+pub(crate) fn load_current_engine(
+    env: &mut JNIEnv, target: &JObject,
+) -> Result<Arc<Mutex<Engine>>, String> {
+    let result = select_engine(env, target);
+    match &result {
+        Ok((_, status)) => notify_status(env, target, status),
+        Err(error) => notify_status(env, target, &format!("Error: {error}")),
+    }
+    result.map(|(engine, _)| engine)
+}
+
+fn select_engine(
+    env: &mut JNIEnv, target: &JObject,
+) -> Result<(Arc<Mutex<Engine>>, &'static str), String> {
+    let files_dir = assets::files_dir(env, target).map_err(|err| err.to_string())?;
+    if let Some(engine) = admitted_engine(env, target, &files_dir)? {
+        return Ok(engine);
     }
 
     let (lock, cvar) = &*LOAD_STATE;
     let mut state = lock.lock().unwrap();
-
-    // Re-check under lock
-    if is_engine_loaded() {
-        notify("Ready");
-        return Ok(());
-    }
-
-    match &mut *state {
-        LoadState::Loading => {
-            // Another thread is loading — wait for it
-            notify("Waiting for model...");
-            while matches!(*state, LoadState::Loading) {
-                state = cvar.wait(state).unwrap();
-            }
-            drop(state);
-
-            if is_engine_loaded() {
-                notify("Ready");
-                Ok(())
-            } else {
-                let msg = "Model failed to load".to_string();
-                notify(&format!("Error: {}", msg));
-                Err(msg)
-            }
-        }
-        LoadState::Done => {
-            notify("Ready");
-            Ok(())
-        }
-        LoadState::Idle(previous) => {
-            let previous = previous.take();
-            *state = LoadState::Loading;
-            drop(state);
-
-            let result = if let Ok(mut env) = jvm.attach_current_thread() {
-                do_load(&mut env, target_ref.as_obj(), previous)
-            } else {
-                Err("Failed to attach JNI thread".to_string())
-            };
-
-            let mut state = lock.lock().unwrap();
-            match &result {
-                Ok(()) => *state = LoadState::Done,
-                Err(_) => *state = LoadState::Idle(None),
-            }
-            cvar.notify_all();
-            result
+    if matches!(*state, LoadState::Loading) {
+        drop(state);
+        notify_status(env, target, "Waiting for model...");
+        state = lock.lock().unwrap();
+        while matches!(*state, LoadState::Loading) {
+            state = cvar.wait(state).unwrap();
         }
     }
+    if let Some(engine) = admitted_engine(env, target, &files_dir)? {
+        return Ok(engine);
+    }
+    let previous = match &mut *state {
+        LoadState::Idle(previous) => previous.take(),
+        LoadState::Loading => unreachable!("waited for the current model load"),
+    };
+    *state = LoadState::Loading;
+    drop(state);
+
+    let result = do_load(env, target, &files_dir, previous);
+
+    let mut state = lock.lock().unwrap();
+    *state = LoadState::Idle(None);
+    cvar.notify_all();
+    drop(state);
+    result?;
+    admitted_engine(env, target, &files_dir)?
+        .ok_or_else(|| "Model selection changed before transcription started".into())
 }
 
 /// Weights are copied into memory, as before transcribe-cpp 0.4.1 made
@@ -1729,7 +1820,7 @@ impl TinyAsrLoadSnapshot {
         use crate::language_selection::{pack_filename_languages, parse_allowed, MAX_LOADED_PACKS};
 
         let invalid = || "Invalid TinyASR selection".to_string();
-        if record.len() > 1024 {
+        if record.len() as u64 > MAX_SELECTION_RECORD_BYTES {
             return Err(invalid());
         }
         let body = record.strip_suffix('\n').ok_or_else(invalid)?;
@@ -1832,7 +1923,7 @@ impl TinyAsrLoadSnapshot {
             inventory,
         ));
         let installed = publish_current_pack(revision, &inputs, candidate, gate, |engine| {
-            (engine.ready_status, install_engine(engine))
+            (engine.ready_status, install_engine(engine, revision))
         })?;
         // Dropping the previous engine may free large weights. Do it after the gate is released.
         Ok(installed.map(|(status, _previous)| status))
@@ -1935,98 +2026,122 @@ fn open_detector(
     Err("Language detector unavailable; download it again or choose one language".to_string())
 }
 
-/// Performs the model load: the selected imported GGUF if any (falling back
-/// to the bundled model on failure), otherwise the bundled model.
-fn do_load(
-    env: &mut JNIEnv,
-    context: &JObject,
-    mut previous: Option<SpeechModel>,
-) -> Result<(), String> {
-    let files_dir = assets::files_dir(env, context).map_err(|e| {
-        let msg = format!("Failed to resolve filesDir: {}", e);
-        notify_status(env, context, &format!("Error: {}", msg));
-        msg
-    })?;
-    // Absent/empty or "auto" = no hint (the model's automatic mode). A tag
-    // the model doesn't know is degraded per run — see Engine::run.
-    let language = read_config(&files_dir.join(MODEL_LANGUAGE_FILE))
-        .filter(|l| !l.eq_ignore_ascii_case("auto"));
-    let allowed_languages = read_config(&files_dir.join(MODEL_LANGUAGES_FILE))
-        .map(|list| crate::language_selection::parse_allowed(&list))
-        .unwrap_or_default();
-    let translate = files_dir.join(MODEL_TRANSLATE_FILE).exists();
-    let threads = read_config(&files_dir.join(MODEL_THREADS_FILE))
-        .and_then(|s| s.parse::<i32>().ok())
-        .filter(|&n| n > 0);
+const ACTIVE_TINY_ASR_SELECTION: &str = "tinyasr_active_selection";
+const MAX_SELECTION_RECORD_BYTES: u64 = 1024;
 
-    if let Some(name) = read_config(&files_dir.join(ACTIVE_MODEL_FILE)) {
-        let path = files_dir.join("models").join(&name);
-        notify_status(env, context, &format!("Loading model {}...", name));
-        match Engine::load(
-            &path,
-            language.clone(),
-            &allowed_languages,
-            translate,
-            threads,
-            files_dir.clone(),
-            previous.take(),
-        ) {
-            Ok(engine) => {
-                let status = engine.ready_status;
-                drop(install_engine(engine));
-                notify_status(env, context, status);
-                return Ok(());
+struct LoadConfiguration {
+    active: Option<String>,
+    hint: Option<String>,
+    languages: Vec<String>,
+    translate: bool,
+    threads: Option<i32>,
+    exact: Option<TinyAsrLoadSnapshot>,
+}
+
+impl LoadConfiguration {
+    fn capture(files_dir: &Path, revision: u64) -> Result<Self, String> {
+        use std::io::Read;
+        let active = read_config(&files_dir.join(ACTIVE_MODEL_FILE));
+        let languages = read_config(&files_dir.join(MODEL_LANGUAGES_FILE))
+            .map(|list| crate::language_selection::parse_allowed(&list))
+            .unwrap_or_default();
+        let exact = match std::fs::File::open(files_dir.join(ACTIVE_TINY_ASR_SELECTION)) {
+            Ok(file) => {
+                let mut record = String::new();
+                file.take(MAX_SELECTION_RECORD_BYTES + 1).read_to_string(&mut record)
+                    .map_err(|_| "Cannot read TinyASR selection".to_string())?;
+                TinyAsrLoadSnapshot::capture(
+                    &record, revision, active.as_deref().unwrap_or(""), &languages, files_dir,
+                )?
             }
-            Err(e) => {
-                log::error!("Imported model {} failed to load: {}", path.display(), e);
-                if allowed_languages.len() >= 2 || e == CANARY_FLASH_LANGUAGE_REQUIRED
-                    || crate::tiny_asr::is_pack(&path)
-                {
-                    notify_status(env, context, &format!("Error: {}", e));
-                    return Err(e);
-                }
-                notify_status(
-                    env,
-                    context,
-                    &format!("Error loading {}: {} — using built-in model", name, e),
-                );
-                // fall through to the bundled model
-            }
-        }
-    }
-
-    notify_status(env, context, "Checking assets...");
-
-    let path = assets::extract_builtin_model(env, context).map_err(|e| {
-        // A compact first install intentionally has no bundled GGUF. Show the
-        // user what to do, not an internal asset-loader error in the keyboard.
-        let msg = if e.to_string() == assets::MISSING_BUNDLED_MODEL_ERROR {
-            "No speech model installed. Open the app to download one.".to_string()
-        } else {
-            format!("Asset error: {}", e)
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(_) => return Err("Cannot read TinyASR selection".to_string()),
         };
-        notify_status(env, context, &format!("Error: {}", msg));
-        msg
-    })?;
 
-    notify_status(env, context, "Loading model...");
+        Ok(Self {
+            active,
+            hint: read_config(&files_dir.join(MODEL_LANGUAGE_FILE))
+                .filter(|hint| !hint.eq_ignore_ascii_case("auto")),
+            languages,
+            translate: files_dir.join(MODEL_TRANSLATE_FILE).exists(),
+            threads: read_config(&files_dir.join(MODEL_THREADS_FILE))
+                .and_then(|value| value.parse::<i32>().ok())
+                .filter(|&threads| threads > 0),
+            exact,
+        })
+    }
 
-    match Engine::load(&path, language, &allowed_languages, translate, threads, files_dir, previous) {
-        Ok(engine) => {
-            let status = engine.ready_status;
-            drop(install_engine(engine));
-            notify_status(env, context, status);
-            Ok(())
+    fn load_legacy(
+        &self, env: &mut JNIEnv, target: &JObject, files_dir: &Path,
+        mut previous: Option<SpeechModel>,
+    ) -> Result<Engine, String> {
+        if let Some(name) = &self.active {
+            let path = files_dir.join("models").join(name);
+            notify_status(env, target, &format!("Loading model {name}..."));
+            match Engine::load(
+                &path, self.hint.clone(), &self.languages, self.translate, self.threads,
+                files_dir.to_path_buf(), previous.take(),
+            ) {
+                Ok(engine) => return Ok(engine),
+                Err(error) => {
+                    log::error!("Imported model {} failed to load: {}", path.display(), error);
+                    if self.languages.len() >= 2 || error == CANARY_FLASH_LANGUAGE_REQUIRED
+                        || crate::tiny_asr::is_pack(&path)
+                    {
+                        return Err(error);
+                    }
+                    notify_status(env, target, &format!(
+                        "Error loading {name}: {error} — using built-in model"
+                    ));
+                }
+            }
         }
-        Err(e) => {
-            // Load failed — likely corrupt/incomplete extraction. Invalidate
-            // it so the next attempt re-extracts from the APK.
-            assets::invalidate_builtin_model(&path);
-            let msg = format!("Model error: {}", e);
-            notify_status(env, context, &format!("Error: {}", msg));
-            Err(msg)
+
+        notify_status(env, target, "Checking assets...");
+        let path = assets::extract_builtin_model(env, target).map_err(|error| {
+            if error.to_string() == assets::MISSING_BUNDLED_MODEL_ERROR {
+                "No speech model installed. Open the app to download one.".to_string()
+            } else {
+                format!("Asset error: {error}")
+            }
+        })?;
+        notify_status(env, target, "Loading model...");
+        match Engine::load(
+            &path, self.hint.clone(), &self.languages, self.translate, self.threads,
+            files_dir.to_path_buf(), previous,
+        ) {
+            Ok(engine) => Ok(engine),
+            Err(error) => {
+                assets::invalidate_builtin_model(&path);
+                Err(format!("Model error: {error}"))
+            }
         }
     }
+}
+
+fn do_load(
+    env: &mut JNIEnv, target: &JObject, files_dir: &Path, mut previous: Option<SpeechModel>,
+) -> Result<(), String> {
+    for _ in 0..3 {
+        let (revision, mut configuration) = with_selection_gate(env, target, files_dir, |revision| {
+            Ok((revision, LoadConfiguration::capture(files_dir, revision)?))
+        })?;
+        let accepted = if let Some(snapshot) = configuration.exact.take() {
+            notify_status(env, target, "Loading TinyASR packs...");
+            let mut gate = AndroidSelectionGate { env, target, files_dir };
+            snapshot.load_and_publish(configuration.translate, configuration.threads, &mut gate)?.is_some()
+        } else {
+            let candidate = configuration.load_legacy(env, target, files_dir, previous.take());
+            let mut gate = AndroidSelectionGate { env, target, files_dir };
+            publish_current_pack(revision, &[], candidate, &mut gate, |engine| {
+                install_engine(engine, revision)
+            })?.is_some()
+        };
+        if accepted {
+            return Ok(());
+        }
+    }
+    Err("Model selection changed during loading; try again".into())
 }
 
 fn resolve_translation(
@@ -2273,6 +2388,17 @@ mod tests {
             let engine = installed.lock().unwrap();
             assert_eq!(engine.pack_routes, [("en".to_string(), 0), ("de".to_string(), 1)]);
             assert_eq!(engine.detector.as_ref().unwrap().allowed, languages);
+            assert!(super::current_engine(4).is_none());
+            assert!(std::sync::Arc::ptr_eq(&installed, &super::current_engine(3).unwrap().0));
+            let identity = engine.speech_model.source.identity.as_ref().unwrap().request_key();
+            let mut request = super::RecognitionRequest {
+                language: Some("de".into()),
+                model_identity: Some(format!("2|{identity}")),
+                ..Default::default()
+            };
+            assert!(engine.begin_request_transcription(&request).is_err());
+            request.model_identity = Some(format!("3|{identity}"));
+            assert!(engine.begin_request_transcription(&request).is_ok());
         }
         files.put("models/fr-de.tzf.gz", b"damaged");
         assert!(capture().load_and_publish(false, Some(2), &mut gate).is_err());

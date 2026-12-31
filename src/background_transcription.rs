@@ -522,10 +522,7 @@ fn prepare_job(
     target: &GlobalRef,
     request: &engine::RecognitionRequest,
 ) -> Result<PreparedJob, String> {
-    if engine::get_engine().is_none() {
-        engine::ensure_loaded_from_thread(jvm, target)?;
-    }
-    let eng = engine::get_engine().ok_or_else(|| "model not loaded".to_string())?;
+    let eng = engine::load_current_engine_from_thread(jvm, target)?;
     let job = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         eng.lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())

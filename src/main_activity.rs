@@ -80,20 +80,10 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_MainActivity_benchmarkN
         };
         let audio_secs = buffer.len() as f32 / 16_000.0;
 
-        if let Err(e) = engine::ensure_loaded_from_thread(&vm, &activity_ref) {
-            deliver_benchmark_result(&mut env, &activity_ref.as_obj(), audio_secs, 0.0, &e);
-            return;
-        }
-        let engine_arc = match engine::get_engine() {
-            Some(e) => e,
-            None => {
-                deliver_benchmark_result(
-                    &mut env,
-                    &activity_ref.as_obj(),
-                    audio_secs,
-                    0.0,
-                    "model not loaded",
-                );
+        let engine_arc = match engine::load_current_engine(&mut env, activity_ref.as_obj()) {
+            Ok(engine) => engine,
+            Err(error) => {
+                deliver_benchmark_result(&mut env, activity_ref.as_obj(), audio_secs, 0.0, &error);
                 return;
             }
         };
@@ -142,8 +132,7 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_MainActivity_verifyPrep
             let mut audio = vec![0.0; len];
             env.get_float_array_region(&samples, 0, &mut audio)
                 .map_err(|_| "array")?;
-            engine::ensure_loaded(&mut env, &activity)?;
-            let eng = engine::get_engine().ok_or("model")?;
+            let eng = engine::load_current_engine(&mut env, &activity)?;
             let mut guard = eng.lock().unwrap_or_else(|p| p.into_inner());
             let limit = guard
                 .background_window_limit()

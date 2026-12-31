@@ -254,7 +254,7 @@ fn start_recording_impl(
     stop_recording_preview(state);
     state.audio_buffer.lock().unwrap().reset();
     let preview_model = (state.owner == OWNER_IME && preview_id > 0)
-        .then(engine::keyboard_preview_model)
+        .then(|| engine::keyboard_preview_model(&mut env, state.target_ref.as_obj()))
         .flatten();
     let preview = preview_model.as_ref()
         .map(|_| Arc::new(crate::ime_preview::Preview::default()));

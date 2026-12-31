@@ -165,6 +165,7 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_LiveSubtitleService_ini
         // Whether the previously processed final was dropped for lag — used
         // to emit a single "…" gap marker per run of dropped finals.
         let mut gap_pending = false;
+        let mut pinned_model = None;
 
         let deliver = |env: &mut jni::JNIEnv, text: &str, is_final: bool| {
             if let Ok(jtxt) = env.new_string(text) {
@@ -227,10 +228,15 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_LiveSubtitleService_ini
                     );
                     gap_pending = true;
                 }
-            } else if let Some(engine_arc) = engine::get_engine() {
+            } else if let Some(engine_arc) = {
+                if pinned_model.is_none() {
+                    pinned_model = engine::pin_current_engine(&mut env, service_obj).ok();
+                }
+                pinned_model.as_ref()
+            } {
                 let audio_secs = job.samples.len() as f64 / SAMPLE_RATE as f64;
                 let started = std::time::Instant::now();
-                let res = engine::transcribe_shared(&engine_arc, job.samples);
+                let res = engine::transcribe_shared(engine_arc, job.samples);
                 let elapsed = started.elapsed().as_secs_f64();
                 log::info!(
                     "Subtitle {} job: {:.1}s audio in {:.2}s (lag {:.1}s)",

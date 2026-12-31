@@ -19,6 +19,7 @@ import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import android.util.Log;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -146,14 +147,22 @@ public class VoiceRecognitionService extends RecognitionService {
     }
 
     private RecognitionModelReadiness modelReadiness(Intent intent, boolean requireLanguage) {
+        return modelReadiness(intent, requireLanguage, inProgressModel());
+    }
+
+    private static ModelDescriptor inProgressModel() {
+        ModelDownloadLifecycle.Snapshot download = ModelDownloadService.OWNER.snapshot();
+        return download.state == ModelDownloadLifecycle.State.RUNNING
+                ? ModelCatalog.findById(download.modelId) : null;
+    }
+
+    private RecognitionModelReadiness modelReadiness(
+            Intent intent, boolean requireLanguage, ModelDescriptor transfer) {
         String requested = null;
         if (intent.hasExtra(RecognizerIntent.EXTRA_LANGUAGE)) {
             requested = intent.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE);
             if (requested == null) requested = "";
         }
-        ModelDownloadLifecycle.Snapshot download = ModelDownloadService.OWNER.snapshot();
-        ModelDescriptor transfer = download.state == ModelDownloadLifecycle.State.RUNNING
-                ? ModelCatalog.findById(download.modelId) : null;
         return RecognitionModelReadiness.evaluateRequest(getFilesDir(), BuildConfig.HAS_BUNDLED_MODEL,
                 transfer, requested, requireLanguage);
     }
@@ -172,15 +181,16 @@ public class VoiceRecognitionService extends RecognitionService {
 
     private String pinModel(Intent intent, RecognitionModelReadiness admitted) {
         String path = admitted.modelFile.getPath();
-        try {
+        ModelDescriptor transfer = inProgressModel();
+        try (NativeSelectionBridge.Guard selection = NativeSelectionBridge.enter(getFilesDir())) {
             String identity = snapshotModelIdentity(path);
             if (identity == null) return null;
             // Bind the file identity to verified readiness before handing it to a deferred job.
-            RecognitionModelReadiness checked = modelReadiness(intent, true);
+            RecognitionModelReadiness checked = modelReadiness(intent, true, transfer);
             return admitted.modelFile.equals(checked.modelFile)
                     && admitted.languageTag.equals(checked.languageTag)
-                    && identity.equals(snapshotModelIdentity(path)) ? identity : null;
-        } catch (UnsatisfiedLinkError unavailable) {
+                    ? selection.revision + "|" + identity : null;
+        } catch (IOException | UnsatisfiedLinkError unavailable) {
             return null;
         }
     }

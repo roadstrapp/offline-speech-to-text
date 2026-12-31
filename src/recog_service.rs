@@ -1075,10 +1075,7 @@ fn caller_timing_values(first_data_ms: u64, input_end_ms: u64, timing: &CallerTi
 fn run_caller_decode(job: &Arc<CallerJob>, timing: &mut CallerTiming) -> CallerDecode {
     let warmup_started = Instant::now();
     let warm = (|| {
-        if engine::get_engine().is_none() {
-            engine::ensure_loaded_from_thread(&job.jvm, &job.target)?;
-        }
-        let eng = engine::get_engine().ok_or_else(|| "model not loaded".to_string())?;
+        let eng = engine::load_current_engine_from_thread(&job.jvm, &job.target)?;
         let setup = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let guard = eng.lock().unwrap_or_else(|p| p.into_inner());
             let model_basename = if job.trace_transcript {

@@ -126,12 +126,12 @@ fn handles(handle: jlong) -> Option<Handles> {
         .get(&handle)
         .map(|s| (s.session.clone(), s.cancelled.clone(), s.target.clone(), s.partials))
 }
-fn ensure_job(s: &mut FileSession) -> Result<usize, String> {
+fn ensure_job(s: &mut FileSession, env: &mut JNIEnv, target: &JObject) -> Result<usize, String> {
     if s.failed || s.finished {
         return Err("file transcription stopped".into());
     }
     if s.engine.is_none() {
-        let engine = engine::get_engine().ok_or("model not ready")?;
+        let engine = engine::pin_current_engine(env, target)?;
         let locked = engine.lock().map_err(|_| "model unavailable")?;
         s.job = Some(locked.begin_request_transcription(&s.request)?);
         drop(locked);
@@ -181,7 +181,7 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_FileTranscription_nativ
     }
     let mut s = session.lock().unwrap_or_else(|p| p.into_inner());
     let result = (|| -> Result<(), String> {
-        let limit = ensure_job(&mut s)?;
+        let limit = ensure_job(&mut s, &mut env, target.as_obj())?;
         s.buffer.push(&chunk);
         while let Some(audio) = s.buffer.take_ready(limit) {
             if cancelled.load(Ordering::SeqCst) {
@@ -225,7 +225,7 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_FileTranscription_nativ
         return;
     }
     let result = (|| -> Result<String, String> {
-        ensure_job(&mut s)?;
+        ensure_job(&mut s, &mut env, target.as_obj())?;
         let tail = s.buffer.finish();
         if !tail.is_empty() {
             piece(&mut s, &tail, false)?;
