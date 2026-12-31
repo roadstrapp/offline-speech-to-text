@@ -353,7 +353,10 @@ public final class ModelDownloadBoundaryTest {
     }
 
     private static void durableBatchPublishesTheExactOrderedPlan() throws Exception {
-        BatchFixture fixture = new BatchFixture();
+        Path dataDir = new BatchFixture().files;
+        Path alias = Files.createTempDirectory("ostt-app-data-root").resolve("app-files");
+        Files.createSymbolicLink(alias, dataDir);
+        BatchFixture fixture = new BatchFixture(alias);
         ScriptedConnections network = new ScriptedConnections()
                 .add(200, APPROVED, headers()).add(200, APPROVED, headers());
         TinyAsrBatch batch = fixture.publicationCoordinator(network);

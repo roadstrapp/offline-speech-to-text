@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -60,10 +61,10 @@ final class TinyAsrPublication {
                 Entry entry = new Entry(model.id, model.fileName, model.auxiliary, !asset.installed, null);
                 File expected = asset.installed ? destination(filesDir, entry) : staged(filesDir, prepared.stage, entry);
                 if (!expected.equals(asset.file.getAbsoluteFile())) throw invalid();
-                BasicFileAttributes identity = identity(expected);
+                BasicFileAttributes identity = identity(filesDir, expected);
                 ModelInstaller.verifyStaged(expected, model, stopped);
                 sync(expected);
-                checkIdentity(expected, identity);
+                checkIdentity(filesDir, expected, identity);
                 File parent = expected.getParentFile();
                 directories.add(parent);
                 if (!asset.installed) {
@@ -164,7 +165,7 @@ final class TinyAsrPublication {
                 boolean hasStage = exists(stage);
                 boolean hasModel = exists(model);
                 if (hasStage == hasModel) throw invalid();
-                identity(hasModel ? model : stage);
+                identity(filesDir, hasModel ? model : stage);
                 if (hasModel) move(model, stage);
             }
             restore(VerifiedModelProvenance.marker(filesDir, entry.name), entry.receipt);
@@ -186,14 +187,14 @@ final class TinyAsrPublication {
             String name = descriptor.fileName;
             if (!names.add(name)) throw invalid();
             File receipt = VerifiedModelProvenance.marker(filesDir, name);
-            requireDirectory(receipt.getParentFile());
+            requireDirectory(filesDir, receipt.getParentFile());
             Entry entry = new Entry(descriptor.id, name, descriptor.auxiliary, !asset.installed, readSmall(receipt));
-            checkIdentity(asset.file, check.identity);
+            checkIdentity(filesDir, asset.file, check.identity);
             File model = destination(filesDir, entry);
             if (entry.promote && exists(model)) {
                 throw new IOException("A different TinyASR file already uses this name. Choose the languages again.");
             }
-            requireDirectory(model.getParentFile());
+            requireDirectory(filesDir, model.getParentFile());
             entries.add(entry);
         }
         byte[][] markers = new byte[MARKERS.length][];
@@ -254,23 +255,31 @@ final class TinyAsrPublication {
         }
     }
 
-    private static BasicFileAttributes identity(File file) throws IOException {
+    private static BasicFileAttributes identity(File filesDir, File file) throws IOException {
+        requirePathInside(filesDir, file);
         BasicFileAttributes identity = attributes(file);
-        if (identity == null || !identity.isRegularFile() || identity.fileKey() == null
-                || !file.getAbsoluteFile().equals(file.getCanonicalFile())) throw invalid();
+        if (identity == null || !identity.isRegularFile() || identity.fileKey() == null) throw invalid();
         return identity;
     }
 
-    private static void checkIdentity(File file, BasicFileAttributes prior) throws IOException {
-        BasicFileAttributes now = identity(file);
+    private static void checkIdentity(File filesDir, File file, BasicFileAttributes prior) throws IOException {
+        BasicFileAttributes now = identity(filesDir, file);
         if (!prior.fileKey().equals(now.fileKey()) || prior.size() != now.size()
                 || !prior.lastModifiedTime().equals(now.lastModifiedTime())) throw invalid();
     }
 
-    private static void requireDirectory(File directory) throws IOException {
+    private static void requireDirectory(File filesDir, File directory) throws IOException {
+        requirePathInside(filesDir, directory);
         Files.createDirectories(directory.toPath());
-        if (!Files.isDirectory(directory.toPath(), LinkOption.NOFOLLOW_LINKS)
-                || !directory.getAbsoluteFile().equals(directory.getCanonicalFile())) throw invalid();
+        if (!Files.isDirectory(directory.toPath(), LinkOption.NOFOLLOW_LINKS)) throw invalid();
+    }
+
+    private static void requirePathInside(File filesDir, File file) throws IOException {
+        // Android can provide a files directory whose system-managed ancestors are aliases.
+        Path root = filesDir.getAbsoluteFile().toPath();
+        Path path = file.getAbsoluteFile().toPath();
+        if (!path.startsWith(root) || !new File(filesDir.getCanonicalFile(), root.relativize(path).toString())
+                .equals(file.getCanonicalFile())) throw invalid();
     }
 
     private static File destination(File filesDir, Entry entry) {
