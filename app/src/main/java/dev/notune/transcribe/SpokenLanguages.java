@@ -69,8 +69,12 @@ final class SpokenLanguages {
         return codes.size() >= 2;
     }
 
-    static boolean detectorInstalled(File filesDir) {
-        return isVerifiedDetector(filesDir, ModelCatalog.tinyLanguageId())
+    /**
+     * Whether a detector that {@code activeModel} can use is installed. The compact one serves only
+     * language packs: it is weaker on short speech and doesn't know every language of other models.
+     */
+    static boolean detectorInstalled(File filesDir, ModelDescriptor activeModel) {
+        return isVerifiedDetector(filesDir, detectorFor(activeModel))
                 || isVerifiedDetector(filesDir, ModelCatalog.languageId());
     }
 
@@ -79,12 +83,6 @@ final class SpokenLanguages {
         return activeModel != null && ModelGuidance.isLanguagePack(activeModel)
                 ? ModelCatalog.tinyLanguageId()
                 : ModelCatalog.languageId();
-    }
-
-    static boolean isDetector(ModelDescriptor descriptor) {
-        return descriptor != null
-                && (descriptor == ModelCatalog.languageId()
-                    || descriptor == ModelCatalog.tinyLanguageId());
     }
 
     private static boolean isVerifiedDetector(File filesDir, ModelDescriptor detector) {

@@ -126,6 +126,27 @@ public final class RecognitionModelReadinessTest {
         check(multi, null, null, READY);
         check(multi, null, "de-DE", READY);
         check(multi, null, "ja", UNSUPPORTED);
+
+        // The compact detector serves only packs. Whisper also writes languages it doesn't know.
+        ModelDescriptor whisper = ModelCatalog.findByFileName("whisper-small-Q4_K_M.gguf");
+        assert SpokenLanguages.detectorInstalled(multi, plCsSk);
+        assert !SpokenLanguages.detectorInstalled(multi, whisper);
+        select(multi, whisper, true);
+        check(multi, null, null, SETUP_REQUIRED);
+        check(multi, ModelCatalog.tinyLanguageId(), null, SETUP_REQUIRED);
+        check(multi, ModelCatalog.languageId(), null, PENDING);
+        installAux(multi, ModelCatalog.languageId());
+        check(multi, null, null, READY);
+
+        // Without its companion packs, the active pack still writes its own language.
+        select(multi, plCsSk, true);
+        for (ModelDescriptor removed : new ModelDescriptor[] {enEsItPt, frDe}) {
+            assert new File(new File(multi, "models"), removed.fileName).delete();
+        }
+        assert Arrays.asList("sk").equals(
+                ModelGuidance.installedPackLanguages(multi, plCsSk, Arrays.asList("sk", "en", "de"), ""));
+        check(multi, null, null, READY);
+        check(multi, null, "de", UNSUPPORTED);
     }
 
     private static File installPack(File root, ModelDescriptor model, boolean verified) throws Exception {

@@ -91,8 +91,8 @@ final class RecognitionModelReadiness {
             int languages = ModelGuidance.installedPackLanguages(
                     filesDir, model, spoken, SpokenLanguages.fixedHint(filesDir)).size();
             if (languages == 0) return result(State.SETUP_REQUIRED, tag);
-            if (languages > 1 && !SpokenLanguages.detectorInstalled(filesDir)) {
-                return withoutDetector(filesDir, tag, transfer);
+            if (languages > 1 && !SpokenLanguages.detectorInstalled(filesDir, model)) {
+                return withoutDetector(filesDir, model, tag, transfer);
             }
         } else if (SpokenLanguages.needsDetector(spoken)) {
             if (ModelGuidance.isEnglishOnly(model)) {
@@ -103,8 +103,8 @@ final class RecognitionModelReadiness {
                 for (String code : spoken) {
                     if (!model.supportsLanguage(code)) return result(State.SETUP_REQUIRED, tag);
                 }
-                if (!SpokenLanguages.detectorInstalled(filesDir)) {
-                    return withoutDetector(filesDir, tag, transfer);
+                if (!SpokenLanguages.detectorInstalled(filesDir, model)) {
+                    return withoutDetector(filesDir, model, tag, transfer);
                 }
             }
         } else if (ModelCatalog.CANARY_FLASH_FILE.equals(model.fileName)
@@ -115,15 +115,16 @@ final class RecognitionModelReadiness {
     }
 
     private static RecognitionModelReadiness withoutDetector(
-            File filesDir, String tag, ModelDescriptor transfer) {
+            File filesDir, ModelDescriptor model, String tag, ModelDescriptor transfer) {
         File auxDir = new File(filesDir, ModelInstaller.AUXILIARY_DIRECTORY);
         File ggufDetector = new File(auxDir, ModelCatalog.languageId().fileName);
         File tinyDetector = new File(auxDir, ModelCatalog.tinyLanguageId().fileName);
         // The native loader can still use an older detector without a receipt.
-        if (hasGgufHeader(ggufDetector) || hasGzipHeader(tinyDetector)) {
+        if (hasGgufHeader(ggufDetector)
+                || (ModelGuidance.isLanguagePack(model) && hasGzipHeader(tinyDetector))) {
             return result(State.UNKNOWN, tag);
         }
-        return result(SpokenLanguages.isDetector(transfer)
+        return result(transfer == ModelCatalog.languageId() || transfer == SpokenLanguages.detectorFor(model)
                 ? State.PENDING : State.SETUP_REQUIRED, tag);
     }
 

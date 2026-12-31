@@ -759,6 +759,7 @@ impl Engine {
             supports_vocabulary: true,
             is_granite_llm: false,
             writes_control_markers: false,
+            checks_terms_in_decoder: false,
             acoustic: Default::default(),
             punctuates_keyword_runs_separately: false,
             custom_terms_path: files_dir.join(crate::custom_terms::FILE_NAME),
@@ -1636,26 +1637,22 @@ fn discover_companion_packs(files_dir: &Path, active_path: &Path) -> Vec<(PathBu
 
 /// A multi-language choice requires a usable detector; failure must not silently enable
 /// unrestricted recognition. TinyASR packs prefer the compact `tinylid.bin.gz` detector and
-/// fall back to the GGUF detector when already installed; GGUF models do the reverse.
+/// fall back to the GGUF detector when already installed. Other models use only the GGUF one,
+/// as `SpokenLanguages.detectorInstalled` tells the user.
 fn open_detector(
     files_dir: &Path,
     languages: &[String],
     threads: i32,
-    prefer_tiny_lid: bool,
+    language_pack: bool,
 ) -> Result<Option<LanguageDetector>, String> {
     if languages.len() < 2 {
         return Ok(None);
     }
     let tiny_path = files_dir.join(TINY_LID_MODEL_PATH);
     let gguf_path = files_dir.join(LANGUAGE_ID_MODEL_PATH);
-    let candidates: [(bool, &Path); 2] = if prefer_tiny_lid {
-        [(true, &tiny_path), (false, &gguf_path)]
-    } else {
-        [(false, &gguf_path), (true, &tiny_path)]
-    };
     let mut any_present = false;
-    for (is_tiny, path) in candidates {
-        if !path.is_file() {
+    for (is_tiny, path) in [(true, &tiny_path), (false, &gguf_path)] {
+        if (is_tiny && !language_pack) || !path.is_file() {
             continue;
         }
         any_present = true;

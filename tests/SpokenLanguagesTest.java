@@ -57,15 +57,13 @@ public final class SpokenLanguagesTest {
         assert detector.auxiliary && detector.isVerifiedDownload();
         assert !ModelCatalog.verifiedDefault().auxiliary;
         assert ModelCatalog.findByFileName(detector.fileName) == null;
-        assert !SpokenLanguages.detectorInstalled(dir);
+        assert !SpokenLanguages.detectorInstalled(dir, null);
 
         ModelDescriptor tinyDetector = ModelCatalog.tinyLanguageId();
         assert tinyDetector.auxiliary && tinyDetector.isVerifiedDownload();
         assert ModelCatalog.findByFileName(tinyDetector.fileName) == null;
         assert SpokenLanguages.detectorFor(ModelCatalog.findByFileName("pl-cs-sk.tzf.gz")) == tinyDetector;
         assert SpokenLanguages.detectorFor(ModelCatalog.findByFileName("canary-1b-v2-Q4_K_M.gguf")) == detector;
-        assert SpokenLanguages.isDetector(detector) && SpokenLanguages.isDetector(tinyDetector);
-        assert !SpokenLanguages.isDetector(ModelCatalog.verifiedDefault());
 
         // Installing it lands in aux-models, leaves the active model alone and verifies size.
         File staged = new File(dir, "staged");
@@ -73,7 +71,7 @@ public final class SpokenLanguagesTest {
         File aux = new File(new File(dir, ModelInstaller.AUXILIARY_DIRECTORY), detector.fileName);
         aux.getParentFile().mkdirs();
         Files.move(staged.toPath(), aux.toPath());
-        assert !SpokenLanguages.detectorInstalled(dir) : "size-only file must not be trusted";
+        assert !SpokenLanguages.detectorInstalled(dir, null) : "size-only file must not be trusted";
         assert !new File(dir, "active_model").exists();
         byte[] payload = "synthetic auxiliary model".getBytes(java.nio.charset.StandardCharsets.UTF_8);
         StringBuilder hash = new StringBuilder();

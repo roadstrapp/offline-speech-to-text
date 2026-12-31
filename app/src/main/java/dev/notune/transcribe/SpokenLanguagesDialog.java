@@ -81,7 +81,7 @@ final class SpokenLanguagesDialog {
                         .setPositiveButton(android.R.string.ok, null).show();
             }
         };
-        if (SpokenLanguages.needsDetector(chosen) && !SpokenLanguages.detectorInstalled(filesDir)) {
+        if (SpokenLanguages.needsDetector(chosen) && !SpokenLanguages.detectorInstalled(filesDir, activeModel)) {
             offerDetector(activity, filesDir, SpokenLanguages.detectorFor(activeModel), persist);
         } else {
             persist.run();

@@ -315,7 +315,7 @@ final class ModelQualificationDeviceTest {
             throw new AssertionError("detector download timed out");
         }
         check(failure[0] == null, "detector download failed: " + failure[0]);
-        check(SpokenLanguages.detectorInstalled(directory), "auxiliary download missing provenance");
+        check(SpokenLanguages.detectorInstalled(directory, ModelCatalog.findByFileName(name)), "auxiliary download missing provenance");
         check(new String(Files.readAllBytes(new File(directory, "active_model").toPath()), StandardCharsets.UTF_8).trim().equals(name), "auxiliary model changed selection");
     }
 

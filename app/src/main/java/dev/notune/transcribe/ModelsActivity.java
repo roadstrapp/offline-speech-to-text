@@ -1490,6 +1490,8 @@ public class ModelsActivity extends AppCompatActivity {
                     if (fileName.equals(readConfig("active_model"))) {
                         selectModel(null);
                     } else {
+                        // The engine may have this pack loaded beside the active one.
+                        if (fileName.endsWith(ModelInstaller.PACK_EXTENSION)) reloadModel(ModelsActivity.this);
                         if (page == PAGE_IMPORTED || page == PAGE_DETAIL) handleBackNavigation();
                         refreshList();
                     }
