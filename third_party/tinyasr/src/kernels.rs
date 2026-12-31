@@ -1616,6 +1616,64 @@ impl Quant {
         Quant { n, k, group, int4, lay, w, s }
     }
 
+    /// Pack codes directly from the model's rows. Int4 codes are offset by 8 and
+    /// stored two per byte in low-nibble-first order. Int8 codes are signed bytes.
+    pub(crate) fn from_rows(n: usize, k: usize, group: usize, int4: bool, raw: &[u8], scale: impl Fn(usize, usize) -> f32) -> Quant {
+        let lay = if path() == Path::Dot { Lay::Dot4 } else { Lay::Pair };
+        Quant::rows_with_layout(n, k, group, int4, lay, raw, scale)
+    }
+
+    fn rows_with_layout(n: usize, k: usize, group: usize, int4: bool, lay: Lay, raw: &[u8], scale: impl Fn(usize, usize) -> f32) -> Quant {
+        // Interleave equal-size byte groups from the rows in each panel.
+        #[inline(always)]
+        fn pack<const BYTES: usize>(raw: &[u8], w: &mut [u8], row: usize, width: usize, transform: impl Fn([u8; BYTES]) -> [u8; BYTES]) {
+            let panel_bytes = width * row;
+            for (rows, panel) in raw.chunks(panel_bytes).zip(w.chunks_exact_mut(panel_bytes)) {
+                for (output, row_codes) in rows.chunks_exact(row).enumerate() {
+                    for (codes, block) in row_codes.as_chunks::<BYTES>().0.iter().zip(panel.chunks_exact_mut(width * BYTES)) {
+                        block[output * BYTES..(output + 1) * BYTES].copy_from_slice(&transform(*codes));
+                    }
+                }
+            }
+        }
+        assert!(n > 0 && group > 0 && group % 16 == 0 && k % group == 0);
+        let wd = lay.width();
+        let row = if int4 { k / 2 } else { k };
+        let (groups, panels) = (k / group, n.div_ceil(wd));
+        let raw = &raw[..n * row];
+        let mut w = vec![0u8; panels * row * wd];
+        match (lay, int4) {
+            (Lay::Pair, false) => pack::<8>(raw, &mut w, row, wd, |u| u),
+            (Lay::Dot4, false) => pack::<4>(raw, &mut w, row, wd, |u| u),
+            // Flip the sign bit to undo the file format's offset of 8, then
+            // put the first half of the codes in low nibbles and the rest in high nibbles.
+            (Lay::Pair, true) => pack::<8>(raw, &mut w, row, wd, |u| {
+                let x = u64::from_le_bytes(u) ^ 0x8888_8888_8888_8888;
+                let spread = |v: u64| {
+                    let v = (v | v << 16) & 0x0000_ffff_0000_ffff;
+                    let v = (v | v << 8) & 0x00ff_00ff_00ff_00ff;
+                    (v | v << 4) & 0x0f0f_0f0f_0f0f_0f0f
+                };
+                (spread(x & 0xffff_ffff) | spread(x >> 32) << 4).to_le_bytes()
+            }),
+            (Lay::Dot4, true) => pack::<4>(raw, &mut w, row, wd, |u| {
+                let x = u32::from_le_bytes(u) ^ 0x8888_8888;
+                let spread = |v: u32| {
+                    let v = (v | v << 8) & 0x00ff_00ff;
+                    (v | v << 4) & 0x0f0f_0f0f
+                };
+                (spread(x & 0xffff) | spread(x >> 16) << 4).to_le_bytes()
+            }),
+        }
+        let mut s = crate::pool::zeros(panels * groups * wd);
+        for j in 0..n {
+            for c in 0..groups {
+                s[(j / wd * groups + c) * wd + j % wd] = scale(j, c) / if int4 { 16.0 } else { 1.0 };
+            }
+        }
+        Quant { n, k, group, int4, lay, w, s }
+    }
+
     fn panel_bytes(&self) -> usize {
         self.k * self.lay.width() / if self.int4 { 2 } else { 1 }
     }
@@ -5417,6 +5475,30 @@ mod tests {
     fn rnd(seed: &mut u64) -> f32 {
         *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         ((*seed >> 33) as f32 / (1u64 << 31) as f32) * 2.0 - 1.0
+    }
+
+    /// OSTT: codes copied in blocks from the file's rows land in the same places as codes placed one by one.
+    #[test]
+    fn stored_rows_pack_like_single_codes() {
+        for &(n, k, g, int4) in &[(1, 64, 64, true), (19, 128, 64, true), (40, 16, 16, true), (13, 48, 48, false), (24, 96, 32, false), (8, 16, 16, false), (21, 1152, 1152, true)] {
+            let mut x = 7u32;
+            let raw: Vec<u8> = (0..n * k / if int4 { 2 } else { 1 })
+                .map(|_| {
+                    x = x.wrapping_mul(1664525).wrapping_add(1013904223);
+                    (x >> 24) as u8
+                })
+                .collect();
+            let code = |j: usize, p: usize| {
+                let i = j * k + p;
+                if int4 { (if i % 2 == 0 { raw[i / 2] & 15 } else { raw[i / 2] >> 4 }) as i8 - 8 } else { raw[i] as i8 }
+            };
+            let scale = |j: usize, c: usize| (j * 100 + c) as f32 + 0.5;
+            for lay in [Lay::Pair, Lay::Dot4] {
+                let want = Quant::with_layout(n, k, g, int4, lay, code, scale);
+                let got = Quant::rows_with_layout(n, k, g, int4, lay, &raw, scale);
+                assert!(got.w == want.w && got.s == want.s, "{n}x{k} group {g} int4 {int4} {lay:?}");
+            }
+        }
     }
 
     /// Every integer kernel this CPU has agrees with the f32 product of the dequantized weights (within int8
