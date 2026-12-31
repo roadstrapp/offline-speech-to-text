@@ -21,6 +21,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /** Explicit-tap-only HTTPS model downloader with safe resume and exact verification. */
 final class ModelDownloadTask {
     private static final long STAGING_MAX_AGE_MILLIS = 24L * 60 * 60 * 1000;
+    private static final int RANGE_NOT_SATISFIABLE = 416;
+
+    private static final class InterruptedResponse extends IOException {
+        InterruptedResponse(IOException cause) { super(cause); }
+    }
 
     interface ConnectionFactory {
         HttpURLConnection open(URL url) throws IOException;
@@ -86,7 +91,13 @@ final class ModelDownloadTask {
                     throw new IOException("Not enough free storage for this model.");
                 }
                 checkStopped(handle);
-                download(descriptor, part, validatorFile, listener, handle, connections);
+                try {
+                    download(descriptor, part, validatorFile, listener, handle, connections);
+                } catch (InterruptedResponse error) {
+                    if (descriptor.auxiliary) throw error;
+                    checkStopped(handle);
+                    download(descriptor, part, validatorFile, listener, handle, connections);
+                }
                 checkStopped(handle);
                 String digest = sha256(part, handle);
                 if (!ModelDownloadPolicy.acceptArtifact(part.length(), digest, descriptor)) {
@@ -193,52 +204,82 @@ final class ModelDownloadTask {
         String savedValidator = validatorFile.isFile()
                 ? new String(Files.readAllBytes(validatorFile.toPath()),
                     StandardCharsets.UTF_8).trim() : "";
+        long offset = savedValidator.isEmpty() ? 0 : existing;
         HttpURLConnection connection = openHttps(
-                descriptor.downloadUrl, existing, savedValidator, connections);
-        int response = connection.getResponseCode();
-        String responseValidator = validator(connection);
-        ModelDownloadPolicy.ResumeAction action = existing > 0
-                ? ModelDownloadPolicy.resumeAction(existing, response,
+                descriptor.downloadUrl, offset, savedValidator, handle, connections);
+        try {
+            int response = connection.getResponseCode();
+            String responseValidator = validator(connection);
+            boolean append = ModelDownloadPolicy.resumeAction(offset, response,
                     connection.getHeaderField("Content-Range"), savedValidator, responseValidator)
-                : ModelDownloadPolicy.ResumeAction.RESTART;
-        boolean append = action == ModelDownloadPolicy.ResumeAction.APPEND;
-        if (!append && response != HttpURLConnection.HTTP_OK) {
-            connection.disconnect();
-            Files.deleteIfExists(part.toPath());
-            Files.deleteIfExists(validatorFile.toPath());
-            connection = openHttps(descriptor.downloadUrl, 0, "", connections);
-            response = connection.getResponseCode();
-            responseValidator = validator(connection);
-        }
-        if (response != HttpURLConnection.HTTP_OK
-                && response != HttpURLConnection.HTTP_PARTIAL) {
-            throw new IOException("Download server returned " + response + ".");
-        }
-        if (!responseValidator.isEmpty()) {
-            try (FileOutputStream validatorOut = new FileOutputStream(validatorFile)) {
-                validatorOut.write(responseValidator.getBytes(StandardCharsets.UTF_8));
-                validatorOut.getChannel().force(true);
+                    == ModelDownloadPolicy.ResumeAction.APPEND;
+            if (!append && offset > 0 && (response == HttpURLConnection.HTTP_PARTIAL
+                    || response == RANGE_NOT_SATISFIABLE)) {
+                connection.disconnect();
+                connection = null;
+                connection = openHttps(descriptor.downloadUrl, 0, "", handle, connections);
+                response = connection.getResponseCode();
+                responseValidator = validator(connection);
             }
-        }
-        long downloaded = append ? existing : 0;
-        try (BufferedInputStream input = new BufferedInputStream(connection.getInputStream());
-             FileOutputStream file = new FileOutputStream(part, append);
-             BufferedOutputStream output = new BufferedOutputStream(file, 1024 * 1024)) {
-            byte[] buffer = new byte[1024 * 1024];
-            int read;
-            while ((read = input.read(buffer)) != -1) {
-                checkStopped(handle);
-                output.write(buffer, 0, read);
-                downloaded += read;
-                if (downloaded > descriptor.byteSize) {
-                    throw new IOException("Download exceeded the expected size.");
-                }
-                listener.onProgress(downloaded, descriptor.byteSize);
+            if (!append && response != HttpURLConnection.HTTP_OK) {
+                throw new IOException("Download server returned " + response + ".");
             }
-            output.flush();
-            file.getChannel().force(true);
+            checkStopped(handle);
+            receiveBody(connection, descriptor, part, validatorFile, append ? offset : 0,
+                    responseValidator, listener, handle);
         } finally {
-            connection.disconnect();
+            if (connection != null) connection.disconnect();
+        }
+    }
+
+    private static void receiveBody(HttpURLConnection connection, ModelDescriptor descriptor,
+                                    File part, File validatorFile, long offset, String validator,
+                                    Listener listener, Handle handle) throws IOException {
+        BufferedInputStream body;
+        try {
+            body = new BufferedInputStream(connection.getInputStream());
+        } catch (IOException error) {
+            throw new InterruptedResponse(error);
+        }
+        long downloaded = offset;
+        IOException readFailure = null;
+        try (BufferedInputStream input = body) {
+            boolean append = offset > 0;
+            // A new response validator must never describe bytes from the old prefix.
+            if (!append) Files.deleteIfExists(validatorFile.toPath());
+            try (FileOutputStream file = new FileOutputStream(part, append);
+                 BufferedOutputStream output = new BufferedOutputStream(file, 1024 * 1024)) {
+                if (!validator.isEmpty()) {
+                    try (FileOutputStream validatorOut = new FileOutputStream(validatorFile)) {
+                        validatorOut.write(validator.getBytes(StandardCharsets.UTF_8));
+                        validatorOut.getChannel().force(true);
+                    }
+                }
+                byte[] buffer = new byte[1024 * 1024];
+                while (true) {
+                    checkStopped(handle);
+                    int read;
+                    try {
+                        read = input.read(buffer);
+                    } catch (IOException error) {
+                        readFailure = error;
+                        break;
+                    }
+                    if (read == -1) break;
+                    checkStopped(handle);
+                    downloaded += read;
+                    if (downloaded > descriptor.byteSize) {
+                        throw new IOException("Download exceeded the expected size.");
+                    }
+                    output.write(buffer, 0, read);
+                    listener.onProgress(downloaded, descriptor.byteSize);
+                }
+                output.flush();
+                file.getChannel().force(true);
+            }
+        }
+        if (readFailure != null || (!descriptor.auxiliary && downloaded < descriptor.byteSize)) {
+            throw new InterruptedResponse(readFailure);
         }
     }
 
@@ -257,9 +298,11 @@ final class ModelDownloadTask {
     }
 
     private static HttpURLConnection openHttps(String url, long offset, String validator,
-                                               ConnectionFactory connections) throws IOException {
+                                               Handle handle, ConnectionFactory connections)
+            throws IOException {
         URL current = new URL(url);
         for (int redirects = 0; redirects <= 5; redirects++) {
+            checkStopped(handle);
             requireAllowedHttps(current);
             HttpURLConnection connection = connections.open(current);
             connection.setInstanceFollowRedirects(false);
@@ -270,7 +313,13 @@ final class ModelDownloadTask {
                 connection.setRequestProperty("Range", "bytes=" + offset + "-");
                 if (!validator.isEmpty()) connection.setRequestProperty("If-Range", validator);
             }
-            int code = connection.getResponseCode();
+            int code;
+            try {
+                code = connection.getResponseCode();
+            } catch (IOException error) {
+                connection.disconnect();
+                throw error;
+            }
             if (code < 300 || code > 399) return connection;
             String location = connection.getHeaderField("Location");
             connection.disconnect();

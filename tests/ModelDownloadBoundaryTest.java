@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.RandomAccessFile;
 import java.net.HttpURLConnection;
+import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
@@ -27,6 +28,9 @@ public final class ModelDownloadBoundaryTest {
     public static void main(String[] args) throws Exception {
         disallowedRedirectAndRedirectLimitFailClosed();
         ignoredRangeAndMismatchedValidatorRestartFromZero();
+        interruptedResponseResumesAutomatically();
+        interruptedResponseWithoutValidatorRestartsInOneRequest();
+        retryServerErrorKeepsStaging();
         truncatedAndOversizedBodiesNeverActivate();
         midStreamCancellationDiscardsStaging();
         interruptionPreservesValidatedStagingForExplicitResume();
@@ -309,15 +313,93 @@ public final class ModelDownloadBoundaryTest {
                 "clean restart installs only the exact artifact");
     }
 
+    private static void interruptedResponseResumesAutomatically() throws Exception {
+        int split = 9;
+        byte[] prefix = java.util.Arrays.copyOf(APPROVED, split);
+        byte[] tail = java.util.Arrays.copyOfRange(APPROVED, split, APPROVED.length);
+        Map<String, String> range = headers("Content-Range",
+                "bytes " + split + "-" + (APPROVED.length - 1) + "/" + APPROVED.length,
+                "ETag", "\"stable-tag\"");
+        for (boolean timeOut : new boolean[] {false, true}) {
+            Path files = Files.createTempDirectory("ostt-automatic-resume-test");
+            ScriptedConnections connections = new ScriptedConnections()
+                    .add(200, prefix, headers("ETag", "\"stable-tag\""), null, timeOut)
+                    .add(206, tail, range);
+            Result result = run(files, descriptor(APPROVED), connections, new AtomicBoolean());
+            assertEquals("verified.gguf", result.complete,
+                    "an interrupted response is resumed without another tap");
+            assertEquals(null, result.failure, "recovery has no terminal error");
+            assertEquals(2, connections.openCount, "body recovery requires one new request");
+            assertEquals("bytes=" + split + "-", connections.lastOpened.requestHeaders.get("Range"),
+                    "automatic retry requests only the missing suffix");
+            assertEquals("\"stable-tag\"", connections.lastOpened.requestHeaders.get("If-Range"),
+                    "automatic retry is bound to the initial response validator");
+            assertFileBytes(files.resolve("models/verified.gguf"), APPROVED,
+                    "automatic recovery installs the exact approved bytes");
+            assertTrue(connections.firstOpened.disconnected && connections.lastOpened.disconnected,
+                    "both connections are closed before completion");
+        }
+    }
+
+    private static void interruptedResponseWithoutValidatorRestartsInOneRequest() throws Exception {
+        Path files = Files.createTempDirectory("ostt-retry-no-validator-test");
+        ScriptedConnections connections = new ScriptedConnections()
+                .add(200, java.util.Arrays.copyOf(APPROVED, 9), headers())
+                .add(200, APPROVED, headers());
+        Result result = run(files, descriptor(APPROVED), connections, new AtomicBoolean());
+        assertEquals("verified.gguf", result.complete, "a response without a validator can restart");
+        assertEquals(2, connections.openCount, "a restart skips the unusable Range request");
+        assertEquals(null, connections.lastOpened.requestHeaders.get("Range"),
+                "the retry requests a full response when the prefix lacks a validator");
+        assertFileBytes(files.resolve("models/verified.gguf"), APPROVED,
+                "the retry replaces the unvalidated prefix with the verified complete body");
+    }
+
+    private static void retryServerErrorKeepsStaging() throws Exception {
+        Path files = Files.createTempDirectory("ostt-retry-server-error-test");
+        byte[] prefix = "approved ".getBytes(StandardCharsets.UTF_8);
+        ScriptedConnections connections = new ScriptedConnections()
+                .add(200, prefix, headers("ETag", "\"stable-tag\""), null, true)
+                .add(503, new byte[0], headers());
+        Result result = run(files, descriptor(APPROVED), connections, new AtomicBoolean());
+        assertEquals("Download server returned 503.", result.failure,
+                "the server error ends automatic recovery");
+        assertEquals(2, connections.openCount, "a server error does not send a third request");
+        assertFileBytes(files.resolve("models/.downloads/test-model.part"), prefix,
+                "a server error preserves the bytes from the interrupted response");
+        assertTrue(connections.lastOpened.disconnected, "the error response is closed");
+    }
+
     private static void truncatedAndOversizedBodiesNeverActivate() throws Exception {
         Path truncated = Files.createTempDirectory("ostt-truncated-test");
-        Result result = run(truncated, descriptor(APPROVED), new ScriptedConnections()
-                .add(200, "short".getBytes(StandardCharsets.UTF_8), headers("ETag", "v1")),
-                new AtomicBoolean());
-        assertEquals("Downloaded file failed integrity verification.", result.failure,
-                "truncated response fails exact size and SHA verification");
+        byte[] prefix = "approved ".getBytes(StandardCharsets.UTF_8);
+        ScriptedConnections connections = new ScriptedConnections()
+                .add(200, prefix, headers("ETag", "\"v1\""))
+                .add(206, new byte[0], headers("Content-Range", "bytes " + prefix.length + "-"
+                        + (APPROVED.length - 1) + "/" + APPROVED.length, "ETag", "\"v1\""));
+        Result result = run(truncated, descriptor(APPROVED), connections, new AtomicBoolean());
+        assertTrue(result.failure != null && result.complete == null,
+                "a second short response reports a terminal error");
+        assertEquals(2, connections.openCount, "automatic recovery never loops");
         assertFalse(Files.exists(truncated.resolve("models/verified.gguf")),
                 "truncated artifact never activates");
+        assertFileBytes(truncated.resolve("models/.downloads/test-model.part"), prefix,
+                "exhausted automatic recovery preserves the available bytes for a manual retry");
+
+        Path incorrect = Files.createTempDirectory("ostt-incorrect-retry-test");
+        connections = new ScriptedConnections()
+                .add(200, prefix, headers("ETag", "\"v1\""))
+                .add(206, new byte[APPROVED.length - prefix.length], headers("Content-Range",
+                        "bytes " + prefix.length + "-" + (APPROVED.length - 1) + "/"
+                                + APPROVED.length, "ETag", "\"v1\""));
+        result = run(incorrect, descriptor(APPROVED), connections, new AtomicBoolean());
+        assertEquals("Downloaded file failed integrity verification.", result.failure,
+                "a complete retry still requires the pinned digest");
+        assertEquals(2, connections.openCount, "a digest failure does not retry");
+        assertFalse(Files.exists(incorrect.resolve("models/.downloads/test-model.part")),
+                "integrity failure discards staged bytes");
+        assertFalse(Files.exists(incorrect.resolve("active_model")),
+                "integrity failure cannot activate the artifact");
 
         byte[] oversized = new byte[APPROVED.length + 1];
         System.arraycopy(APPROVED, 0, oversized, 0, APPROVED.length);
@@ -338,6 +420,7 @@ public final class ModelDownloadBoundaryTest {
         Result result = run(files, descriptor(APPROVED), connections, cancelled);
         assertEquals("Download cancelled.", result.failure,
                 "mid-stream cancellation reaches a bounded terminal result");
+        assertEquals(1, connections.openCount, "explicit cancellation never retries");
         assertFalse(Files.exists(files.resolve("models/.downloads/test-model.part")),
                 "mid-stream cancellation discards staged bytes");
         assertFalse(Files.exists(files.resolve("models/.downloads/test-model.validator")),
@@ -483,13 +566,18 @@ public final class ModelDownloadBoundaryTest {
         private final ArrayDeque<FakeConnection> connections = new ArrayDeque<>();
         int openCount;
         FakeConnection firstOpened;
+        FakeConnection lastOpened;
         ScriptedConnections add(int code, byte[] body, Map<String, String> headers) throws Exception {
             return add(code, body, headers, null);
         }
         ScriptedConnections add(int code, byte[] body, Map<String, String> headers,
                                 Runnable onFirstRead) throws Exception {
+            return add(code, body, headers, onFirstRead, false);
+        }
+        ScriptedConnections add(int code, byte[] body, Map<String, String> headers,
+                                Runnable onFirstRead, boolean timeOut) throws Exception {
             connections.add(new FakeConnection(new URL("https://huggingface.co/fake"),
-                    code, body, headers, onFirstRead));
+                    code, body, headers, onFirstRead, timeOut));
             return this;
         }
         @Override public HttpURLConnection open(URL url) throws IOException {
@@ -497,6 +585,7 @@ public final class ModelDownloadBoundaryTest {
             FakeConnection connection = connections.poll();
             if (connection == null) throw new IOException("unexpected connection");
             if (firstOpened == null) firstOpened = connection;
+            lastOpened = connection;
             return connection;
         }
     }
@@ -507,13 +596,16 @@ public final class ModelDownloadBoundaryTest {
         private final Map<String, String> headers;
         private final Map<String, String> requestHeaders = new HashMap<>();
         private final Runnable onFirstRead;
+        private final boolean timeOut;
+        private boolean disconnected;
         FakeConnection(URL url, int code, byte[] body, Map<String, String> headers,
-                       Runnable onFirstRead) {
+                       Runnable onFirstRead, boolean timeOut) {
             super(url);
             this.code = code;
             this.body = body;
             this.headers = headers;
             this.onFirstRead = onFirstRead;
+            this.timeOut = timeOut;
         }
         @Override public int getResponseCode() { return code; }
         @Override public String getHeaderField(String name) { return headers.get(name); }
@@ -521,10 +613,17 @@ public final class ModelDownloadBoundaryTest {
             requestHeaders.put(name, value);
         }
         @Override public InputStream getInputStream() {
-            return new ByteArrayInputStream(body) {
+            return new InputStream() {
+                private final ByteArrayInputStream stream = new ByteArrayInputStream(body);
                 private boolean first = true;
-                @Override public synchronized int read(byte[] target, int offset, int length) {
-                    int read = super.read(target, offset, length);
+                @Override public int read() throws IOException {
+                    int value = stream.read();
+                    if (value == -1 && timeOut) throw new SocketTimeoutException();
+                    return value;
+                }
+                @Override public int read(byte[] target, int offset, int length) throws IOException {
+                    int read = stream.read(target, offset, length);
+                    if (read == -1 && timeOut) throw new SocketTimeoutException();
                     if (read > 0 && first) {
                         first = false;
                         if (onFirstRead != null) onFirstRead.run();
@@ -533,7 +632,7 @@ public final class ModelDownloadBoundaryTest {
                 }
             };
         }
-        @Override public void disconnect() {}
+        @Override public void disconnect() { disconnected = true; }
         @Override public boolean usingProxy() { return false; }
         @Override public void connect() {}
     }
