@@ -353,6 +353,17 @@ public final class BehaviorTest {
         assertEquals(DefaultModelContract.FILE_NAME, ModelRecommendation.recommend(capable,
                 new ModelRecommendation.Request("sk", false)).model.fileName,
                 "a single language outside Granite can still use Parakeet");
+        for (String[] preferred : new String[][] {
+                {"fa-IR", "fa.tzf.gz"}, {"he-IL", "he.tzf.gz"}, {"iw", "he.tzf.gz"}, {"hi-IN", "hi-mr-ur.tzf.gz"},
+                {"sr", "bg-sr-hr-bs-sl-mk.tzf.gz"}, {"sl-SI", "bg-sr-hr-bs-sl-mk.tzf.gz"},
+                {"el-GR", "el.tzf.gz"}, {"lt-LT", "lt-lv.tzf.gz"}, {"lv-LV", "lt-lv.tzf.gz"}}) {
+            assertEquals(preferred[1], ModelRecommendation.recommend(capable,
+                    new ModelRecommendation.Request(preferred[0], false)).model.fileName,
+                    "a clearly better language pack is suggested for " + preferred[0]);
+        }
+        assertEquals("whisper-small-Q4_K_M.gguf", ModelRecommendation.recommend(capable,
+                new ModelRecommendation.Request("fa", true)).model.fileName,
+                "a language pack cannot translate");
         ModelRecommendation.Request unavailable = ModelRecommendation.Request.forLanguages(
                 "", List.of("en", "fr", "zz"), false, balanced);
         assertEquals(true, ModelRecommendation.recommend(capable, unavailable).reasons

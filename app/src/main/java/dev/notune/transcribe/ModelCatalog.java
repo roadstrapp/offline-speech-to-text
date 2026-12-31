@@ -327,7 +327,21 @@ public final class ModelCatalog {
     static ModelDescriptor localePreferredBalanced(String languageTag) {
         String language = Locale.forLanguageTag(languageTag == null ? "" : languageTag)
                 .getLanguage();
-        return "de".equals(language) ? PARAKEET_PRIMELINE : null;
+        switch (language) {
+            case "de": return PARAKEET_PRIMELINE;
+            // Word error rate at least 5 points below the general suggestion on the same clips:
+            // Whisper Small for Persian, Hebrew, Hindi and Serbian, Parakeet for the others.
+            case "fa": return findByFileName("fa.tzf.gz");
+            case "he":
+            case "iw": return findByFileName("he.tzf.gz");
+            case "hi": return findByFileName("hi-mr-ur.tzf.gz");
+            case "sr":
+            case "sl": return findByFileName("bg-sr-hr-bs-sl-mk.tzf.gz");
+            case "el": return findByFileName("el.tzf.gz");
+            case "lt":
+            case "lv": return findByFileName("lt-lv.tzf.gz");
+            default: return null;
+        }
     }
 
     /** Specialized locale variants should not become generic family highlights. */
