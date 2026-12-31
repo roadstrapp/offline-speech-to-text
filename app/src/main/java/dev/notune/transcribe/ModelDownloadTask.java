@@ -2,6 +2,7 @@ package dev.notune.transcribe;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
+import java.io.DataInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -14,6 +15,7 @@ import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -95,6 +97,7 @@ final class ModelDownloadTask {
                     listener.onComplete(installed);
                     return;
                 }
+                Files.deleteIfExists(replacementPart(part).toPath());
                 if (filesDir.getUsableSpace() < descriptor.minimumFreeBytes - part.length()) {
                     throw new IOException("Not enough free storage for this model.");
                 }
@@ -175,9 +178,15 @@ final class ModelDownloadTask {
     static void discardStagedDownload(File filesDir, ModelDescriptor descriptor)
             throws IOException {
         File downloads = new File(new File(filesDir, "models"), ".downloads");
-        Files.deleteIfExists(new File(downloads, descriptor.id + ".part").toPath());
+        File part = new File(downloads, descriptor.id + ".part");
+        Files.deleteIfExists(part.toPath());
+        Files.deleteIfExists(replacementPart(part).toPath());
         Files.deleteIfExists(new File(downloads, descriptor.id + ".validator").toPath());
         PackSetup.forget(filesDir, descriptor);
+    }
+
+    private static File replacementPart(File part) {
+        return new File(part.getPath() + ".replacement.part");
     }
 
     static void sweepStaleDownloads(File filesDir, long nowMillis) throws IOException {
@@ -238,47 +247,44 @@ final class ModelDownloadTask {
             }
             checkStopped(handle);
             receiveBody(connection, descriptor, part, validatorFile, append ? offset : 0,
-                    responseValidator, listener, handle);
+                    savedValidator, responseValidator, listener, handle);
         } finally {
             if (connection != null) connection.disconnect();
         }
     }
 
     private static void receiveBody(HttpURLConnection connection, ModelDescriptor descriptor,
-                                    File part, File validatorFile, long offset, String validator,
-                                    Listener listener, Handle handle) throws IOException {
+                                    File part, File validatorFile, long offset, String savedValidator,
+                                    String validator, Listener listener, Handle handle) throws IOException {
         BufferedInputStream body;
         try {
             body = new BufferedInputStream(connection.getInputStream());
         } catch (IOException error) {
             throw new InterruptedResponse(error);
         }
-        long downloaded = offset;
-        IOException readFailure = null;
+        InterruptedResponse readFailure = null;
         try (BufferedInputStream input = body) {
             checkStopped(handle);
-            // Keep any existing prefix until the replacement body starts arriving.
             byte[] buffer = new byte[1024 * 1024];
-            int read;
-            try {
-                read = input.read(buffer);
-            } catch (IOException error) {
-                throw new InterruptedResponse(error);
+            long downloaded = offset;
+            long staged = part.length();
+            if (offset == 0 && staged > 0 && !descriptor.auxiliary) {
+                boolean replaced = alignReplacementPrefix(input, part, validatorFile, staged,
+                        buffer, handle);
+                if (replaced || !validator.equals(savedValidator)) saveValidator(validatorFile, validator);
+                downloaded = staged;
             }
+            checkStopped(handle);
+            int read = readBody(input, buffer, buffer.length);
             checkStopped(handle);
             if (read <= 0 && !descriptor.auxiliary) throw new InterruptedResponse(null);
 
-            boolean append = offset > 0;
+            boolean append = downloaded > 0;
             // A new response validator must never describe bytes from the old prefix.
             if (!append) Files.deleteIfExists(validatorFile.toPath());
             try (FileOutputStream file = new FileOutputStream(part, append);
                  BufferedOutputStream output = new BufferedOutputStream(file, 1024 * 1024)) {
-                if (!validator.isEmpty()) {
-                    try (FileOutputStream validatorOut = new FileOutputStream(validatorFile)) {
-                        validatorOut.write(validator.getBytes(StandardCharsets.UTF_8));
-                        validatorOut.getChannel().force(true);
-                    }
-                }
+                if (!append) saveValidator(validatorFile, validator);
                 while (read != -1) {
                     downloaded += read;
                     if (downloaded > descriptor.byteSize) {
@@ -288,8 +294,8 @@ final class ModelDownloadTask {
                     listener.onProgress(downloaded, descriptor.byteSize);
                     checkStopped(handle);
                     try {
-                        read = input.read(buffer);
-                    } catch (IOException error) {
+                        read = readBody(input, buffer, buffer.length);
+                    } catch (InterruptedResponse error) {
                         readFailure = error;
                         break;
                     }
@@ -298,9 +304,110 @@ final class ModelDownloadTask {
                 output.flush();
                 file.getChannel().force(true);
             }
+            if (readFailure != null) throw readFailure;
+            if (!descriptor.auxiliary && downloaded < descriptor.byteSize) throw new InterruptedResponse(null);
         }
-        if (readFailure != null || (!descriptor.auxiliary && downloaded < descriptor.byteSize)) {
-            throw new InterruptedResponse(readFailure);
+    }
+
+    private static int readBody(BufferedInputStream input, byte[] buffer, int length) throws InterruptedResponse {
+        try {
+            return input.read(buffer, 0, length);
+        } catch (IOException error) {
+            throw new InterruptedResponse(error);
+        }
+    }
+
+    private static int readPrefix(BufferedInputStream input, byte[] buffer, long remaining,
+                                  Handle handle) throws IOException {
+        checkStopped(handle);
+        int read = readBody(input, buffer, (int) Math.min(buffer.length, remaining));
+        checkStopped(handle);
+        if (read <= 0) throw new InterruptedResponse(null);
+        return read;
+    }
+
+    private static boolean alignReplacementPrefix(BufferedInputStream input, File part,
+                                                  File validatorFile, long length, byte[] buffer,
+                                                  Handle handle) throws IOException {
+        byte[] existing = new byte[64 * 1024];
+        long matched = 0;
+        int mismatched = 0;
+        try (DataInputStream staged = new DataInputStream(new FileInputStream(part))) {
+            while (matched < length) {
+                int read = readPrefix(input, buffer, Math.min(existing.length, length - matched), handle);
+                staged.readFully(existing, 0, read);
+                if (!sameBytes(existing, buffer, read)) {
+                    mismatched = read;
+                    break;
+                }
+                matched += read;
+            }
+        }
+        if (mismatched == 0) return false;
+        replacePrefix(input, part, validatorFile, length, matched, buffer, mismatched, existing, handle);
+        return true;
+    }
+
+    private static boolean sameBytes(byte[] left, byte[] right, int length) {
+        for (int i = 0; i < length; i++) {
+            if (left[i] != right[i]) return false;
+        }
+        return true;
+    }
+
+    private static void replacePrefix(BufferedInputStream input, File part, File validatorFile,
+                                      long length, long matched, byte[] buffer, int mismatched,
+                                      byte[] existing, Handle handle) throws IOException {
+        if (part.getUsableSpace() < length) throw new IOException("Not enough free storage for this model.");
+        File replacement = replacementPart(part);
+        try {
+            try (FileOutputStream output = new FileOutputStream(replacement);
+                 DataInputStream staged = new DataInputStream(new FileInputStream(part))) {
+                for (long copied = 0; copied < matched;) {
+                    checkStopped(handle);
+                    int count = (int) Math.min(existing.length, matched - copied);
+                    staged.readFully(existing, 0, count);
+                    output.write(existing, 0, count);
+                    copied += count;
+                }
+                output.write(buffer, 0, mismatched);
+                for (long copied = matched + mismatched; copied < length;) {
+                    int count = readPrefix(input, buffer, length - copied, handle);
+                    output.write(buffer, 0, count);
+                    copied += count;
+                }
+                output.getChannel().force(true);
+            }
+            checkStopped(handle);
+            // A crash between publishing the bytes and their validator must force a full response.
+            byte[] previousValidator = validatorFile.isFile() ? Files.readAllBytes(validatorFile.toPath()) : null;
+            Files.deleteIfExists(validatorFile.toPath());
+            try {
+                Files.move(replacement.toPath(), part.toPath(), StandardCopyOption.ATOMIC_MOVE,
+                        StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException error) {
+                if (previousValidator != null && replacement.isFile()) {
+                    try {
+                        Files.write(validatorFile.toPath(), previousValidator);
+                    } catch (IOException restoreError) {
+                        error.addSuppressed(restoreError);
+                    }
+                }
+                throw error;
+            }
+        } finally {
+            Files.deleteIfExists(replacement.toPath());
+        }
+    }
+
+    private static void saveValidator(File validatorFile, String validator) throws IOException {
+        if (validator.isEmpty()) {
+            Files.deleteIfExists(validatorFile.toPath());
+            return;
+        }
+        try (FileOutputStream output = new FileOutputStream(validatorFile)) {
+            output.write(validator.getBytes(StandardCharsets.UTF_8));
+            output.getChannel().force(true);
         }
     }
 

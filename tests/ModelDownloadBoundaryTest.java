@@ -40,6 +40,10 @@ public final class ModelDownloadBoundaryTest {
         interruptedRestartPreservesPreviousBytes(true);
         interruptedRestartPreservesPreviousBytes(false);
         emptyRestartPreservesPreviousBytes();
+        interruptedReplacementHandlesLongerPrefix(false, false);
+        interruptedReplacementHandlesLongerPrefix(true, false);
+        interruptedReplacementHandlesLongerPrefix(true, true);
+        replacementCanResumeAfterCatchingUp();
         retryServerErrorKeepsStaging();
         truncatedAndOversizedBodiesNeverActivate();
         midStreamCancellationDiscardsStaging();
@@ -358,6 +362,8 @@ public final class ModelDownloadBoundaryTest {
     private static void ignoredRangeAndMismatchedValidatorRestartFromZero() throws Exception {
         String prefix = "approved ";
         Path resumed = staged("ostt-range-resume-test", prefix, "stable-tag");
+        Path orphan = resumed.resolve("models/.downloads/test-model.part.replacement.part");
+        Files.writeString(orphan, "unfinished replacement");
         ScriptedConnections matchingRange = new ScriptedConnections()
                 .add(206, "model bytes".getBytes(StandardCharsets.UTF_8), headers(
                         "Content-Range", "bytes " + prefix.length() + "-"
@@ -366,6 +372,7 @@ public final class ModelDownloadBoundaryTest {
         Result result = run(resumed, descriptor(APPROVED), matchingRange, new AtomicBoolean());
         assertEquals("verified.gguf", result.complete,
                 "matching validator and range append the exact tail");
+        assertFalse(Files.exists(orphan), "the next download clears an abandoned replacement");
         assertEquals("bytes=" + prefix.length() + "-",
                 matchingRange.firstOpened.requestHeaders.get("Range"),
                 "resume emits the exact Range request");
@@ -478,6 +485,80 @@ public final class ModelDownloadBoundaryTest {
                             files.resolve("models/.downloads/test-model.validator")),
                     "an empty replacement preserves the previous validator");
         }
+    }
+
+    private static void interruptedReplacementHandlesLongerPrefix(boolean differentBody, boolean cancel)
+            throws Exception {
+        Path files = Files.createTempDirectory("ostt-retry-longer-prefix-test");
+        ModelDownloadTask.Handle handle = new ModelDownloadTask.Handle(new AtomicBoolean());
+        int block = 1024 * 1024;
+        byte[] approved = differentBody ? APPROVED : new byte[2 * block];
+        byte[] prefix = java.util.Arrays.copyOf(approved, differentBody ? 9 : block + block / 2);
+        if (differentBody) prefix[0] = 0;
+        String oldTag = "\"stable-tag\"";
+        String retryTag = differentBody ? "\"new-tag\"" : oldTag;
+        ScriptedConnections connections = new ScriptedConnections()
+                .add(200, prefix, headers("ETag", oldTag), null, true)
+                .add(200, approved, headers("ETag", retryTag));
+        FakeConnection retry = connections.connections.getLast();
+        retry.readLimit = differentBody ? 3 : block;
+        retry.stopAfterBytes = differentBody ? 3 : block;
+        retry.onBodyReadStop = cancel ? handle::cancel : handle::interrupt;
+        Result result = new Result();
+        ModelDownloadTask.runForTest(files.toFile(), descriptor(approved), result, handle, connections);
+        assertEquals(2, connections.openCount, "a stopped replacement does not retry again");
+        Path stage = files.resolve("models/.downloads");
+        if (cancel) {
+            assertEquals("Download cancelled.", result.failure, "explicit cancel wins during replacement");
+            assertFalse(Files.exists(stage.resolve("test-model.part")), "cancel discards the original stage");
+            assertFalse(Files.exists(stage.resolve("test-model.validator")), "cancel discards the original validator");
+        } else {
+            assertEquals("Download interrupted. Tap Download to resume.", result.failure,
+                    "the replacement stops after it has consumed fewer bytes than the saved prefix");
+            assertFileBytes(stage.resolve("test-model.part"), prefix,
+                    "a stopped replacement cannot discard the longer prefix");
+            assertEquals(oldTag, Files.readString(stage.resolve("test-model.validator")),
+                    "the longer staged prefix retains its validator");
+        }
+        assertFalse(Files.exists(stage.resolve("test-model.part.replacement.part")),
+                "the stopped replacement does not leave duplicate staged data");
+    }
+
+    private static void replacementCanResumeAfterCatchingUp() throws Exception {
+        Path files = Files.createTempDirectory("ostt-retry-catchup-test");
+        ModelDownloadTask.Handle handle = new ModelDownloadTask.Handle(new AtomicBoolean());
+        byte[] prefix = java.util.Arrays.copyOf(APPROVED, 9);
+        byte[] initial = prefix.clone();
+        initial[0] = 0;
+        String newTag = "\"new-tag\"";
+        ScriptedConnections connections = new ScriptedConnections()
+                .add(200, initial, headers("ETag", "\"old-tag\""), null, true)
+                .add(200, APPROVED, headers("ETag", newTag));
+        FakeConnection retry = connections.connections.getLast();
+        retry.readLimit = 3;
+        retry.stopAfterBytes = prefix.length;
+        retry.onBodyReadStop = handle::interrupt;
+        Result interrupted = new Result();
+        ModelDownloadTask.runForTest(files.toFile(), descriptor(APPROVED), interrupted, handle, connections);
+        assertEquals("Download interrupted. Tap Download to resume.", interrupted.failure,
+                "the replacement stops after it has caught up");
+        Path stage = files.resolve("models/.downloads");
+        assertFileBytes(stage.resolve("test-model.part"), prefix,
+                "the caught-up replacement survives an interruption");
+        assertEquals(newTag, Files.readString(stage.resolve("test-model.validator")),
+                "the replacement bytes are bound to their own validator");
+        assertFalse(Files.exists(stage.resolve("test-model.part.replacement.part")),
+                "publishing the caught-up prefix removes the alternate stage");
+        byte[] suffix = java.util.Arrays.copyOfRange(APPROVED, prefix.length, APPROVED.length);
+        ScriptedConnections resumed = new ScriptedConnections().add(206, suffix, headers(
+                "Content-Range", "bytes " + prefix.length + "-" + (APPROVED.length - 1) + "/" + APPROVED.length,
+                "ETag", newTag));
+        Result completed = run(files, descriptor(APPROVED), resumed, new AtomicBoolean());
+        assertEquals("verified.gguf", completed.complete, "the replacement resumes with its new validator");
+        assertEquals(newTag, resumed.firstOpened.requestHeaders.get("If-Range"),
+                "the resumed request binds to the published replacement");
+        assertFileBytes(files.resolve("models/verified.gguf"), APPROVED,
+                "the resumed replacement still passes the pinned digest");
     }
 
     private static void retryServerErrorKeepsStaging() throws Exception {
@@ -722,6 +803,9 @@ public final class ModelDownloadBoundaryTest {
         private final Map<String, String> requestHeaders = new HashMap<>();
         private final Runnable onFirstRead;
         private final boolean timeOut;
+        private int readLimit = Integer.MAX_VALUE;
+        private long stopAfterBytes = Long.MAX_VALUE;
+        private Runnable onBodyReadStop;
         private Runnable onBodyOpen;
         private boolean disconnected;
         FakeConnection(URL url, int code, byte[] body, Map<String, String> headers,
@@ -743,17 +827,22 @@ public final class ModelDownloadBoundaryTest {
             return new InputStream() {
                 private final ByteArrayInputStream stream = new ByteArrayInputStream(body);
                 private boolean first = true;
+                private long received;
                 @Override public int read() throws IOException {
                     int value = stream.read();
                     if (value == -1 && timeOut) throw new SocketTimeoutException();
                     return value;
                 }
                 @Override public int read(byte[] target, int offset, int length) throws IOException {
-                    int read = stream.read(target, offset, length);
+                    int read = stream.read(target, offset, Math.min(length, readLimit));
                     if (read == -1 && timeOut) throw new SocketTimeoutException();
                     if (read > 0 && first) {
                         first = false;
                         if (onFirstRead != null) onFirstRead.run();
+                    }
+                    if (read > 0) {
+                        if (received <= stopAfterBytes && received + read > stopAfterBytes) onBodyReadStop.run();
+                        received += read;
                     }
                     return read;
                 }
