@@ -1482,6 +1482,24 @@ struct HeldSelection<'borrow, 'local> {
     guard: JObject<'local>,
 }
 
+impl HeldSelection<'_, '_> {
+    fn verify_carried_selection(&mut self, pack_names: &[&str], detector: &str) -> Result<bool, String> {
+        let state = (|| -> jni::errors::Result<i32> {
+            let packs = self.env.new_string(pack_names.join(","))?;
+            let detector = self.env.new_string(detector)?;
+            self.env.call_method(
+                &self.guard, "carriedReceiptState", "(Ljava/lang/String;Ljava/lang/String;)I",
+                &[(&packs).into(), (&detector).into()],
+            )?.i()
+        })().map_err(|error| format!("Cannot verify carried TinyASR selection: {error}"))?;
+        match state {
+            0 => Ok(true),
+            1 => Ok(false),
+            _ => Err("A selected TinyASR pack or detector needs to be downloaded again".into()),
+        }
+    }
+}
+
 impl Drop for HeldSelection<'_, '_> {
     fn drop(&mut self) {
         // A failed field lookup must still release the Java gate.
@@ -1496,7 +1514,7 @@ fn with_selection_gate<T>(
     env: &mut JNIEnv,
     target: &JObject,
     files_dir: &Path,
-    apply: impl FnOnce(u64) -> Result<T, String>,
+    apply: impl FnOnce(u64, &mut HeldSelection<'_, '_>) -> Result<T, String>,
 ) -> Result<T, String> {
     let result: jni::errors::Result<Result<T, String>> = env.with_local_frame(8, |env| {
         let loader = env.call_method(target, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
@@ -1510,10 +1528,10 @@ fn with_selection_gate<T>(
             "(Ljava/lang/String;)Ldev/notune/transcribe/NativeSelectionBridge$Guard;",
             &[(&directory).into()],
         )?.l()?;
-        let held = HeldSelection { env, guard };
+        let mut held = HeldSelection { env, guard };
         let revision = held.env.get_field(&held.guard, "revision", "J")?.j()?;
         let revision = u64::try_from(revision).map_err(|_| "Invalid model selection revision".to_string());
-        Ok(revision.and_then(apply))
+        Ok(revision.and_then(|revision| apply(revision, &mut held)))
     });
     if env.exception_check().unwrap_or(false) {
         let _ = env.exception_clear();
@@ -1530,7 +1548,7 @@ struct AndroidSelectionGate<'borrow, 'local, 'target> {
 
 impl SelectionRevisionGate for AndroidSelectionGate<'_, '_, '_> {
     fn with_current<T>(&mut self, expected: u64, apply: impl FnOnce() -> T) -> Result<Option<T>, String> {
-        with_selection_gate(self.env, self.target, self.files_dir, |revision| {
+        with_selection_gate(self.env, self.target, self.files_dir, |revision, _| {
             Ok((revision == expected).then(apply))
         })
     }
@@ -1553,7 +1571,7 @@ pub extern "system" fn Java_dev_notune_transcribe_NativeSelectionBridge_isLoaded
 fn admitted_engine(
     env: &mut JNIEnv, target: &JObject, files_dir: &Path,
 ) -> Result<Option<(Arc<Mutex<Engine>>, &'static str)>, String> {
-    with_selection_gate(env, target, files_dir, |revision| Ok(current_engine(revision)))
+    with_selection_gate(env, target, files_dir, |revision, _| Ok(current_engine(revision)))
 }
 
 /// Pin the currently committed engine to a new request without loading or sending status.
@@ -1809,13 +1827,15 @@ impl PinnedPackInput {
 impl TinyAsrLoadSnapshot {
     /// Capture the journaled strict selection against the markers and revision
     /// already read under the gate. The format is the publisher's five-line
-    /// `tinyasr_active_selection` record. An older valid record is inactive.
+    /// `tinyasr_active_selection` record. Carry it across unrelated revisions
+    /// only when the markers still agree and every named file has its receipt.
     pub(crate) fn capture(
         record: &str,
         committed_revision: u64,
         active: &str,
         allowed: &[String],
         files_dir: &Path,
+        verify_carried: impl FnOnce(&[&str], &str) -> Result<bool, String>,
     ) -> Result<Option<Self>, String> {
         use crate::language_selection::{pack_filename_languages, parse_allowed, MAX_LOADED_PACKS};
 
@@ -1864,11 +1884,15 @@ impl TinyAsrLoadSnapshot {
             }
             _ => return Err(invalid()),
         };
-        if parsed_revision < committed_revision {
-            return Ok(None);
-        }
         if pack_names[0] != active || languages != allowed {
+            if parsed_revision < committed_revision {
+                return Ok(None);
+            }
             return Err(invalid());
+        }
+        // Only a later revision can represent an intentional deletion.
+        if parsed_revision < committed_revision && !verify_carried(&pack_names, detector)? {
+            return Ok(None);
         }
         let mut inputs = Vec::with_capacity(packs.len() + detectors.len());
         let mut bind = |path| -> Result<PathBuf, String> {
@@ -1890,7 +1914,7 @@ impl TinyAsrLoadSnapshot {
             detector_inputs.push((kind, bind(path)?));
         }
         Ok(Some(Self {
-            revision: parsed_revision,
+            revision: committed_revision,
             files_dir: files_dir.to_path_buf(),
             languages,
             inventory: PackInventory { companions, detectors: detector_inputs, exact: true },
@@ -2039,7 +2063,10 @@ struct LoadConfiguration {
 }
 
 impl LoadConfiguration {
-    fn capture(files_dir: &Path, revision: u64) -> Result<Self, String> {
+    fn capture(
+        files_dir: &Path, revision: u64,
+        verify_carried: impl FnOnce(&[&str], &str) -> Result<bool, String>,
+    ) -> Result<Self, String> {
         use std::io::Read;
         let active = read_config(&files_dir.join(ACTIVE_MODEL_FILE));
         let hint = read_config(&files_dir.join(MODEL_LANGUAGE_FILE))
@@ -2059,6 +2086,7 @@ impl LoadConfiguration {
                 };
                 TinyAsrLoadSnapshot::capture(
                     &record, revision, active.as_deref().unwrap_or(""), strict_languages, files_dir,
+                    verify_carried,
                 )?
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
@@ -2129,9 +2157,14 @@ fn do_load(
     env: &mut JNIEnv, target: &JObject, files_dir: &Path, mut previous: Option<SpeechModel>,
 ) -> Result<(), String> {
     for _ in 0..3 {
-        let (revision, mut configuration) = with_selection_gate(env, target, files_dir, |revision| {
-            Ok((revision, LoadConfiguration::capture(files_dir, revision)?))
-        })?;
+        let (revision, mut configuration) = with_selection_gate(
+            env, target, files_dir, |revision, held| {
+                let configuration = LoadConfiguration::capture(files_dir, revision, |packs, detector| {
+                    held.verify_carried_selection(packs, detector)
+                })?;
+                Ok((revision, configuration))
+            },
+        )?;
         let accepted = if let Some(snapshot) = configuration.exact.take() {
             notify_status(env, target, "Loading TinyASR packs...");
             let mut gate = AndroidSelectionGate { env, target, files_dir };
@@ -2252,6 +2285,61 @@ mod tests {
         }
     }
 
+    fn unexpected_receipt_check(_: &[&str], _: &str) -> Result<bool, String> {
+        panic!("receipt check outside a carried TinyASR selection");
+    }
+
+    #[test]
+    fn unrelated_revision_keeps_only_the_receipted_tiny_asr_routes() {
+        use super::{LoadConfiguration, ACTIVE_MODEL_FILE, ACTIVE_TINY_ASR_SELECTION,
+            MODEL_LANGUAGES_FILE, TINY_LID_MODEL_PATH};
+        let files = SelectionFiles::new();
+        let primary = "fr-de.tzf.gz";
+        let companion = "en-ru-uk.tzf.gz";
+        files.put(ACTIVE_MODEL_FILE, primary.as_bytes());
+        files.put(MODEL_LANGUAGES_FILE, b"de,en");
+        files.put(ACTIVE_TINY_ASR_SELECTION,
+            format!("1\n5\nde,en\n{primary},{companion}\ntinylid.bin.gz\n").as_bytes());
+        files.put(&format!("models/{primary}"), b"German");
+        let selected = files.put(&format!("models/{companion}"), b"Selected English");
+        files.put(TINY_LID_MODEL_PATH, b"Selected detector");
+        let alternative = files.put("models/en-es-it-pt.tzf.gz", b"Unreceipted English");
+        let verify = |packs: &[&str], detector: &str| {
+            assert_eq!(packs, [primary, companion]);
+            assert_eq!(detector, "tinylid.bin.gz");
+            Ok(true)
+        };
+
+        // Legacy discovery would prefer the lexically earlier English pack.
+        let legacy = super::discover_companion_packs(&files.0, &files.0.join("models").join(primary));
+        assert_eq!(legacy[0].0, alternative);
+        let exact = LoadConfiguration::capture(&files.0, 6, verify).unwrap().exact.unwrap();
+        assert_eq!(exact.revision, 6);
+        assert_eq!(exact.languages, ["de", "en"]);
+        assert_eq!(exact.inputs[1].path, selected);
+        assert_eq!(exact.inputs[2].path, files.0.join(TINY_LID_MODEL_PATH));
+
+        std::fs::remove_file(&selected).unwrap();
+        let removed = LoadConfiguration::capture(&files.0, 7, |packs, detector| {
+            verify(packs, detector)?;
+            Ok(selected.exists())
+        }).unwrap();
+        assert!(removed.exact.is_none());
+        assert!(LoadConfiguration::capture(&files.0, 5, unexpected_receipt_check).is_err());
+        // Receipt acceptance alone still cannot open a missing file.
+        assert!(LoadConfiguration::capture(&files.0, 7, verify).is_err());
+        files.put(&format!("models/{companion}"), b"Unreceipted replacement");
+        let unverified = LoadConfiguration::capture(&files.0, 8, |packs, detector| {
+            verify(packs, detector)?;
+            Err("Missing companion receipt".into())
+        });
+        assert!(matches!(unverified, Err(error) if error == "Missing companion receipt"));
+
+        files.put(MODEL_LANGUAGES_FILE, b"en,de");
+        let changed = LoadConfiguration::capture(&files.0, 9, unexpected_receipt_check).unwrap();
+        assert!(changed.exact.is_none());
+    }
+
     #[test]
     fn a_single_pack_publication_captures_the_fixed_language_without_a_list() {
         use super::{LoadConfiguration, ACTIVE_MODEL_FILE, ACTIVE_TINY_ASR_SELECTION, MODEL_LANGUAGE_FILE};
@@ -2262,7 +2350,7 @@ mod tests {
         files.put(ACTIVE_TINY_ASR_SELECTION, format!("1\n5\nen\n{primary}\n\n").as_bytes());
         files.put(&format!("models/{primary}"), b"primary");
 
-        let configuration = LoadConfiguration::capture(&files.0, 5).unwrap();
+        let configuration = LoadConfiguration::capture(&files.0, 5, unexpected_receipt_check).unwrap();
         assert!(configuration.languages.is_empty());
         assert_eq!(configuration.hint.as_deref(), Some("en"));
         let exact = configuration.exact.unwrap();
@@ -2271,22 +2359,22 @@ mod tests {
     }
 
     #[test]
-    fn exact_pack_snapshot_requires_the_current_manifest_and_pins_only_named_files() {
+    fn exact_pack_snapshot_requires_matching_markers_and_pins_only_named_files() {
         use super::{TinyAsrLoadSnapshot, TINY_LID_MODEL_PATH};
         let files = SelectionFiles::new();
         let en = "en-es-it-pt.tzf.gz";
         let fr_de = "fr-de.tzf.gz";
         let languages = ["en", "de"].map(String::from);
         let record = format!("1\n5\nen,de\n{en},{fr_de}\ntinylid.bin.gz\n");
-        assert!(TinyAsrLoadSnapshot::capture(&record, 6, en, &languages, &files.0).unwrap().is_none());
-        assert!(TinyAsrLoadSnapshot::capture(&record, 4, en, &languages, &files.0).is_err());
-        assert!(TinyAsrLoadSnapshot::capture(&record, 5, en, &languages, &files.0).is_err());
+        assert!(TinyAsrLoadSnapshot::capture(&record, 6, fr_de, &languages, &files.0, unexpected_receipt_check).unwrap().is_none());
+        assert!(TinyAsrLoadSnapshot::capture(&record, 4, en, &languages, &files.0, unexpected_receipt_check).is_err());
+        assert!(TinyAsrLoadSnapshot::capture(&record, 5, en, &languages, &files.0, unexpected_receipt_check).is_err());
 
         let primary = files.put(&format!("models/{en}"), b"primary");
         let companion = files.put(&format!("models/{fr_de}"), b"companion");
         let detector = files.put(TINY_LID_MODEL_PATH, b"detector");
         files.put("models/de.tzf.gz", b"unrelated pack");
-        let snapshot = TinyAsrLoadSnapshot::capture(&record, 5, en, &languages, &files.0).unwrap().unwrap();
+        let snapshot = TinyAsrLoadSnapshot::capture(&record, 5, en, &languages, &files.0, unexpected_receipt_check).unwrap().unwrap();
         assert_eq!(snapshot.languages, languages);
         assert_eq!(snapshot.inventory.companions.len(), 1);
         assert_eq!(snapshot.inputs[0].path, primary);
@@ -2307,10 +2395,10 @@ mod tests {
             record.replace("tinylid.bin.gz", "other.bin.gz"),
             format!("{record}supplement\n"),
         ] {
-            assert!(TinyAsrLoadSnapshot::capture(&malformed, 5, en, &languages, &files.0).is_err());
+            assert!(TinyAsrLoadSnapshot::capture(&malformed, 5, en, &languages, &files.0, unexpected_receipt_check).is_err());
         }
         let one = format!("1\n5\nen\n{en}\n\n");
-        assert!(TinyAsrLoadSnapshot::capture(&one, 5, en, &languages[..1], &files.0)
+        assert!(TinyAsrLoadSnapshot::capture(&one, 5, en, &languages[..1], &files.0, unexpected_receipt_check)
             .unwrap().unwrap().inventory.detectors.is_empty());
     }
 
@@ -2335,7 +2423,7 @@ mod tests {
         let mut worker_gate = gate.clone();
         let snapshot = {
             let held = gate.0.lock().unwrap();
-            TinyAsrLoadSnapshot::capture(&record(*held), *held, en, &languages, &files.0)
+            TinyAsrLoadSnapshot::capture(&record(*held), *held, en, &languages, &files.0, unexpected_receipt_check)
                 .unwrap().unwrap()
         };
         let (loaded, at_pause) = mpsc::sync_channel(0);
@@ -2371,7 +2459,7 @@ mod tests {
 
         let current = {
             let held = gate.0.lock().unwrap();
-            TinyAsrLoadSnapshot::capture(&record(*held), *held, en, &languages, &files.0)
+            TinyAsrLoadSnapshot::capture(&record(*held), *held, en, &languages, &files.0, unexpected_receipt_check)
                 .unwrap().unwrap()
         };
         let fresh = fs::read(&companion).unwrap();
@@ -2404,7 +2492,7 @@ mod tests {
         let languages = ["en", "de"].map(String::from);
         let capture = || TinyAsrLoadSnapshot::capture(
             "1\n3\nen,de\nen-es-it-pt.tzf.gz,fr-de.tzf.gz\ntinylid.bin.gz\n",
-            3, "en-es-it-pt.tzf.gz", &languages, &files.0,
+            3, "en-es-it-pt.tzf.gz", &languages, &files.0, unexpected_receipt_check,
         ).unwrap().unwrap();
         assert_eq!(capture().load_and_publish(false, Some(2), &mut gate).unwrap(), Some("Ready"));
         let installed = get_engine().unwrap();
@@ -2432,7 +2520,7 @@ mod tests {
         files.put(super::ACTIVE_MODEL_FILE, b"en-es-it-pt.tzf.gz");
         files.put(super::MODEL_LANGUAGE_FILE, b"en");
         files.put(super::ACTIVE_TINY_ASR_SELECTION, b"1\n4\nen\nen-es-it-pt.tzf.gz\n\n");
-        let selection = super::LoadConfiguration::capture(&files.0, 4).unwrap().exact.unwrap();
+        let selection = super::LoadConfiguration::capture(&files.0, 4, unexpected_receipt_check).unwrap().exact.unwrap();
         assert_eq!(selection.load_and_publish(false, Some(2), &mut gate).unwrap(), Some("Ready"));
         assert!(super::current_engine(3).is_none());
         let now = super::current_engine(4).unwrap().0;
