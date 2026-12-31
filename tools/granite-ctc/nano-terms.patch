@@ -11,7 +11,7 @@
 @@ -87,6 +88,26 @@
      caches.clear();  // frees the KV buffers before the base frees sched / compute_ctx
  }
- 
+
 +// OSTT's pinned-build term check. After the greedy decode, the observer may ask
 +// how much more or less likely the decoder finds edited wordings of that text.
 +// Registration belongs to the calling thread and covers one run; the text and
@@ -33,12 +33,12 @@
 +}
 +
  namespace {
- 
+
  constexpr const char * kTag = "cohere_v2";
 @@ -1215,6 +1236,128 @@
  // Single utterance
  // ---------------------------------------------------------------------------
- 
+
 +struct TermContext {
 +    CohereV2Session *            s;
 +    CohereV2Model *              m;
