@@ -46,6 +46,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Model browsing and explicit acquisition. The service owns downloads across navigation. */
@@ -60,6 +61,7 @@ public class ModelsActivity extends AppCompatActivity {
             new ModelImportLifecycle();
     private static final String DOWNLOAD_ORIGIN_RECOMMENDED = "recommended";
     private static final String DOWNLOAD_ORIGIN_CATALOG = "catalog";
+    private static final boolean ENABLE_TINY_ASR_LANGUAGE_SETUP = false;
 
     static {
         NativeLibraries.load();
@@ -124,6 +126,14 @@ public class ModelsActivity extends AppCompatActivity {
     private ArrayList<String> tinyAsrDraft;
     private TinyAsrLanguageSetupDialog.Submitter tinyAsrSubmitter;
     private AlertDialog tinyAsrPicker;
+    private TinyAsrBatch tinyAsrBatch;
+    private TinyAsrBatch.Snapshot interruptedTinyAsr;
+    private TinyAsrServiceTransfer.Update tinyAsrUpdate;
+    private UUID cancellingTinyAsr;
+    private long tinyAsrRecoveryGeneration;
+    private boolean attachingTinyAsr;
+    private final java.util.function.Consumer<TinyAsrServiceTransfer.Update> tinyAsrObserver =
+            this::renderTinyAsrState;
     private String activeFile = "";
     private boolean builtInAvailable;
     private boolean hasInstalledModels;
@@ -172,6 +182,10 @@ public class ModelsActivity extends AppCompatActivity {
         transferBar = findViewById(R.id.bar_transfer);
         fromSetup = getIntent().getBooleanExtra(EXTRA_FROM_SETUP, false);
         setupDownloadCatalog();
+        if (ENABLE_TINY_ASR_LANGUAGE_SETUP) {
+            tinyAsrBatch = new TinyAsrBatch(getFilesDir());
+            tinyAsrSubmitter = this::submitTinyAsr;
+        }
         int initial = getIntent().getIntExtra(EXTRA_PAGE, PAGE_HOME);
         String modelId = getIntent().getStringExtra(EXTRA_MODEL_ID);
         if (savedInstanceState != null) {
@@ -317,12 +331,20 @@ public class ModelsActivity extends AppCompatActivity {
         ModelDownloadService.observeActivation(activationObserver);
         DOWNLOAD_LIFECYCLE.attach(downloadObserver);
         IMPORT_LIFECYCLE.attach(importObserver);
+        if (tinyAsrBatch != null) {
+            attachingTinyAsr = true;
+            ModelDownloadService.observeTinyAsr(tinyAsrObserver);
+            attachingTinyAsr = false;
+            recoverTinyAsr();
+        }
         refreshList();
     }
 
     @Override
     protected void onStop() {
         observingDownloads = false;
+        tinyAsrRecoveryGeneration++;
+        ModelDownloadService.detachTinyAsr(tinyAsrObserver);
         ModelDownloadService.detachActivation(activationObserver);
         DOWNLOAD_LIFECYCLE.detach(downloadObserver);
         IMPORT_LIFECYCLE.detach(importObserver);
@@ -403,6 +425,7 @@ public class ModelsActivity extends AppCompatActivity {
     private void renderPage() {
         boolean busy = transferBusy();
         boolean progress = hasTransfer();
+        boolean tinyAsrTransfer = showsTinyAsrTransfer();
         boolean full = progress && (expanded || IMPORT_LIFECYCLE.isRunning());
         boolean home = !full && page == PAGE_HOME;
         boolean preferences = !full && page == PAGE_PREFERENCES;
@@ -435,7 +458,8 @@ public class ModelsActivity extends AppCompatActivity {
         }
         transferCard.setVisibility(progress ? View.VISIBLE : View.GONE);
         if (full) {
-            renderTransferPage();
+            if (tinyAsrTransfer) renderTinyAsrTransferPage();
+            else renderTransferPage();
             return;
         }
         if (!home || fromSetup) {
@@ -455,7 +479,8 @@ public class ModelsActivity extends AppCompatActivity {
                 renderPage();
                 scroll.scrollTo(0, 0);
             });
-            renderProgress(DOWNLOAD_LIFECYCLE.snapshot());
+            if (tinyAsrTransfer) renderTinyAsrProgress();
+            else renderProgress(DOWNLOAD_LIFECYCLE.snapshot());
         }
         switch (page) {
             case PAGE_HOME: renderHome(); break;
@@ -626,9 +651,8 @@ public class ModelsActivity extends AppCompatActivity {
         if (showingTinyAsr()) renderPage();
     }
 
-    /** Clear this draft only after the coordinator activates the exact submitted languages. */
-    void tinyAsrLanguageSetupCompleted(PackCoveragePlan plan) {
-        if (plan.languages.equals(tinyAsrDraft)) tinyAsrDraft = null;
+    private void clearTinyAsrDraft(List<String> confirmedLanguages) {
+        if (confirmedLanguages.equals(tinyAsrDraft)) tinyAsrDraft = null;
     }
 
     private boolean showingTinyAsr() {
@@ -1213,7 +1237,9 @@ public class ModelsActivity extends AppCompatActivity {
     // --- Explicit downloads and interrupted transfers -----------------------
 
     private boolean hasTransfer() {
-        return transferBusy() || DOWNLOAD_LIFECYCLE.snapshot().state == ModelDownloadLifecycle.State.FAILED;
+        ModelDownloadLifecycle.State state = DOWNLOAD_LIFECYCLE.snapshot().state;
+        return showsTinyAsrTransfer() || IMPORT_LIFECYCLE.isRunning()
+                || state == ModelDownloadLifecycle.State.RUNNING || state == ModelDownloadLifecycle.State.FAILED;
     }
 
     private long partialBytes(ModelDescriptor model) {
@@ -1399,6 +1425,165 @@ public class ModelsActivity extends AppCompatActivity {
         refreshList();
     }
 
+    private boolean submitTinyAsr(TinyAsrLanguageSetupDialog.Consent consent) {
+        boolean wasExpanded = expanded;
+        expanded = true;
+        try {
+            if (ModelDownloadService.requestTinyAsr(this, tinyAsrBatch, consent.plan,
+                    consent.cachedDetector, consent.selectionRevision)) {
+                scroll.scrollTo(0, 0);
+                return true;
+            }
+        } catch (IOException error) {
+            Log.w(TAG, "TinyASR setup could not start", error);
+        }
+        expanded = wasExpanded;
+        snackbar(getString(R.string.models_download_background_start_failed));
+        return false;
+    }
+
+    private void retryTinyAsr(TinyAsrBatch.Snapshot shown) {
+        if (shown != interruptedTinyAsr || transferBusy() || cancellingTinyAsr != null) return;
+        try {
+            if (ModelDownloadService.retryTinyAsr(this, tinyAsrBatch, shown.token)) return;
+        } catch (IOException error) {
+            Log.w(TAG, "TinyASR setup could not resume", error);
+            snackbar(getString(R.string.models_download_background_start_failed));
+        }
+        recoverTinyAsr();
+    }
+
+    private void recoverTinyAsr() {
+        if (ModelDownloadService.isPreparingTinyAsr()) return;
+        long generation = ++tinyAsrRecoveryGeneration;
+        new Thread(() -> {
+            TinyAsrBatch.Snapshot recovered = null;
+            try {
+                recovered = tinyAsrBatch.recover();
+            } catch (IOException error) {
+                Log.w(TAG, "TinyASR setup could not be recovered", error);
+            }
+            TinyAsrBatch.Snapshot current = recovered;
+            runOnUiThread(() -> {
+                if (!observingDownloads || isFinishing() || generation != tinyAsrRecoveryGeneration
+                        || ModelDownloadService.isPreparingTinyAsr()) return;
+                TinyAsrBatch.Snapshot pending = current != null && (current.state == TinyAsrBatch.State.PENDING
+                        || current.state == TinyAsrBatch.State.READY) ? current : null;
+                if (pending == null && interruptedTinyAsr == null) return;
+                interruptedTinyAsr = pending;
+                renderPage();
+            });
+        }, "tinyasr-recovery").start();
+    }
+
+    private void renderTinyAsrState(TinyAsrServiceTransfer.Update update) {
+        if (!observingDownloads || isFinishing() || update == tinyAsrUpdate) return;
+        TinyAsrServiceTransfer.Update previous = tinyAsrUpdate;
+        tinyAsrUpdate = update;
+        interruptedTinyAsr = null;
+        tinyAsrRecoveryGeneration++;
+        if (update.state == TinyAsrServiceTransfer.State.INSTALLED) {
+            if (previous != null && previous.attempt == update.attempt && update.completedRevision > 0) {
+                clearTinyAsrDraft(update.attempt.request.languages);
+            }
+            if (!attachingTinyAsr) {
+                expanded = false;
+                languages.refresh();
+                refreshList();
+            }
+        } else if (!attachingTinyAsr) {
+            if (previous != null && previous.attempt == update.attempt
+                    && previous.state == TinyAsrServiceTransfer.State.RUNNING && runningTinyAsr()) {
+                renderTinyAsrProgress();
+            } else {
+                renderPage();
+            }
+            if (update.state == TinyAsrServiceTransfer.State.FAILED
+                    || update.state == TinyAsrServiceTransfer.State.PAUSED) recoverTinyAsr();
+        }
+    }
+
+    private boolean runningTinyAsr() {
+        return tinyAsrUpdate != null && tinyAsrUpdate.state == TinyAsrServiceTransfer.State.RUNNING
+                && ModelDownloadService.isPreparingTinyAsr();
+    }
+
+    private boolean showsTinyAsrTransfer() {
+        return runningTinyAsr() || (interruptedTinyAsr != null
+                && !DOWNLOAD_LIFECYCLE.isRunning() && !IMPORT_LIFECYCLE.isRunning());
+    }
+
+    private void renderTinyAsrTransferPage() {
+        boolean running = runningTinyAsr();
+        int title = running ? R.string.models_transfer_title : R.string.models_transfer_interrupted;
+        setTitle(title);
+        ui.back(header, titleOf(current()), this::handleBackNavigation);
+        ui.title(header, getString(title), null);
+        ((LinearLayout) findViewById(R.id.models_recovery)).removeAllViews();
+        renderTinyAsrProgress();
+
+        TinyAsrServiceTransfer.Update update = tinyAsrUpdate;
+        TinyAsrBatch.Snapshot interrupted = interruptedTinyAsr;
+        boolean cancelling = running ? update.attempt.handle.isStopped() : cancellingTinyAsr != null;
+        if (!running) {
+            ui.action(actions, true, getString(R.string.models_transfer_resume), R.drawable.ostt_download,
+                    () -> retryTinyAsr(interrupted)).setEnabled(!cancelling);
+        }
+        Button cancel = ui.action(actions, false,
+                getString(cancelling ? R.string.models_transfer_canceling : R.string.models_cancel_download),
+                0, () -> cancelTinyAsr(update, interrupted));
+        cancel.setId(R.id.btn_cancel_transfer);
+        cancel.setEnabled(!cancelling);
+    }
+
+    private void cancelTinyAsr(TinyAsrServiceTransfer.Update update, TinyAsrBatch.Snapshot interrupted) {
+        if (runningTinyAsr()) {
+            try {
+                ModelDownloadService.cancelTinyAsr(update);
+            } catch (IOException error) {
+                Log.w(TAG, "TinyASR setup could not be cancelled", error);
+                snackbar(getString(R.string.models_transfer_discard_failed));
+            }
+            renderPage();
+            return;
+        }
+        if (interrupted == null || interrupted != interruptedTinyAsr || cancellingTinyAsr != null) return;
+        cancellingTinyAsr = interrupted.token;
+        renderPage();
+        new Thread(() -> {
+            IOException failure = null;
+            try {
+                tinyAsrBatch.cancel(interrupted.token);
+            } catch (IOException error) {
+                failure = error;
+            }
+            IOException error = failure;
+            runOnUiThread(() -> {
+                cancellingTinyAsr = null;
+                if (!observingDownloads || isFinishing()) return;
+                if (error != null) {
+                    Log.w(TAG, "Interrupted TinyASR setup could not be cancelled", error);
+                    snackbar(getString(R.string.models_transfer_discard_failed));
+                }
+                recoverTinyAsr();
+            });
+        }, "tinyasr-cancel").start();
+    }
+
+    private void renderTinyAsrProgress() {
+        boolean running = runningTinyAsr();
+        TinyAsrBatch.Snapshot request = running ? tinyAsrUpdate.attempt.request : interruptedTinyAsr;
+        long downloaded = tinyAsrUpdate != null && request.token.equals(tinyAsrUpdate.attempt.request.token)
+                ? tinyAsrUpdate.downloaded : 0L;
+        String name = ModelCatalog.TINY_ASR;
+        if (!running && !expanded) {
+            name = pair(name, getString(R.string.models_transfer_interrupted));
+        } else if (running && downloaded >= request.downloadBytes) {
+            name = getString(R.string.models_named_transfer, name, getString(R.string.models_checking_installing));
+        }
+        showTransferProgress(name, downloaded, request.downloadBytes, !running);
+    }
+
     private void renderTransferPage() {
         ModelDownloadLifecycle.Snapshot snapshot = DOWNLOAD_LIFECYCLE.snapshot();
         ModelDescriptor model = ModelCatalog.findById(snapshot.modelId);
@@ -1485,6 +1670,11 @@ public class ModelsActivity extends AppCompatActivity {
         if (!copying && !failed && percent == 100) {
             name = getString(R.string.models_named_transfer, name, getString(R.string.models_checking_installing));
         }
+        showTransferProgress(name, bytes, total, failed);
+    }
+
+    private void showTransferProgress(String name, long bytes, long total, boolean failed) {
+        int percent = total <= 0L ? 0 : (int) Math.min(100.0, bytes * 100.0 / total);
         transferText.setText(name);
         visible(R.id.bar_transfer, !failed || bytes > 0L);
         visible(R.id.models_progress_labels, total > 0L && (!failed || bytes > 0L));
