@@ -464,7 +464,7 @@
       "capture_role": "Support",
       "purpose": "Choose a TinyASR language pack.",
       "navigation": "Models → All families and versions → TinyASR",
-      "state": "Twelve packs listed by language with their download sizes.",
+      "state": "Sixteen packs listed by language with their download sizes.",
       "expected": "Each row names every language in the pack. An installed pack shows its state.",
       "sources": [
         "app/src/main/java/dev/notune/transcribe/ModelsActivity.java",
