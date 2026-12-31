@@ -80,6 +80,7 @@ public final class ModelDownloadBoundaryTest {
         durableBatchRejectsLaterSelectionAndCatalogChanges();
         durableBatchVerifiesCachedInputsOffline();
         durableBatchStopsWhenItsDetectorFails();
+        foregroundBatchAttemptPausesRetriesAndCancels();
         aPackResumedAfterProcessDeathSavesItsLanguage();
         packsDownloadedInTurnKeepEachOthersLanguages();
         aFailedDetectorLeavesTheSavedLanguagesAlone();
@@ -212,6 +213,54 @@ public final class ModelDownloadBoundaryTest {
         assertEquals(1, failing.openCount, "failure of the planned detector prevents both pack transfers");
         assertEquals(ModelCatalog.tinyLanguageId().downloadUrl, failing.firstRequested.toString(),
                 "the coordinator uses the compact detector pin from the plan");
+        fixture.assertPriorSelection();
+    }
+
+    private static void foregroundBatchAttemptPausesRetriesAndCancels() throws Exception {
+        BatchFixture fixture = new BatchFixture();
+        ScriptedConnections firstNetwork = new ScriptedConnections();
+        TinyAsrBatch firstOwner = fixture.coordinator(firstNetwork);
+        TinyAsrServiceTransfer first = TinyAsrServiceTransfer.begin(firstOwner, fixture.plan(), fixture.detector, 1);
+        assertEquals(0, firstNetwork.openCount, "recording foreground consent does not begin traffic");
+        assertEquals(TinyAsrServiceTransfer.State.RUNNING, first.running(0).state, "the service can show queued progress");
+        firstNetwork.add(200, APPROVED, headers()).add(200, APPROVED, headers(), first.handle::interrupt);
+        AtomicLong downloaded = new AtomicLong();
+        try {
+            first.run((bytes, total) -> {
+                assertEquals(2L * APPROVED.length, total, "batch progress retains the approved aggregate size");
+                downloaded.set(bytes);
+            });
+            throw new AssertionError("the interrupted service attempt must stop");
+        } catch (IOException expected) {
+            TinyAsrServiceTransfer.Update paused = first.finished(downloaded.get(), null, expected);
+            assertEquals(TinyAsrServiceTransfer.State.PAUSED, paused.state, "service stop leaves a paused request");
+            assertEquals((long) APPROVED.length, paused.downloaded, "the completed first pack contributes to progress");
+        }
+
+        ScriptedConnections retryNetwork = new ScriptedConnections().add(200, APPROVED, headers());
+        TinyAsrBatch restarted = fixture.coordinator(retryNetwork);
+        assertEquals(first.request.token, restarted.recover().token, "restart recovers the exact request");
+        assertEquals(null, TinyAsrServiceTransfer.retry(restarted, UUID.randomUUID()), "stale retry does not enqueue");
+        TinyAsrServiceTransfer retry = TinyAsrServiceTransfer.retry(restarted, first.request.token);
+        assertFalse(retry == first, "retry is a distinct invocation of the same durable request");
+        assertEquals(0, retryNetwork.openCount, "a reserved retry starts only on service admission");
+        TinyAsrBatch.Prepared prepared = retry.run((bytes, total) -> downloaded.set(bytes));
+        assertEquals(1, retryNetwork.openCount, "retry skips the previously verified first pack");
+        assertTrue(retry.cancel(), "explicit cancellation durably revokes READY before a delayed callback");
+        assertEquals(TinyAsrBatch.State.CANCELLED, restarted.recover().state, "notification cancellation persists");
+        TinyAsrServiceTransfer.Update cancelled = retry.finished(downloaded.get(), prepared, null);
+        assertEquals(TinyAsrServiceTransfer.State.CANCELLED, cancelled.state, "late preparation is suppressed");
+        assertEquals(null, cancelled.prepared, "cancelled bytes cannot proceed to publication");
+        assertEquals(null, TinyAsrServiceTransfer.retry(restarted, first.request.token), "a revoked token cannot be retried");
+
+        ScriptedConnections none = new ScriptedConnections();
+        TinyAsrServiceTransfer replacement = TinyAsrServiceTransfer.begin(fixture.coordinator(none),
+                fixture.plan(), fixture.detector, 1);
+        assertFalse(retry.cancel(), "old invocation cannot cancel a different durable batch");
+        TinyAsrServiceTransfer.Update complete = replacement.finished(0, replacement.run((bytes, total) -> {}), null);
+        assertEquals(TinyAsrServiceTransfer.State.PREPARED, complete.state, "verified batch is prepared for publication");
+        assertEquals(replacement.request.token, complete.prepared.snapshot.token, "publish receives the exact prepared token");
+        assertEquals(0, none.openCount, "a new confirmed request can reuse verified parts without traffic");
         fixture.assertPriorSelection();
     }
 

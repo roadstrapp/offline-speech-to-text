@@ -1442,8 +1442,9 @@ public class ModelsActivity extends AppCompatActivity {
         startActivity(settings);
     }
 
-    private boolean transferBusy() {
-        return DOWNLOAD_LIFECYCLE.isRunning() || IMPORT_LIFECYCLE.isRunning();
+    boolean transferBusy() {
+        return DOWNLOAD_LIFECYCLE.isRunning() || IMPORT_LIFECYCLE.isRunning()
+                || ModelDownloadService.isPreparingTinyAsr();
     }
 
     private boolean needsLanguage(ModelDescriptor model) {

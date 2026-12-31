@@ -10,6 +10,7 @@ import android.content.ContextWrapper;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -20,6 +21,7 @@ import android.text.format.Formatter;
 
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
+import androidx.lifecycle.Lifecycle;
 
 import java.io.File;
 import java.io.IOException;
@@ -46,6 +48,8 @@ public final class ModelDownloadService extends Service {
     private static Request active;
     private static Activation activation;
     private static Consumer<String> activationObserver;
+    private static TinyAsrServiceTransfer.Update batchUpdate;
+    private static Consumer<TinyAsrServiceTransfer.Update> batchObserver;
 
     /** Keeps model load status separate from the completed transfer. */
     static final class Activation extends ContextWrapper {
@@ -94,12 +98,23 @@ public final class ModelDownloadService extends Service {
         final String token = UUID.randomUUID().toString();
         final ModelDescriptor model;
         final ModelDownloadTask.Listener listener;
-        final ModelDownloadTask.Handle handle = new ModelDownloadTask.Handle(new AtomicBoolean());
+        final TinyAsrServiceTransfer batch;
+        final ModelDownloadTask.Handle handle;
         boolean started;
+        IOException cancelFailure;
 
         Request(ModelDescriptor model, ModelDownloadTask.Listener listener) {
             this.model = model;
             this.listener = listener;
+            batch = null;
+            handle = new ModelDownloadTask.Handle(new AtomicBoolean());
+        }
+
+        Request(TinyAsrServiceTransfer batch) {
+            model = null;
+            listener = null;
+            this.batch = batch;
+            handle = batch.handle;
         }
     }
 
@@ -110,7 +125,7 @@ public final class ModelDownloadService extends Service {
     private final Runnable durationLimit = this::interruptOwned;
 
     static boolean request(Context context, ModelDescriptor model, String origin) {
-        if (!model.isVerifiedDownload() || model.auxiliary) return false;
+        if (active != null || !model.isVerifiedDownload() || model.auxiliary) return false;
         Context app = context.getApplicationContext();
         return OWNER.start(model.id, origin, listener -> {
             SharedPreferences preferences = app.getSharedPreferences(PREFS, MODE_PRIVATE);
@@ -133,6 +148,64 @@ public final class ModelDownloadService extends Service {
                 throw error;
             }
         });
+    }
+
+    // Called after the visible chooser confirms these exact artifacts and their download size.
+    static boolean requestTinyAsr(ModelsActivity foreground, TinyAsrBatch batch, PackCoveragePlan plan,
+                                  ModelDescriptor cachedDetector, long expectedRevision) throws IOException {
+        return canStartTinyAsr(foreground) && startTinyAsr(foreground,
+                TinyAsrServiceTransfer.begin(batch, plan, cachedDetector, expectedRevision));
+    }
+
+    // Recovery may show a durable request, but only a visible Retry starts another attempt.
+    static boolean retryTinyAsr(ModelsActivity foreground, TinyAsrBatch batch, UUID token) throws IOException {
+        return canStartTinyAsr(foreground) && startTinyAsr(foreground, TinyAsrServiceTransfer.retry(batch, token));
+    }
+
+    private static boolean canStartTinyAsr(ModelsActivity foreground) {
+        return Looper.myLooper() == Looper.getMainLooper() && !foreground.isFinishing()
+                && foreground.getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.STARTED)
+                && !foreground.transferBusy();
+    }
+
+    private static boolean startTinyAsr(Context context, TinyAsrServiceTransfer transfer) {
+        if (transfer == null) return false;
+        Request request = new Request(transfer);
+        Context app = context.getApplicationContext();
+        active = request;
+        Intent command = new Intent(app, ModelDownloadService.class)
+                .setAction(START).putExtra(EXTRA_TOKEN, request.token);
+        try {
+            ContextCompat.startForegroundService(app, command);
+        } catch (RuntimeException error) {
+            active = null;
+            publishBatchUpdate(transfer.finished(0L, null, error));
+            return false;
+        }
+        publishBatchUpdate(transfer.running(0L));
+        return true;
+    }
+
+    static boolean isPreparingTinyAsr() { return active != null && active.batch != null; }
+
+    static void observeTinyAsr(Consumer<TinyAsrServiceTransfer.Update> observer) {
+        batchObserver = observer;
+        if (batchUpdate != null) observer.accept(batchUpdate);
+    }
+
+    static void detachTinyAsr(Consumer<TinyAsrServiceTransfer.Update> observer) {
+        if (batchObserver == observer) batchObserver = null;
+    }
+
+    static boolean cancelTinyAsr(TinyAsrServiceTransfer.Update displayed) throws IOException {
+        return Looper.myLooper() == Looper.getMainLooper() && active != null && displayed != null
+                && displayed.state == TinyAsrServiceTransfer.State.RUNNING && displayed.attempt == active.batch
+                && active.batch.cancel();
+    }
+
+    private static void publishBatchUpdate(TinyAsrServiceTransfer.Update update) {
+        batchUpdate = update;
+        if (batchObserver != null) batchObserver.accept(update);
     }
 
     /** The previous process may have been stopped by Android or the user. */
@@ -183,7 +256,15 @@ public final class ModelDownloadService extends Service {
         Request request = active;
         if (CANCEL.equals(intent == null ? null : intent.getAction())) {
             if (request != null && request.token.equals(intent.getStringExtra(EXTRA_TOKEN))) {
-                request.handle.cancel();
+                if (request.batch == null) {
+                    request.handle.cancel();
+                } else {
+                    try {
+                        request.batch.cancel();
+                    } catch (IOException error) {
+                        request.cancelFailure = error;
+                    }
+                }
             }
             if (request == null) stopSelfResult(startId);
             return START_NOT_STICKY;
@@ -200,7 +281,8 @@ public final class ModelDownloadService extends Service {
             manager.createNotificationChannel(new NotificationChannel(CHANNEL,
                     getString(R.string.models_download_notification_channel),
                     NotificationManager.IMPORTANCE_LOW));
-            Notification notification = notification(request, 0L, 0L);
+            Notification notification = notification(request, 0L,
+                    request.batch == null ? 0L : request.batch.request.downloadBytes);
             if (Build.VERSION.SDK_INT >= 29) {
                 startForeground(NOTIFICATION_ID, notification,
                         ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
@@ -214,6 +296,10 @@ public final class ModelDownloadService extends Service {
             wakeLock.acquire(MAX_DURATION_MS);
             main.postDelayed(durationLimit, MAX_DURATION_MS);
             request.started = true;
+            if (request.batch != null) {
+                new Thread(() -> runTinyAsr(request), "tinyasr-preparation").start();
+                return START_NOT_STICKY;
+            }
             ModelDownloadTask.start(getFilesDir(), request.model, new ModelDownloadTask.Listener() {
                 @Override public void onStarted(ModelDownloadTask.Handle handle) {
                     // The cancellable handle was reserved before the service start.
@@ -223,14 +309,7 @@ public final class ModelDownloadService extends Service {
                     request.listener.onProgress(downloaded, total);
                     // Keep the UI snapshot current, but don't flood the system
                     // notification service on high-throughput connections.
-                    long now = SystemClock.elapsedRealtime();
-                    if (downloaded == total || now - lastNotification >= 750L) {
-                        lastNotification = now;
-                        main.post(() -> {
-                            if (owned == request) getSystemService(NotificationManager.class)
-                                    .notify(NOTIFICATION_ID, notification(request, downloaded, total));
-                        });
-                    }
+                    reportProgress(request, downloaded, total);
                 }
 
                 @Override public void onComplete(String installedName) {
@@ -242,9 +321,35 @@ public final class ModelDownloadService extends Service {
                 }
             }, request.handle);
         } catch (RuntimeException error) {
-            finish(request, null, getString(R.string.models_download_background_start_failed));
+            if (request.batch == null) {
+                finish(request, null, getString(R.string.models_download_background_start_failed));
+            } else {
+                finishTinyAsr(request, null, error);
+            }
         }
         return START_NOT_STICKY;
+    }
+
+    private void runTinyAsr(Request request) {
+        try {
+            TinyAsrBatch.Prepared prepared = request.batch.run(
+                    (downloaded, total) -> reportProgress(request, downloaded, total));
+            main.post(() -> finishTinyAsr(request, prepared, null));
+        } catch (IOException | RuntimeException error) {
+            main.post(() -> finishTinyAsr(request, null, error));
+        }
+    }
+
+    private void reportProgress(Request request, long downloaded, long total) {
+        long now = SystemClock.elapsedRealtime();
+        if (downloaded != total && now - lastNotification < 750L) return;
+        lastNotification = now;
+        main.post(() -> {
+            if (owned != request || (request.batch != null && request.handle.isStopped())) return;
+            getSystemService(NotificationManager.class)
+                    .notify(NOTIFICATION_ID, notification(request, downloaded, total));
+            if (request.batch != null) publishBatchUpdate(request.batch.running(downloaded));
+        });
     }
 
     private Notification notification(Request request, long downloaded, long total) {
@@ -254,17 +359,21 @@ public final class ModelDownloadService extends Service {
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Intent cancel = new Intent(this, ModelDownloadService.class)
                 .setAction(CANCEL).putExtra(EXTRA_TOKEN, request.token);
+        // PendingIntent identity ignores extras. Each batch attempt has a distinct Cancel action.
+        if (request.batch != null) cancel.setData(Uri.parse("ostt-download:" + request.token));
         PendingIntent stop = PendingIntent.getService(this, request.token.hashCode(), cancel,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         int percent = total > 0L ? (int) Math.min(100L, downloaded * 100L / total) : 0;
-        String progress = total <= 0L ? getString(R.string.models_downloading)
+        String progress = request.batch != null && (total <= 0L || percent == 100)
+                ? getString(R.string.models_verifying_files)
+                : total <= 0L ? getString(R.string.models_downloading)
                 : percent == 100 ? getString(R.string.models_checking_installing)
                 : getString(R.string.models_downloading_progress, percent,
                         Formatter.formatShortFileSize(this, downloaded),
                         Formatter.formatShortFileSize(this, total));
         return new NotificationCompat.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_sys_download)
-                .setContentTitle(ModelPresentation.shortName(request.model))
+                .setContentTitle(request.batch == null ? ModelPresentation.shortName(request.model) : ModelCatalog.TINY_ASR)
                 .setContentText(progress)
                 .setContentIntent(open)
                 .addAction(0, getString(R.string.models_cancel_download), stop)
@@ -273,6 +382,15 @@ public final class ModelDownloadService extends Service {
                 .setOnlyAlertOnce(true)
                 .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
                 .build();
+    }
+
+    private void finishTinyAsr(Request request, TinyAsrBatch.Prepared prepared, Throwable failure) {
+        if (active != request) return;
+        active = null;
+        owned = null;
+        finishForeground();
+        publishBatchUpdate(request.batch.finished(batchUpdate.downloaded, prepared,
+                request.cancelFailure == null ? failure : request.cancelFailure));
     }
 
     private void finish(Request request, String installed, String failure) {
