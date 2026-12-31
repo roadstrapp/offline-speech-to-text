@@ -124,6 +124,7 @@ final class ModelLanguageControls {
                         && !activeModel.supportsLanguage(tag)
                         ? R.string.models_unsupported_language
                         : R.string.models_language_saved);
+                update();
                 host.reload();
             }
 
@@ -169,7 +170,7 @@ final class ModelLanguageControls {
     void update() {
         Button button = activity.findViewById(R.id.btn_spoken_languages);
         TextView unavailable = activity.findViewById(R.id.text_spoken_languages_unavailable);
-        Button canaryAction = activity.findViewById(R.id.btn_spoken_languages_canary);
+        Button other = activity.findViewById(R.id.btn_spoken_languages_canary);
         ModelDescriptor active = host.activeModel();
         boolean ignoresChoice = active != null
                 && active.languageChoice == ModelDescriptor.Capability.UNSUPPORTED;
@@ -181,16 +182,24 @@ final class ModelLanguageControls {
         button.setEnabled(!ignoresChoice || summary != null);
         hintSpinner.setEnabled(summary == null || ignoresChoice);
         hintSpinner.setAlpha(summary == null || ignoresChoice ? 1f : 0.5f);
-        unavailable.setVisibility(ignoresChoice ? View.VISIBLE : View.GONE);
-        canaryAction.setVisibility(ignoresChoice ? View.VISIBLE : View.GONE);
+        // A pack for the missing language helps more than a model that follows the list.
+        ModelDescriptor pack = PackSetup.forMissingLanguages(activity.getFilesDir(), active);
+        unavailable.setVisibility(ignoresChoice && pack == null ? View.VISIBLE : View.GONE);
+        other.setVisibility(ignoresChoice || pack != null ? View.VISIBLE : View.GONE);
+        other.setEnabled(true);
+        if (pack != null) {
+            other.setText(activity.getString(R.string.models_compare_view, ModelPresentation.shortName(pack)));
+            other.setOnClickListener(v -> host.open(pack));
+            return;
+        }
         if (!ignoresChoice) return;
         unavailable.setText(activity.getString(R.string.spoken_languages_unavailable,
                 ModelPresentation.nameForFile(active.fileName)));
         ModelDescriptor canary = ModelCatalog.findByFileName("canary-1b-v2-Q4_K_M.gguf");
         boolean installed = host.isVerified(canary);
-        canaryAction.setText(installed
+        other.setText(installed
                 ? R.string.spoken_languages_use_canary : R.string.spoken_languages_get_canary);
-        canaryAction.setOnClickListener(v -> {
+        other.setOnClickListener(v -> {
             if (installed) host.use(canary);
             else if (canary != null) host.open(canary);
         });
