@@ -45,7 +45,11 @@ pub fn release_session_owner(owner: u8) {
         // start another one, even if the warmup thread has not woken yet.
         crate::models::try_apply_pending_download();
     }
-    let _ = SESSION_OWNER.compare_exchange(owner, 0, Ordering::SeqCst, Ordering::SeqCst);
+    if SESSION_OWNER.compare_exchange(owner, 0, Ordering::SeqCst, Ordering::SeqCst).is_ok()
+        && owner != OWNER_MODEL_INVALIDATION
+    {
+        crate::models::wake_deferred_download_reload();
+    }
 }
 
 /// A brief reservation only around invalidation, never around model loading.

@@ -1,7 +1,7 @@
 use crate::engine;
 use jni::objects::JObject;
 use jni::JNIEnv;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -10,6 +10,25 @@ use std::time::Duration;
 static RELOAD_GENERATION: AtomicU64 = AtomicU64::new(0);
 static PENDING_DOWNLOAD: AtomicU64 = AtomicU64::new(0);
 static DOWNLOAD_INVALIDATION: Mutex<()> = Mutex::new(());
+static DOWNLOAD_RELOAD_WAKE: (Mutex<u64>, Condvar) = (Mutex::new(0), Condvar::new());
+
+/// Called after releasing a capture reservation so deferred warmup can retry immediately.
+pub(crate) fn wake_deferred_download_reload() {
+    let (wake, changed) = &DOWNLOAD_RELOAD_WAKE;
+    let mut sequence = wake.lock().unwrap();
+    *sequence = sequence.wrapping_add(1);
+    changed.notify_all();
+}
+
+fn wait_for_reload_wake(observed: u64) -> u64 {
+    let (wake, changed) = &DOWNLOAD_RELOAD_WAKE;
+    let sequence = wake.lock().unwrap();
+    // Keep retrying if a model load or another short reservation delayed invalidation.
+    let (sequence, _) = changed
+        .wait_timeout_while(sequence, Duration::from_secs(1), |sequence| *sequence == observed)
+        .unwrap();
+    *sequence
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PendingDownloadRefresh {
@@ -110,6 +129,7 @@ fn reload_downloaded_model(env: JNIEnv, target: JObject) {
     let generation = RELOAD_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     PENDING_DOWNLOAD.store(generation, Ordering::SeqCst);
     std::thread::spawn(move || {
+        let mut observed = *DOWNLOAD_RELOAD_WAKE.0.lock().unwrap();
         loop {
             if RELOAD_GENERATION.load(Ordering::SeqCst) != generation { return; }
             if PENDING_DOWNLOAD.load(Ordering::SeqCst) == 0 ||
@@ -122,7 +142,7 @@ fn reload_downloaded_model(env: JNIEnv, target: JObject) {
                         "(Ljava/lang/String;)V", &[(&status).into()]);
                 }
             }
-            std::thread::sleep(Duration::from_secs(1));
+            observed = wait_for_reload_wake(observed);
         }
         // A killed process will load the installed marker naturally on restart.
         if RELOAD_GENERATION.load(Ordering::SeqCst) != generation { return; }

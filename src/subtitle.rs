@@ -281,7 +281,10 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_LiveSubtitleService_cle
     _class: JClass,
 ) {
     // Dropping the state drops the sender; the worker exits once the queue drains.
-    *LIVE_STATE.lock().unwrap() = None;
+    let stopped = LIVE_STATE.lock().unwrap().take().is_some();
+    if stopped {
+        crate::models::wake_deferred_download_reload();
+    }
 }
 
 #[no_mangle]
