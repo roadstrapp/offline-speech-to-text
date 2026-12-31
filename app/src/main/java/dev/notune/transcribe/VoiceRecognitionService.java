@@ -524,21 +524,6 @@ public class VoiceRecognitionService extends RecognitionService {
         }
     }
 
-    /**
-     * Transcribes an existing audio file named by {@link FileTranscriptionContract#EXTRA_AUDIO_URI}.
-     *
-     * <p>The caller grants read access to a {@code content:} Uri before {@code startListening};
-     * nothing here opens a microphone or launches an activity, so a caller running as a
-     * foreground service with the screen locked is served the same way. The session is
-     * attributed to the caller for the same reason as caller-supplied audio: the platform's
-     * RECORD_AUDIO data-delivery note guards a microphone this path never opens.
-     *
-     * <p>Decoding and inference use the bounded file pipeline shared with the share screen,
-     * with no interactive timeout, silence stop or session cap. The final transcript arrives
-     * through {@code onResults}; when {@link FileTranscriptionContract#EXTRA_OUTPUT_URI} is
-     * present it is first written there as UTF-8, and a failed write fails the request.
-     * {@code stopListening} does not end a file request early; {@code cancel} discards it.
-     */
     /** Returns the error a file request would fail with, or 0 when it can start. */
     private int fileRequestRejection(Uri audio, Uri output, boolean outputRequested,
             Callback callback, boolean hasCallerAudio) {
@@ -559,6 +544,21 @@ public class VoiceRecognitionService extends RecognitionService {
         return 0;
     }
 
+    /**
+     * Transcribes an existing audio file named by {@link FileTranscriptionContract#EXTRA_AUDIO_URI}.
+     *
+     * <p>The caller grants read access to a {@code content:} Uri before {@code startListening};
+     * nothing here opens a microphone or launches an activity, so a caller running as a
+     * foreground service with the screen locked is served the same way. The session is
+     * attributed to the caller for the same reason as caller-supplied audio: the platform's
+     * RECORD_AUDIO data-delivery note guards a microphone this path never opens.
+     *
+     * <p>Decoding and inference use the bounded file pipeline shared with the share screen,
+     * with no interactive timeout, silence stop or session cap. The final transcript arrives
+     * through {@code onResults}; when {@link FileTranscriptionContract#EXTRA_OUTPUT_URI} is
+     * present it is first written there as UTF-8, and a failed write fails the request.
+     * {@code stopListening} does not end a file request early; {@code cancel} discards it.
+     */
     private void startListeningFromFile(Uri audio, Uri output, Callback callback, int rejection,
             NativeCallbacks target, String biasingWords, String language, String modelIdentity) {
         attributeSessionToCaller(callback);
@@ -1051,9 +1051,9 @@ public class VoiceRecognitionService extends RecognitionService {
     // --- Native methods (implemented in src/recog_service.rs) ----------------
 
     private native void warmModel(android.content.Context target);
-    /** {@code biasingWords}: one word per line from {@link BiasingWords#sanitize}, or null. */
     private static native String snapshotModelIdentity(String path);
 
+    /** {@code biasingWords}: one word per line from {@link BiasingWords#sanitize}, or null. */
     private native void startListening(android.content.Context service, String biasingWords,
             String language, String modelIdentity);
     /** False when native code could not start and will deliver nothing for this request. */
