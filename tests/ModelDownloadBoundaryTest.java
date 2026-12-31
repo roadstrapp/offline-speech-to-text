@@ -37,7 +37,9 @@ public final class ModelDownloadBoundaryTest {
         ignoredRangeAndMismatchedValidatorRestartFromZero();
         interruptedResponseResumesAutomatically();
         interruptedResponseWithoutValidatorRestartsInOneRequest();
-        interruptedRestartPreservesPreviousBytes();
+        interruptedRestartPreservesPreviousBytes(true);
+        interruptedRestartPreservesPreviousBytes(false);
+        emptyRestartPreservesPreviousBytes();
         retryServerErrorKeepsStaging();
         truncatedAndOversizedBodiesNeverActivate();
         midStreamCancellationDiscardsStaging();
@@ -437,24 +439,45 @@ public final class ModelDownloadBoundaryTest {
                 "the retry replaces the unvalidated prefix with the verified complete body");
     }
 
-    private static void interruptedRestartPreservesPreviousBytes() throws Exception {
+    private static void interruptedRestartPreservesPreviousBytes(boolean duringBodyOpen) throws Exception {
         Path files = Files.createTempDirectory("ostt-retry-interrupted-test");
         ModelDownloadTask.Handle handle = new ModelDownloadTask.Handle(new AtomicBoolean());
         byte[] prefix = java.util.Arrays.copyOf(APPROVED, 9);
         ScriptedConnections connections = new ScriptedConnections()
                 .add(200, prefix, headers("ETag", "\"stable-tag\""), null, true)
-                .add(200, APPROVED, headers("ETag", "\"new-tag\""));
-        connections.connections.getLast().onBodyOpen = handle::interrupt;
+                .add(200, APPROVED, headers("ETag", "\"new-tag\""),
+                        duringBodyOpen ? null : handle::interrupt);
+        if (duringBodyOpen) connections.connections.getLast().onBodyOpen = handle::interrupt;
         Result result = new Result();
         ModelDownloadTask.runForTest(files.toFile(), descriptor(APPROVED), result, handle, connections);
         assertEquals("Download interrupted. Tap Download to resume.", result.failure,
                 "an OS stop during automatic restart reports interruption");
         assertEquals(2, connections.openCount, "an OS stop ends automatic recovery");
         assertFileBytes(files.resolve("models/.downloads/test-model.part"), prefix,
-                "a stop during body setup preserves the previous transfer's staged bytes");
+                duringBodyOpen ? "a stop opening the body preserves the staged bytes"
+                        : "a stop during the first replacement read preserves the staged bytes");
         assertEquals("\"stable-tag\"", Files.readString(
                         files.resolve("models/.downloads/test-model.validator")),
                 "the preserved bytes still have their original validator");
+    }
+
+    private static void emptyRestartPreservesPreviousBytes() throws Exception {
+        byte[] prefix = java.util.Arrays.copyOf(APPROVED, 9);
+        for (boolean timeOut : new boolean[] {false, true}) {
+            Path files = Files.createTempDirectory("ostt-retry-empty-test");
+            ScriptedConnections connections = new ScriptedConnections()
+                    .add(200, prefix, headers("ETag", "\"stable-tag\""), null, true)
+                    .add(200, new byte[0], headers("ETag", "\"new-tag\""), null, timeOut);
+            Result result = run(files, descriptor(APPROVED), connections, new AtomicBoolean());
+            assertTrue(result.failure != null && result.complete == null,
+                    "an empty replacement does not activate the model");
+            assertEquals(2, connections.openCount, "an empty replacement exhausts automatic recovery");
+            assertFileBytes(files.resolve("models/.downloads/test-model.part"), prefix,
+                    "an empty replacement preserves the previous transfer's staged bytes");
+            assertEquals("\"stable-tag\"", Files.readString(
+                            files.resolve("models/.downloads/test-model.validator")),
+                    "an empty replacement preserves the previous validator");
+        }
     }
 
     private static void retryServerErrorKeepsStaging() throws Exception {

@@ -257,6 +257,17 @@ final class ModelDownloadTask {
         IOException readFailure = null;
         try (BufferedInputStream input = body) {
             checkStopped(handle);
+            // Keep any existing prefix until the replacement body starts arriving.
+            byte[] buffer = new byte[1024 * 1024];
+            int read;
+            try {
+                read = input.read(buffer);
+            } catch (IOException error) {
+                throw new InterruptedResponse(error);
+            }
+            checkStopped(handle);
+            if (read <= 0 && !descriptor.auxiliary) throw new InterruptedResponse(null);
+
             boolean append = offset > 0;
             // A new response validator must never describe bytes from the old prefix.
             if (!append) Files.deleteIfExists(validatorFile.toPath());
@@ -268,24 +279,21 @@ final class ModelDownloadTask {
                         validatorOut.getChannel().force(true);
                     }
                 }
-                byte[] buffer = new byte[1024 * 1024];
-                while (true) {
-                    checkStopped(handle);
-                    int read;
-                    try {
-                        read = input.read(buffer);
-                    } catch (IOException error) {
-                        readFailure = error;
-                        break;
-                    }
-                    if (read == -1) break;
-                    checkStopped(handle);
+                while (read != -1) {
                     downloaded += read;
                     if (downloaded > descriptor.byteSize) {
                         throw new IOException("Download exceeded the expected size.");
                     }
                     output.write(buffer, 0, read);
                     listener.onProgress(downloaded, descriptor.byteSize);
+                    checkStopped(handle);
+                    try {
+                        read = input.read(buffer);
+                    } catch (IOException error) {
+                        readFailure = error;
+                        break;
+                    }
+                    if (read != -1) checkStopped(handle);
                 }
                 output.flush();
                 file.getChannel().force(true);
