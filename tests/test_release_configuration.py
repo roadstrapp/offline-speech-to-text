@@ -65,7 +65,7 @@ class ReleaseConfigurationTest(unittest.TestCase):
         engine = (ROOT / "src/engine.rs").read_text()
         self.assertIn('MISSING_BUNDLED_MODEL_ERROR', assets)
         self.assertIn('"No speech model installed. Open the app to download one."', engine)
-        self.assertIn('e.to_string() == assets::MISSING_BUNDLED_MODEL_ERROR', engine)
+        self.assertRegex(engine, r'\b\w+\.to_string\(\) == assets::MISSING_BUNDLED_MODEL_ERROR')
 
     def test_ime_system_mic_unmute_keeps_capture_and_native_autostop_has_a_callback(self):
         native = (ROOT / "src/voice_session.rs").read_text()
