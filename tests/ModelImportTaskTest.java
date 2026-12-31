@@ -4,8 +4,15 @@ import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 
 /** Executable tests for the manual-import storage boundary and retained lifecycle. */
@@ -15,6 +22,8 @@ public final class ModelImportTaskTest {
         defaultModelMismatchFailsClosed();
         unavailableAndEmptySourcesLeaveNoStaging();
         unsafeNamesAndUnexpectedErrorsFailClosed();
+        startupSweepsOnlyAbandonedImports();
+        concurrentImportKeepsItsOwnStaging();
         lifecycleSurvivesObserverReplacement();
     }
 
@@ -90,6 +99,81 @@ public final class ModelImportTaskTest {
                 "unexpected worker failure removes staging");
     }
 
+    private static void startupSweepsOnlyAbandonedImports() throws Exception {
+        Path files = Files.createTempDirectory("ostt-import-recovery-test");
+        Path models = Files.createDirectories(files.resolve("models"));
+        Path abandoned = Files.writeString(models.resolve("abandoned.GGUF.part"), "partial");
+        Path installed = Files.writeString(models.resolve("installed.gguf"), "installed");
+        Path pointer = Files.writeString(files.resolve("active_model"), "installed.gguf");
+        Path downloads = Files.createDirectory(models.resolve(".downloads"));
+        Path download = Files.writeString(downloads.resolve("resume.part"), "download");
+        Path unrelated = Files.writeString(models.resolve("notes.part"), "notes");
+
+        ModelImportTask.sweepAbandonedImports(files.toFile());
+
+        assertEquals(false, Files.exists(abandoned), "a just-abandoned import is swept on startup");
+        assertEquals("installed", Files.readString(installed), "installed model stays intact");
+        assertEquals("installed.gguf", Files.readString(pointer), "active model stays selected");
+        assertEquals("download", Files.readString(download), "resumable download bytes stay intact");
+        assertEquals("notes", Files.readString(unrelated), "other files stay intact");
+    }
+
+    private static void concurrentImportKeepsItsOwnStaging() throws Exception {
+        Path files = Files.createTempDirectory("ostt-concurrent-import-test");
+        Path staged = files.resolve("models/shared.gguf.part");
+        byte[] firstBytes = "first source".getBytes(StandardCharsets.UTF_8);
+        byte[] secondBytes = "second source".getBytes(StandardCharsets.UTF_8);
+        CountDownLatch firstCopy = new CountDownLatch(1);
+        CountDownLatch finishFirst = new CountDownLatch(1);
+        CountDownLatch secondStarted = new CountDownLatch(1);
+        Result first = new Result() {
+            @Override public void onProgress(long copied, long total) {
+                firstCopy.countDown();
+                try {
+                    assertEquals(true, finishFirst.await(5, TimeUnit.SECONDS),
+                            "the first import is allowed to finish");
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError(interrupted);
+                }
+            }
+        };
+
+        ExecutorService workers = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> firstImport = workers.submit(() -> ModelImportTask.runForTest(files.toFile(),
+                    "shared.gguf", firstBytes.length, () -> new ByteArrayInputStream(firstBytes), first));
+            assertEquals(true, firstCopy.await(5, TimeUnit.SECONDS), "the first import has staging");
+            Files.setLastModifiedTime(staged, FileTime.fromMillis(1));
+            ModelImportTask.sweepAbandonedImports(files.toFile());
+            assertEquals(true, Files.exists(staged), "a live import survives regardless of file age");
+
+            Future<Result> secondImport = workers.submit(() -> {
+                secondStarted.countDown();
+                return run(files, "shared.gguf", secondBytes.length,
+                        () -> new ByteArrayInputStream(secondBytes));
+            });
+            assertEquals(true, secondStarted.await(5, TimeUnit.SECONDS), "the second import starts");
+            try {
+                secondImport.get(200, TimeUnit.MILLISECONDS);
+                throw new AssertionError("the second import used staging owned by the first");
+            } catch (TimeoutException expected) {
+                finishFirst.countDown();
+            }
+            firstImport.get(5, TimeUnit.SECONDS);
+            Result second = secondImport.get(5, TimeUnit.SECONDS);
+            assertEquals("shared.gguf", first.installed, "first import installs under original name");
+            assertEquals("shared-2.gguf", second.installed, "second import keeps a separate name");
+            assertEquals("first source", Files.readString(files.resolve("models/" + first.installed)),
+                    "the first installed file has its own bytes");
+            assertEquals("second source", Files.readString(files.resolve("models/" + second.installed)),
+                    "the second installed file has its own bytes");
+        } finally {
+            finishFirst.countDown();
+            workers.shutdownNow();
+        }
+    }
+
     private static void lifecycleSurvivesObserverReplacement() {
         ModelImportLifecycle lifecycle = new ModelImportLifecycle();
         AtomicReference<ModelImportTask.Listener> task = new AtomicReference<>();
@@ -133,7 +217,7 @@ public final class ModelImportTaskTest {
         return result;
     }
 
-    private static final class Result implements ModelImportTask.Listener {
+    private static class Result implements ModelImportTask.Listener {
         long lastProgress;
         String installed;
         ModelImportTask.Failure failure;

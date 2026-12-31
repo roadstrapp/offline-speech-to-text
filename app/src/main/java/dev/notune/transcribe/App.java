@@ -29,6 +29,11 @@ public class App extends Application {
                 // start; setup must never crash or delay the app/IME UI.
                 Log.e(TAG, "Could not migrate settings schema", e);
             }
+            try {
+                ModelImportTask.sweepAbandonedImports(getFilesDir());
+            } catch (java.io.IOException | RuntimeException e) {
+                Log.e(TAG, "Could not clean unfinished model imports", e);
+            }
         }, "settings-migration");
         migration.start();
         ThemePrefs.apply(this);
