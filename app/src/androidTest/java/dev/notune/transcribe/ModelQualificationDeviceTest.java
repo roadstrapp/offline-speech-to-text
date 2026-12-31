@@ -164,6 +164,7 @@ final class ModelQualificationDeviceTest {
         SpokenLanguages.write(directory, java.util.Arrays.asList("cs", "sk"));
         select(pack.fileName);
         slovak("czech_and_slovak_list");
+        twoPacks(pack);
         SpokenLanguages.write(directory, java.util.Collections.singletonList("sk"));
         ModelDescriptor other = ModelCatalog.findByFileName(REFERENCE);
         download(other);
@@ -171,6 +172,46 @@ final class ModelQualificationDeviceTest {
         report.put("switch_to_reference", transcribe());
         select(pack.fileName);
         slovak("switch_back");
+    }
+
+    /** Each recording goes to the pack that writes its language, until the second pack is deleted. */
+    private void twoPacks(ModelDescriptor pack) throws Exception {
+        ModelDescriptor second = ModelCatalog.findByFileName("en-es-it-pt.tzf.gz");
+        download(second);
+        downloadDetector(ModelCatalog.tinyLanguageId(), pack.fileName);
+        SpokenLanguages.write(directory, java.util.Arrays.asList("sk", "en"));
+        select(pack.fileName);
+        for (int round = 1; round <= 2; round++) {
+            slovak("two_packs_slovak_" + round);
+            JSONObject english = transcribe();
+            report.put("two_packs_english_" + round, english);
+            check(english.getDouble("word_error_rate") <= 0.2, "two packs, English: " + english.getString("text"));
+        }
+
+        String before = loadedConfiguration();
+        java.lang.reflect.Method delete = ModelsActivity.class.getDeclaredMethod("confirmDelete", String.class);
+        delete.setAccessible(true);
+        test.runOnMainSync(() -> {
+            try { delete.invoke(models, second.fileName); }
+            catch (Exception error) { throw new AssertionError(error); }
+        });
+        long deadline = SystemClock.elapsedRealtime() + 60000;
+        String after = before;
+        while (after == null || after.equals(before) || !after.endsWith(";detector=")) {
+            check(SystemClock.elapsedRealtime() < deadline, "engine kept a deleted pack: " + after);
+            android.view.accessibility.AccessibilityNodeInfo window = test.getUiAutomation().getRootInActiveWindow();
+            if (window != null) {
+                for (android.view.accessibility.AccessibilityNodeInfo node
+                        : window.findAccessibilityNodeInfosByText(test.getTargetContext().getString(android.R.string.ok))) {
+                    if (node.isClickable()) node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK);
+                }
+            }
+            SystemClock.sleep(200);
+            after = loadedConfiguration();
+        }
+        check(!new File(new File(directory, "models"), second.fileName).exists(), "pack was not deleted");
+        report.put("after_pack_deletion", after);
+        slovak("one_pack_left");
     }
 
     private void slovak(String key) throws Exception {
