@@ -1640,9 +1640,9 @@ fn finalize(shared: Arc<Endpoint>, stream: Arc<Mutex<Option<SendStream>>>) {
             call_outcome(&mut env, target, 1, samples_to_ms(total_samples));
             call_error(&mut env, target, ERROR_NO_MATCH);
         }
-        if let Some(completion) = shared.background.cancel() {
-            let _ = completion.recv();
-        }
+        // There is no transcript to deliver. Release the slot even if the
+        // cancelled worker is still warming a cold engine.
+        let _ = shared.background.cancel();
         shared.inference_running.store(false, Ordering::SeqCst);
         clear_session(&shared);
         return;
