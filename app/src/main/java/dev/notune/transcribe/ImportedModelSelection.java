@@ -32,24 +32,21 @@ final class ImportedModelSelection {
             File lockFile = new File(filesDir, "model_install.lock");
             try (RandomAccessFile lockAccess = new RandomAccessFile(lockFile, "rw");
                  FileChannel lockChannel = lockAccess.getChannel();
-                 FileLock ignored = lockChannel.lock()) {
+                 FileLock ignored = lockChannel.lock();
+                 SelectionRevision.Gate gate = SelectionRevision.enter(filesDir)) {
                 if (setup == null) {
-                    activateWhileLocked(filesDir, modelName);
+                    PackActivation.setModelWhileLocked(filesDir, gate, modelName);
                 } else {
                     File file = new File(new File(filesDir, "models"), modelName);
                     if (!VerifiedModelProvenance.isVerified(filesDir, file, ModelCatalog.findByFileName(modelName))) {
                         throw new IOException("The language pack is no longer installed.");
                     }
-                    setup.activateWhileLocked(filesDir, modelName);
+                    setup.activateWhileLocked(filesDir, gate, modelName);
                 }
             }
         } finally {
             PROCESS_LOCK.unlock();
         }
-    }
-
-    static void activateWhileLocked(File filesDir, String modelName) throws IOException {
-        writeAtomically(new File(filesDir, ACTIVE_MODEL_FILE), modelName.getBytes(StandardCharsets.UTF_8));
     }
 
     static void writeAtomically(File destination, byte[] value) throws IOException {
@@ -67,14 +64,35 @@ final class ImportedModelSelection {
         }
     }
 
+    /** Retire an observed pointer only if it still selects the same missing file. */
+    static String clearMissing(File filesDir, String observed) throws IOException {
+        PROCESS_LOCK.lock();
+        try (RandomAccessFile lock = new RandomAccessFile(new File(filesDir, "model_install.lock"), "rw");
+             FileChannel channel = lock.getChannel();
+             FileLock ignored = channel.lock();
+             SelectionRevision.Gate gate = SelectionRevision.enter(filesDir)) {
+            PackActivation.restoreSnapshot(filesDir, gate);
+            byte[] pointer = PackActivation.readMarker(new File(filesDir, ACTIVE_MODEL_FILE));
+            String selected = pointer == null ? "" : new String(pointer, StandardCharsets.UTF_8).trim();
+            if (!selected.equals(observed) || selected.isEmpty()) return selected;
+            if (ModelInstaller.isSafeSpeechModelName(selected) &&
+                    !Files.notExists(new File(new File(filesDir, "models"), selected).toPath())) return selected;
+            PackActivation.setModelWhileLocked(filesDir, gate, null);
+            return "";
+        } finally {
+            PROCESS_LOCK.unlock();
+        }
+    }
+
     static void deactivate(File filesDir) throws IOException {
         PROCESS_LOCK.lock();
         try {
             File lockFile = new File(filesDir, "model_install.lock");
             try (RandomAccessFile lockAccess = new RandomAccessFile(lockFile, "rw");
                  FileChannel lockChannel = lockAccess.getChannel();
-                 FileLock ignored = lockChannel.lock()) {
-                Files.deleteIfExists(new File(filesDir, ACTIVE_MODEL_FILE).toPath());
+                 FileLock ignored = lockChannel.lock();
+                 SelectionRevision.Gate gate = SelectionRevision.enter(filesDir)) {
+                PackActivation.setModelWhileLocked(filesDir, gate, null);
                 Files.deleteIfExists(new File(filesDir, ACTIVE_MODEL_FILE + ".tmp").toPath());
             }
         } finally {

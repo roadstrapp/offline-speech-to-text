@@ -919,9 +919,6 @@ public class ModelsActivity extends AppCompatActivity {
             @Override public boolean isVerified(ModelDescriptor model) { return ModelsActivity.this.isVerified(model); }
             @Override public boolean busy() { return transferBusy(); }
             @Override public String readConfig(String name) { return ModelsActivity.this.readConfig(name); }
-            @Override public void writeConfig(String name, String value) {
-                ModelsActivity.this.writeConfig(name, value);
-            }
             @Override public void languagesChanged() { updateRecommendation(); }
             @Override public void reload() { reloadAfterPreferenceChange(); }
             @Override public void showMessage(int message) { snackbar(getString(message)); }
@@ -1036,8 +1033,7 @@ public class ModelsActivity extends AppCompatActivity {
             // Never drop a user's choice when storage is temporarily unreadable.
             if (!activeFile.isEmpty() && !installedNames.contains(activeFile)) {
                 try {
-                    ImportedModelSelection.deactivate(getFilesDir());
-                    activeFile = "";
+                    activeFile = ImportedModelSelection.clearMissing(getFilesDir(), activeFile);
                 } catch (IOException error) {
                     snackbar(getString(R.string.models_select_failed));
                 }
@@ -1613,14 +1609,11 @@ public class ModelsActivity extends AppCompatActivity {
                         snackbar(getString(R.string.models_busy));
                         return;
                     }
-                    if (!new File(modelsDir(), fileName).delete()) {
+                    try {
+                        ModelInstaller.remove(getFilesDir(), fileName);
+                    } catch (IOException error) {
                         snackbar(getString(R.string.models_delete_failed));
                         return;
-                    }
-                    try {
-                        VerifiedModelProvenance.forget(getFilesDir(), fileName);
-                    } catch (IOException ignored) {
-                        // A marker alone cannot verify the now-missing model.
                     }
                     if (fileName.equals(readConfig("active_model"))) {
                         // Another installed pack can still serve the remaining languages.

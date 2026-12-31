@@ -82,12 +82,12 @@ final class ModelInstaller {
                  FileChannel lockChannel = lockAccess.getChannel();
                  FileLock ignored = lockChannel.lock()) {
                 checkCancelled(cancelled);
-                PackActivation.recoverWhileLocked(filesDir);
                 File destination = new File(modelsDir, descriptor.fileName);
                 boolean same = destination.isFile() && destination.length() == descriptor.byteSize
                         && descriptor.sha256.equalsIgnoreCase(sha256(destination, cancelled));
-                synchronized (SpokenLanguages.class) {
-                    return publishWhileLocked(filesDir, staged, descriptor, destination, pack, same, cancelled);
+                try (SelectionRevision.Gate gate = SelectionRevision.enter(filesDir)) {
+                    PackActivation.restoreSnapshot(filesDir, gate);
+                    return publishWhileLocked(filesDir, gate, staged, descriptor, destination, pack, same, cancelled);
                 }
             }
         } finally {
@@ -95,11 +95,13 @@ final class ModelInstaller {
         }
     }
 
-    private static String publishWhileLocked(File filesDir, File staged, ModelDescriptor descriptor,
+    private static String publishWhileLocked(File filesDir, SelectionRevision.Gate gate,
+                                             File staged, ModelDescriptor descriptor,
                                              File destination, boolean pack, boolean same,
                                              BooleanSupplier cancelled) throws IOException {
         checkCancelled(cancelled);
         PackSetup languages = PackSetup.atInstall(filesDir, descriptor);
+        boolean recorded = same && VerifiedModelProvenance.isVerified(filesDir, destination, descriptor);
         if (same) {
             if (staged != null) Files.deleteIfExists(staged.toPath());
         } else {
@@ -107,6 +109,7 @@ final class ModelInstaller {
                 throw new IOException("A different model already uses this filename. Remove it and retry.");
             }
             if (staged == null) throw new IOException("Downloaded pack is missing. Tap Download to retry.");
+            if (!CleanupPack.FILE_NAME.equals(descriptor.fileName)) gate.advance();
             try {
                 Files.move(staged.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE,
                         StandardCopyOption.REPLACE_EXISTING);
@@ -115,11 +118,14 @@ final class ModelInstaller {
             }
         }
         try {
-            VerifiedModelProvenance.markVerified(filesDir, destination, descriptor);
+            if (!recorded) {
+                if (same && !CleanupPack.FILE_NAME.equals(descriptor.fileName)) gate.advance();
+                VerifiedModelProvenance.markVerified(filesDir, destination, descriptor);
+            }
             if (!descriptor.auxiliary) {
                 if (pack) checkCancelled(cancelled);
-                if (languages == null) ImportedModelSelection.activateWhileLocked(filesDir, destination.getName());
-                else languages.activateWhileLocked(filesDir, destination.getName());
+                if (languages == null) PackActivation.setModelWhileLocked(filesDir, gate, destination.getName());
+                else languages.activateWhileLocked(filesDir, gate, destination.getName());
             }
         } catch (IOException failure) {
             if (pack && !same) restoreStagedPack(filesDir, staged, destination, failure);
@@ -186,16 +192,42 @@ final class ModelInstaller {
             File lockFile = new File(filesDir, "model_install.lock");
             try (RandomAccessFile lockAccess = new RandomAccessFile(lockFile, "rw");
                  FileChannel lockChannel = lockAccess.getChannel();
-                 FileLock ignored = lockChannel.lock()) {
-            File destination = uniqueDestination(modelsDir, requestedName);
-            try {
-                Files.move(staged.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE);
-            } catch (AtomicMoveNotSupportedException unsupported) {
-                Files.move(staged.toPath(), destination.toPath());
+                 FileLock ignored = lockChannel.lock();
+                 SelectionRevision.Gate gate = SelectionRevision.enter(filesDir)) {
+                PackActivation.restoreSnapshot(filesDir, gate);
+                File destination = uniqueDestination(modelsDir, requestedName);
+                gate.advance();
+                try {
+                    Files.move(staged.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE);
+                } catch (AtomicMoveNotSupportedException unsupported) {
+                    Files.move(staged.toPath(), destination.toPath());
+                }
+                VerifiedModelProvenance.forget(filesDir, destination.getName());
+                PackActivation.setModelWhileLocked(filesDir, gate, destination.getName());
+                return destination.getName();
             }
-            VerifiedModelProvenance.forget(filesDir, destination.getName());
-            ImportedModelSelection.activateWhileLocked(filesDir, destination.getName());
-            return destination.getName();
+        } finally {
+            ImportedModelSelection.PROCESS_LOCK.unlock();
+        }
+    }
+
+    /** Remove the file and its verification receipt at a new inventory revision. */
+    static void remove(File filesDir, String fileName) throws IOException {
+        if (!isSafeSpeechModelName(fileName)) throw new IOException("Invalid model filename");
+        ImportedModelSelection.PROCESS_LOCK.lock();
+        try (RandomAccessFile lock = new RandomAccessFile(new File(filesDir, "model_install.lock"), "rw");
+             FileChannel channel = lock.getChannel();
+             FileLock ignored = channel.lock();
+             SelectionRevision.Gate gate = SelectionRevision.enter(filesDir)) {
+            PackActivation.restoreSnapshot(filesDir, gate);
+            File model = new File(new File(filesDir, "models"), fileName);
+            if (!model.isFile()) throw new IOException("The model is no longer installed.");
+            gate.advance();
+            Files.delete(model.toPath());
+            try {
+                VerifiedModelProvenance.forget(filesDir, fileName);
+            } catch (IOException ignoredCleanup) {
+                // A receipt on its own cannot verify a missing model.
             }
         } finally {
             ImportedModelSelection.PROCESS_LOCK.unlock();

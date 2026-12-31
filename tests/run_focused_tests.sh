@@ -85,6 +85,7 @@ javac -d "$OUT" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/PackCoveragePlan.java" \
   "$ROOT/tests/PackCoveragePlanTest.java" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/PackSetup.java" \
+  "$ROOT/app/src/main/java/dev/notune/transcribe/SelectionRevision.java" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/PackActivation.java" \
   "$ROOT/tests/PackSetupTest.java" \
   "$ROOT/tests/PendingTranscriptRecordTest.java" \

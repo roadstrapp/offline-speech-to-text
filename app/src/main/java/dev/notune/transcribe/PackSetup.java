@@ -108,12 +108,12 @@ final class PackSetup {
         if (step == Step.SAVE) SpokenLanguages.write(filesDir, languages);
     }
 
-    /** The caller holds the model installation lock and has verified the pack. */
-    void activateWhileLocked(File filesDir, String packFile) throws IOException {
+    /** The caller holds the model installation lock and selection gate and has verified the pack. */
+    void activateWhileLocked(File filesDir, SelectionRevision.Gate gate, String packFile) throws IOException {
         if (step == Step.SAVE) {
-            PackActivation.activateWhileLocked(filesDir, packFile, languages);
+            PackActivation.activateWhileLocked(filesDir, gate, packFile, languages);
         } else {
-            ImportedModelSelection.activateWhileLocked(filesDir, packFile);
+            PackActivation.setModelWhileLocked(filesDir, gate, packFile);
         }
     }
 

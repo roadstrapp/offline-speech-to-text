@@ -8,11 +8,15 @@ import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Arrays;
 import java.util.List;
 
-/** Undo log for activating a pack and changing its languages together. */
+/** Undo log for changing the active speech model and language markers. */
 final class PackActivation {
     private static final String PENDING = "pack_activation.pending";
     private static final String[] MARKERS = {
@@ -22,24 +26,83 @@ final class PackActivation {
 
     private PackActivation() {}
 
-    static void activateWhileLocked(File filesDir, String packFile, List<String> languages) throws IOException {
-        synchronized (SpokenLanguages.class) {
-            activateWithLanguagesLocked(filesDir, packFile, languages);
+    static boolean hasPending(File filesDir) throws IOException {
+        try {
+            Files.readAttributes(new File(filesDir, PENDING).toPath(), BasicFileAttributes.class);
+            return true;
+        } catch (NoSuchFileException absent) {
+            return false;
         }
     }
 
-    private static void activateWithLanguagesLocked(File filesDir, String packFile, List<String> languages)
-            throws IOException {
-        restoreSnapshot(filesDir);
+    static void activateWhileLocked(File filesDir, SelectionRevision.Gate gate, String packFile,
+                                    List<String> languages) throws IOException {
+        restoreSnapshot(filesDir, gate);
+        byte[][] previous = snapshot(filesDir);
+        byte[][] next = languageMarkers(filesDir, previous, languages);
+        next[2] = bytes(packFile);
+        apply(filesDir, gate, previous, next);
+    }
+
+    static void setModelWhileLocked(File filesDir, SelectionRevision.Gate gate, String model) throws IOException {
+        restoreSnapshot(filesDir, gate);
+        byte[][] previous = snapshot(filesDir);
+        byte[][] next = previous.clone();
+        next[2] = model == null ? null : bytes(model);
+        apply(filesDir, gate, previous, next);
+    }
+
+    static void setLanguages(File filesDir, List<String> languages) throws IOException {
+        try (SelectionRevision.Gate gate = SelectionRevision.enter(filesDir)) {
+            restoreSnapshot(filesDir, gate);
+            byte[][] previous = snapshot(filesDir);
+            apply(filesDir, gate, previous, languageMarkers(filesDir, previous, languages));
+        }
+    }
+
+    static boolean setHint(File filesDir, String hint) throws IOException {
+        try (SelectionRevision.Gate gate = SelectionRevision.enter(filesDir)) {
+            restoreSnapshot(filesDir, gate);
+            byte[][] previous = snapshot(filesDir);
+            byte[][] next = previous.clone();
+            String old = previous[1] == null ? "" : new String(previous[1], StandardCharsets.UTF_8).trim();
+            if (hint.equals(old) || (hint.isEmpty() && "auto".equalsIgnoreCase(old))) return false;
+            next[1] = bytes(hint.isEmpty() ? "auto" : hint);
+            return apply(filesDir, gate, previous, next);
+        }
+    }
+
+    private static byte[][] languageMarkers(File filesDir, byte[][] previous, List<String> codes) {
+        byte[][] next = previous.clone();
+        if (codes.size() >= 2) {
+            next[0] = bytes(String.join(",", SpokenLanguages.preferredOrder(filesDir, codes)));
+            next[1] = null;
+        } else {
+            next[0] = null;
+            if (codes.size() == 1) next[1] = bytes(codes.get(0));
+        }
+        return next;
+    }
+
+    private static byte[] bytes(String value) {
+        return value.getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static boolean apply(File filesDir, SelectionRevision.Gate gate, byte[][] previous,
+                                 byte[][] next) throws IOException {
+        if (Arrays.deepEquals(previous, next)) return false;
+        gate.read();
         File pending = new File(filesDir, PENDING);
-        ImportedModelSelection.writeAtomically(pending, snapshot(filesDir));
+        ImportedModelSelection.writeAtomically(pending, encode(previous));
         try {
-            SpokenLanguages.write(filesDir, languages);
-            ImportedModelSelection.activateWhileLocked(filesDir, packFile);
-            Files.delete(pending.toPath());
+            // Syncs the containing directory, including the undo log, before any marker changes.
+            gate.advance();
+            writeMarkers(filesDir, previous, next);
+            finish(filesDir, pending);
+            return true;
         } catch (IOException failure) {
             try {
-                restoreSnapshot(filesDir);
+                restoreSnapshot(filesDir, gate);
             } catch (IOException recoveryFailure) {
                 failure.addSuppressed(recoveryFailure);
             }
@@ -49,22 +112,28 @@ final class PackActivation {
 
     /** Run before any model or language preferences are read on process start. */
     static void recover(File filesDir) throws IOException {
-        if (!new File(filesDir, PENDING).exists()) return;
+        if (!hasPending(filesDir)) return;
         ImportedModelSelection.PROCESS_LOCK.lock();
         try (RandomAccessFile lock = new RandomAccessFile(new File(filesDir, "model_install.lock"), "rw");
              FileChannel channel = lock.getChannel();
-             FileLock ignored = channel.lock()) {
-            recoverWhileLocked(filesDir);
+             FileLock ignored = channel.lock();
+             SelectionRevision.Gate gate = SelectionRevision.enter(filesDir)) {
+            restoreSnapshot(filesDir, gate);
         } finally {
             ImportedModelSelection.PROCESS_LOCK.unlock();
         }
     }
 
-    private static byte[] snapshot(File filesDir) throws IOException {
+    private static byte[][] snapshot(File filesDir) throws IOException {
+        byte[][] result = new byte[MARKERS.length][];
+        for (int i = 0; i < MARKERS.length; i++) result[i] = readMarker(new File(filesDir, MARKERS[i]));
+        return result;
+    }
+
+    private static byte[] encode(byte[][] markers) throws IOException {
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
         try (DataOutputStream output = new DataOutputStream(buffer)) {
-            for (String marker : MARKERS) {
-                byte[] value = readMarker(new File(filesDir, marker));
+            for (byte[] value : markers) {
                 output.writeInt(value == null ? -1 : value.length);
                 if (value != null) output.write(value);
             }
@@ -72,15 +141,9 @@ final class PackActivation {
         return buffer.toByteArray();
     }
 
-    static void recoverWhileLocked(File filesDir) throws IOException {
-        synchronized (SpokenLanguages.class) {
-            restoreSnapshot(filesDir);
-        }
-    }
-
-    private static void restoreSnapshot(File filesDir) throws IOException {
+    static void restoreSnapshot(File filesDir, SelectionRevision.Gate gate) throws IOException {
+        if (!hasPending(filesDir)) return;
         File pending = new File(filesDir, PENDING);
-        if (!pending.exists()) return;
         byte[][] previous = new byte[MARKERS.length][];
         try (DataInputStream input = new DataInputStream(Files.newInputStream(pending.toPath()))) {
             for (int i = 0; i < previous.length; i++) {
@@ -92,18 +155,39 @@ final class PackActivation {
             }
             if (input.read() != -1) throw new IOException("Invalid pack activation snapshot");
         }
-        for (int i = 0; i < MARKERS.length; i++) {
-            File marker = new File(filesDir, MARKERS[i]);
-            if (Arrays.equals(previous[i], readMarker(marker))) continue;
-            if (previous[i] == null) Files.deleteIfExists(marker.toPath());
-            else ImportedModelSelection.writeAtomically(marker, previous[i]);
-        }
-        Files.delete(pending.toPath());
+        gate.advance();
+        writeMarkers(filesDir, snapshot(filesDir), previous);
+        finish(filesDir, pending);
     }
 
-    private static byte[] readMarker(File marker) throws IOException {
-        if (!marker.exists()) return null;
-        if (Files.size(marker.toPath()) > MAX_MARKER_BYTES) throw new IOException("Model setting is too large");
-        return Files.readAllBytes(marker.toPath());
+    private static void writeMarkers(File filesDir, byte[][] before, byte[][] after) throws IOException {
+        for (int i = 0; i < MARKERS.length; i++) {
+            if (Arrays.equals(before[i], after[i])) continue;
+            File marker = new File(filesDir, MARKERS[i]);
+            if (after[i] == null) Files.deleteIfExists(marker.toPath());
+            else ImportedModelSelection.writeAtomically(marker, after[i]);
+        }
+    }
+
+    private static void finish(File filesDir, File pending) throws IOException {
+        try (FileChannel directory = FileChannel.open(filesDir.toPath(), StandardOpenOption.READ)) {
+            directory.force(true);
+            Files.delete(pending.toPath());
+            directory.force(true);
+        }
+    }
+
+    static byte[] readMarker(File marker) throws IOException {
+        try (DataInputStream input = new DataInputStream(Files.newInputStream(marker.toPath()))) {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            byte[] buffer = new byte[1024];
+            for (int n; (n = input.read(buffer)) != -1; ) {
+                if (n > MAX_MARKER_BYTES - bytes.size()) throw new IOException("Model setting is too large");
+                bytes.write(buffer, 0, n);
+            }
+            return bytes.toByteArray();
+        } catch (NoSuchFileException missing) {
+            return null;
+        }
     }
 }

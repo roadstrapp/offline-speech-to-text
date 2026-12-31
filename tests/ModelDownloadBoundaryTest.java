@@ -6,6 +6,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.RandomAccessFile;
+import java.io.UncheckedIOException;
 import java.net.HttpURLConnection;
 import java.net.SocketTimeoutException;
 import java.net.URL;
@@ -23,6 +24,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
 
 /** Executable downloader/installer trust-boundary regression tests. */
 public final class ModelDownloadBoundaryTest {
@@ -79,6 +81,8 @@ public final class ModelDownloadBoundaryTest {
         durableBatchCancellationReusesOnlyVerifiedCompleteParts();
         durableBatchRejectsLaterSelectionAndCatalogChanges();
         durableBatchVerifiesCachedInputsOffline();
+        durableBatchRejectsLaterLanguageAndCompanionChanges();
+        legacySelectionUpgradesAndRetainsTheBatchReceipt();
         durableBatchStopsWhenItsDetectorFails();
         foregroundBatchAttemptPausesRetriesAndCancels();
         aPackResumedAfterProcessDeathSavesItsLanguage();
@@ -200,6 +204,77 @@ public final class ModelDownloadBoundaryTest {
         fixture.assertPriorSelection();
     }
 
+    private static void durableBatchRejectsLaterLanguageAndCompanionChanges() throws Exception {
+        BatchFixture fixture = new BatchFixture();
+        File filesDir = fixture.files.toFile();
+        Path models = Files.createDirectories(fixture.files.resolve("models"));
+        Path english = Files.write(models.resolve(fixture.english.fileName), APPROVED);
+        Path german = Files.write(models.resolve(fixture.german.fileName), APPROVED);
+        VerifiedModelProvenance.markVerified(filesDir, german.toFile(), fixture.german);
+        SpokenLanguages.write(filesDir, List.of("en", "de"));
+        PackCoveragePlan plan = PackCoveragePlan.plan(List.of("en", "de"), null,
+                fixture.packs, fixture.packs, true);
+        ScriptedConnections none = new ScriptedConnections();
+        TinyAsrBatch coordinator = fixture.coordinator(none, () -> {
+            try {
+                return SelectionRevision.read(filesDir).revision;
+            } catch (IOException failure) {
+                throw new UncheckedIOException(failure);
+            }
+        });
+
+        coordinator.begin(plan, fixture.detector, SelectionRevision.read(filesDir).revision);
+        SpokenLanguages.write(filesDir, List.of("en", "es"));
+        assertEquals(TinyAsrBatch.State.STALE, coordinator.recover().state,
+                "changing only a secondary language invalidates a prepared selection");
+        assertEquals(List.of("en", "es"), SpokenLanguages.read(filesDir), "the latest choice persists");
+
+        TinyAsrBatch.Snapshot request = coordinator.begin(plan, fixture.detector,
+                SelectionRevision.read(filesDir).revision);
+        assertEquals(TinyAsrBatch.State.READY, fixture.run(coordinator, request.token).snapshot.state,
+                "an unchanged revision can prepare matching cached inputs");
+        ModelInstaller.remove(filesDir, fixture.german.fileName);
+        assertEquals(TinyAsrBatch.State.STALE, coordinator.recover().state,
+                "removing an inactive companion invalidates a ready selection");
+        assertEquals("original.gguf", Files.readString(fixture.files.resolve("active_model")),
+                "removing the companion leaves the active model marker intact");
+        assertTrue(Files.isRegularFile(english), "the other verified input stays installed");
+        assertEquals(0, none.openCount, "stale and all-cached plans never reopen the network");
+    }
+
+    private static void legacySelectionUpgradesAndRetainsTheBatchReceipt() throws Exception {
+        BatchFixture fixture = new BatchFixture(Files.createTempDirectory("ostt-legacy-selection"));
+        Files.writeString(fixture.files.resolve("active_model"), "original.gguf");
+        Files.writeString(fixture.files.resolve(SpokenLanguages.HINT_FILE), "sk");
+        File filesDir = fixture.files.toFile();
+        assertEquals(0L, SelectionRevision.read(filesDir).revision, "legacy markers start at revision zero");
+        assertFalse(Files.exists(fixture.files.resolve("selection_revision")), "legacy reads do not write");
+        ImportedModelSelection.activate(filesDir, "original.gguf");
+        assertFalse(SpokenLanguages.writeHint(filesDir, "sk"), "same hint is a no-op on a legacy install");
+        assertEquals(0L, SelectionRevision.read(filesDir).revision, "legacy no-ops do not invent a revision");
+        fixture.assertPriorSelection();
+
+        UUID token = UUID.randomUUID();
+        try (SelectionRevision.Gate gate = SelectionRevision.enter(filesDir)) {
+            assertEquals(1L, gate.commitBatch(token).revision, "first durable record upgrades the old install");
+        }
+        assertTrue(SpokenLanguages.writeHint(filesDir, "de"), "a changed hint updates the revision");
+        SelectionRevision.State state = SelectionRevision.read(filesDir);
+        assertEquals(2L, state.revision, "ordinary writes advance the persisted revision");
+        assertEquals(token, state.completedBatch, "ordinary writes retain the batch recovery receipt");
+        assertEquals(1L, state.completedRevision, "receipt keeps its original publication revision");
+        assertEquals("de", SpokenLanguages.fixedHint(filesDir), "the latest hint remains visible");
+
+        Files.write(fixture.files.resolve("selection_revision"), new byte[]{1, 2, 3});
+        try {
+            SpokenLanguages.writeHint(filesDir, "it");
+            throw new AssertionError("an invalid durable revision must block selection writes");
+        } catch (IOException expected) {
+            assertEquals("de", SpokenLanguages.fixedHint(filesDir), "corruption cannot overwrite the hint");
+            assertFalse(PackActivation.hasPending(filesDir), "corruption does not start a marker transaction");
+        }
+    }
+
     private static void durableBatchStopsWhenItsDetectorFails() throws Exception {
         BatchFixture fixture = new BatchFixture();
         Files.delete(fixture.files.resolve("aux-models/tinylid.bin.gz"));
@@ -293,7 +368,11 @@ public final class ModelDownloadBoundaryTest {
         }
 
         TinyAsrBatch coordinator(ScriptedConnections connections) {
-            return new TinyAsrBatch(files.toFile(), revision::get, catalog::get,
+            return coordinator(connections, revision::get);
+        }
+
+        TinyAsrBatch coordinator(ScriptedConnections connections, LongSupplier currentRevision) {
+            return new TinyAsrBatch(files.toFile(), currentRevision, catalog::get,
                     (root, stage, descriptor, listener, handle) ->
                             ModelDownloadTask.stageForBatch(root, stage, descriptor, listener, handle, connections));
         }
@@ -575,6 +654,7 @@ public final class ModelDownloadBoundaryTest {
     private static void aKilledPackActivationRestoresThePreviousSettings() throws Exception {
         Path files = withLanguage("en");
         ImportedModelSelection.activate(files.toFile(), "original.gguf");
+        long beforeCrash = SelectionRevision.read(files.toFile()).revision;
         ModelDescriptor pack = pack("crash", "cs", "sk");
         choose(files, pack, "sk");
         Path part = files.resolve("models/.downloads/crash.part");
@@ -607,7 +687,15 @@ public final class ModelDownloadBoundaryTest {
         assertTrue(VerifiedModelProvenance.isVerified(files.toFile(), files.resolve("models")
                 .resolve(pack.fileName).toFile(), pack), "the destination already has its verification receipt");
 
+        try {
+            SelectionRevision.read(files.toFile());
+            throw new AssertionError("an interrupted activation cannot authorize a selection read");
+        } catch (IOException expected) {
+            assertTrue(expected.getMessage().contains("recovery is pending"), "read requires recovery");
+        }
         PackActivation.recover(files.toFile());
+        assertTrue(SelectionRevision.read(files.toFile()).revision > beforeCrash,
+                "recovery cannot revive a reader from before the interrupted install");
         assertEquals("en", SpokenLanguages.fixedHint(files.toFile()), "startup rolls back the incomplete language edit");
         assertFileBytes(files.resolve("active_model"), "original.gguf".getBytes(StandardCharsets.UTF_8),
                 "startup keeps the old model");
