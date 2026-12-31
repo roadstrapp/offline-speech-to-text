@@ -143,6 +143,10 @@ public final class RecognitionModelReadinessTest {
         assert SpokenLanguages.missingDetector(multi, plCsSk, skEn) == null;
         assert SpokenLanguages.missingDetector(multi, whisper, skEn) == ModelCatalog.languageId();
         assert SpokenLanguages.missingDetector(multi, whisper, Arrays.asList("sk")) == null;
+        // Nano doesn't write Slovak, so the detector would not make it usable.
+        assert SpokenLanguages.missingDetector(multi, ModelCatalog.findByFileName(ModelCatalog.COHERE_2_NANO_FILE), skEn) == null;
+        assert SpokenLanguages.missingDetector(multi, ModelCatalog.findByFileName(ModelCatalog.COHERE_2_NANO_FILE),
+                Arrays.asList("de", "en")) == ModelCatalog.languageId();
         for (String none : new String[] {ModelCatalog.GRANITE_5_FILE, ModelCatalog.PARAKEET_V2_FILE,
                 "parakeet-tdt-0.6b-v3-Q8_0.gguf", "whisper-tiny.en-Q4_K_M.gguf"}) {
             assert SpokenLanguages.missingDetector(multi, ModelCatalog.findByFileName(none), skEn) == null : none;

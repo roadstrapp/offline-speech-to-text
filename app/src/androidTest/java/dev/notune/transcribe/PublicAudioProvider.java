@@ -14,14 +14,15 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.security.MessageDigest;
 
-/** Test APK provider: serves two fixed public benchmark clips, never app-private data. */
+/** Test APK provider: serves three fixed public benchmark clips, never app-private data. */
 public final class PublicAudioProvider extends ContentProvider {
     private static final String AUTHORITY = "app.offlinespeechtotext.validation.test.public_audio";
+    private static final String LELECHKA = "librispeech-lelechka.wav";
     @Override public boolean onCreate() { return true; }
     private String name(Uri uri) throws FileNotFoundException {
         String name = uri.getLastPathSegment();
         if (!AUTHORITY.equals(uri.getAuthority()) || !"content".equals(uri.getScheme())
-                || !("bench.wav".equals(name) || "fleurs-sk.wav".equals(name))
+                || !("bench.wav".equals(name) || "fleurs-sk.wav".equals(name) || LELECHKA.equals(name))
                 || !uri.getPath().equals("/" + name)) throw new FileNotFoundException("Unknown public fixture");
         return name;
     }
@@ -41,6 +42,7 @@ public final class PublicAudioProvider extends ContentProvider {
             }
             String expected = "bench.wav".equals(name)
                     ? "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e"
+                    : LELECHKA.equals(name) ? "0a352658b41fba37167a9fde5d3aeee20587ce7ceeee9a5e4505b6a0311911bd"
                     : "87bb277cd46efdae0747510be7c6c63cd2a0bc37fcd31645fc09113887d45a9b";
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
             StringBuilder hex = new StringBuilder();

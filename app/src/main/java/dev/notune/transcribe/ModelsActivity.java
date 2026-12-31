@@ -1256,7 +1256,7 @@ public class ModelsActivity extends AppCompatActivity {
                 DOWNLOAD_LIFECYCLE.clearTerminal();
                 if (!ModelDownloadService.hasActivation(snapshot.installedName)) {
                     showModelStatus(getString(R.string.models_loading));
-                    reloadDownloadedModelNative();
+                    reloadModelWhenIdle();
                 }
                 installed();
             } else if ("Download cancelled.".equals(snapshot.failure)) {
@@ -1458,7 +1458,8 @@ public class ModelsActivity extends AppCompatActivity {
         if (transferBusy()) { snackbar(getString(R.string.models_busy)); return; }
         ModelDescriptor model = ModelCatalog.findByFileName(fileNameOrNull);
         if (needsLanguageChange(model)
-                || offersDetector(model, () -> selectModel(fileNameOrNull))) return;
+                // The name alone doesn't say what an unverified import needs.
+                || offersDetector(isVerified(model) ? model : null, () -> selectModel(fileNameOrNull))) return;
         try {
             if (fileNameOrNull == null) {
                 ImportedModelSelection.deactivate(getFilesDir());
@@ -1470,7 +1471,9 @@ public class ModelsActivity extends AppCompatActivity {
             return;
         }
         showModelStatus(getString(R.string.models_loading));
-        reloadModel(this);
+        // Without a selection, the deleted model may still be writing a recording or live subtitles.
+        if (fileNameOrNull == null) reloadModelWhenIdle();
+        else reloadModel(this);
         installed();
     }
 
@@ -1503,7 +1506,7 @@ public class ModelsActivity extends AppCompatActivity {
                         selectModel(null);
                     } else {
                         // The engine may have this pack loaded beside the active one. Reload when nothing uses it.
-                        if (fileName.endsWith(ModelInstaller.PACK_EXTENSION)) reloadDownloadedModelNative();
+                        if (fileName.endsWith(ModelInstaller.PACK_EXTENSION)) reloadModelWhenIdle();
                         if (page == PAGE_IMPORTED || page == PAGE_DETAIL) handleBackNavigation();
                         refreshList();
                     }
@@ -1677,7 +1680,11 @@ public class ModelsActivity extends AppCompatActivity {
         reloadModelNative(ModelDownloadService.beginActivation(activity, ""));
     }
 
+    private void reloadModelWhenIdle() {
+        reloadDownloadedModelNative(ModelDownloadService.beginActivation(this, ""));
+    }
+
     private native void reloadModelNative(ModelDownloadService.Activation activation);
 
-    private native void reloadDownloadedModelNative();
+    private native void reloadDownloadedModelNative(ModelDownloadService.Activation activation);
 }

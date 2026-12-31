@@ -133,9 +133,10 @@ fn reload_downloaded_model(env: JNIEnv, target: JObject) {
 #[no_mangle]
 pub unsafe extern "system" fn Java_dev_notune_transcribe_ModelsActivity_reloadDownloadedModelNative(
     env: JNIEnv,
-    activity: JObject,
+    _activity: JObject,
+    target: JObject,
 ) {
-    reload_downloaded_model(env, activity);
+    reload_downloaded_model(env, target);
 }
 
 #[no_mangle]

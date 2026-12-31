@@ -187,6 +187,7 @@ final class ModelQualificationDeviceTest {
         // The second pack has neither saved language; the first one still writes both.
         ModelDescriptor second = ModelCatalog.findByFileName("en-es-it-pt.tzf.gz");
         download(second);
+        if (report.optBoolean("download_reused_" + second.id)) select(second.fileName);
         slovak("second_pack_active");
         SpokenLanguages.write(directory, java.util.Arrays.asList("sk", "en"));
         select(pack.fileName);

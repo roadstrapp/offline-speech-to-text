@@ -85,7 +85,9 @@ final class SpokenLanguages {
             needed = ModelGuidance.isLanguagePack(model)
                     ? ModelGuidance.installedPackLanguages(filesDir, model, spoken, "").size() > 1
                     : !ModelGuidance.isEnglishOnly(model) && !ModelGuidance.isAutomaticGranite(model)
-                            && !"Parakeet".equals(model.architecture);
+                            && !"Parakeet".equals(model.architecture)
+                            // The engine refuses other languages, with or without a detector.
+                            && (model.languages.isEmpty() || model.languages.containsAll(spoken));
         }
         return needed && !detectorInstalled(filesDir, model) ? detectorFor(model) : null;
     }

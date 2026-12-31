@@ -5,6 +5,7 @@ import android.widget.ProgressBar;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.lifecycle.DefaultLifecycleObserver;
+import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.LifecycleOwner;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
@@ -22,9 +23,23 @@ final class ModelDownloadDialog {
 
     private ModelDownloadDialog() {}
 
+    /** Android refuses to start a transfer from the background, so wait until the screen is back. */
+    private static void whenVisible(LifecycleOwner owner, Runnable action) {
+        if (owner.getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.STARTED)) {
+            action.run();
+            return;
+        }
+        owner.getLifecycle().addObserver(new DefaultLifecycleObserver() {
+            @Override public void onStart(LifecycleOwner visible) {
+                visible.getLifecycle().removeObserver(this);
+                action.run();
+            }
+        });
+    }
+
     /**
      * @param afterInstall optional extra step on the download thread, such as unpacking
-     * @param onDone runs on the UI thread after a successful download
+     * @param onDone runs on the UI thread after a successful download, once the screen is visible
      */
     static void start(AppCompatActivity activity, File filesDir, ModelDescriptor descriptor,
                       CharSequence progressTitle, CharSequence failureTitle,
@@ -83,7 +98,7 @@ final class ModelDownloadDialog {
                     // A cancelled language download must not reopen its picker.
                     if (cancelled.get() && afterInstall == null) return;
                     progress.dismiss();
-                    onDone.run();
+                    whenVisible(owner, onDone);
                 });
             }
 
