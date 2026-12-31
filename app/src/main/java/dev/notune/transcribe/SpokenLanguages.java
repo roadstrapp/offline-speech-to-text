@@ -39,7 +39,7 @@ final class SpokenLanguages {
      * supplies it per utterance. Preserve the fixed hint, previous first language or device
      * language as the first candidate for audio too short to identify.
      */
-    static void write(File filesDir, List<String> codes) throws IOException {
+    static synchronized void write(File filesDir, List<String> codes) throws IOException {
         File list = new File(filesDir, LIST_FILE);
         File hint = new File(filesDir, HINT_FILE);
         if (codes.size() >= 2) {

@@ -28,15 +28,34 @@ final class ModelInstaller {
 
     static String installVerified(File filesDir, File staged, ModelDescriptor descriptor,
                                   BooleanSupplier cancelled) throws IOException {
+        return placeAndActivate(filesDir, staged, descriptor, cancelled);
+    }
+
+    static String resumeInstalledPack(File filesDir, ModelDescriptor descriptor,
+                                      BooleanSupplier cancelled) throws IOException {
+        return placeAndActivate(filesDir, null, descriptor, cancelled);
+    }
+
+    static boolean hasInstalledPackBytes(File filesDir, ModelDescriptor descriptor) {
+        if (descriptor == null || descriptor.auxiliary || !descriptor.isVerifiedDownload()
+                || !ModelGuidance.isLanguagePack(descriptor) || !isSafeSpeechModelName(descriptor.fileName)) return false;
+        File file = new File(new File(filesDir, "models"), descriptor.fileName);
+        return file.isFile() && file.length() == descriptor.byteSize;
+    }
+
+    private static String placeAndActivate(File filesDir, File staged, ModelDescriptor descriptor,
+                                           BooleanSupplier cancelled) throws IOException {
         checkCancelled(cancelled);
-        if (!staged.isFile()) throw new IOException("staged model is missing");
         if (descriptor == null || !descriptor.isVerifiedDownload()
                 || !(isSafeSpeechModelName(descriptor.fileName)
                     || descriptor.auxiliary && isSafeArchiveName(descriptor.fileName))) {
             throw new IOException("verified model descriptor is invalid");
         }
-        if (staged.length() != descriptor.byteSize
-                || !descriptor.sha256.equalsIgnoreCase(sha256(staged, cancelled))) {
+        boolean pack = !descriptor.auxiliary && ModelGuidance.isLanguagePack(descriptor);
+        if (staged == null && !pack) throw new IOException("Only a language pack can be resumed from its destination.");
+        if (staged != null && !staged.isFile()) throw new IOException("staged model is missing");
+        if (staged != null && (staged.length() != descriptor.byteSize
+                || !descriptor.sha256.equalsIgnoreCase(sha256(staged, cancelled)))) {
             throw new IOException("staged model failed integrity verification");
         }
         checkCancelled(cancelled);
@@ -50,49 +69,58 @@ final class ModelInstaller {
             try (RandomAccessFile lockAccess = new RandomAccessFile(lockFile, "rw");
                  FileChannel lockChannel = lockAccess.getChannel();
                  FileLock ignored = lockChannel.lock()) {
-            checkCancelled(cancelled);
-            PackSetup languages = PackSetup.atInstall(filesDir, descriptor);
-            File destination = new File(modelsDir, descriptor.fileName);
-            boolean same = destination.isFile() && destination.length() == descriptor.byteSize
-                    && descriptor.sha256.equalsIgnoreCase(sha256(destination, cancelled));
-            checkCancelled(cancelled);
-            if (same) {
-                Files.deleteIfExists(staged.toPath());
-            } else {
-                if (destination.exists() && !descriptor.auxiliary) {
-                    throw new IOException("A different model already uses this filename. Remove it and retry.");
+                checkCancelled(cancelled);
+                PackActivation.recoverWhileLocked(filesDir);
+                File destination = new File(modelsDir, descriptor.fileName);
+                boolean same = destination.isFile() && destination.length() == descriptor.byteSize
+                        && descriptor.sha256.equalsIgnoreCase(sha256(destination, cancelled));
+                synchronized (SpokenLanguages.class) {
+                    return publishWhileLocked(filesDir, staged, descriptor, destination, pack, same, cancelled);
                 }
-                try {
-                    Files.move(staged.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE,
-                            StandardCopyOption.REPLACE_EXISTING);
-                } catch (AtomicMoveNotSupportedException unsupported) {
-                    Files.move(staged.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                }
-            }
-            boolean pack = !descriptor.auxiliary && ModelGuidance.isLanguagePack(descriptor);
-            try {
-                VerifiedModelProvenance.markVerified(filesDir, destination, descriptor);
-                if (!descriptor.auxiliary) {
-                    if (pack) checkCancelled(cancelled);
-                    if (languages == null) ImportedModelSelection.activateWhileLocked(filesDir, destination.getName());
-                    else languages.activateWhileLocked(filesDir, destination.getName());
-                }
-            } catch (IOException failure) {
-                if (pack && !same) restoreStagedPack(filesDir, staged, destination, failure);
-                throw failure;
-            }
-            if (pack) {
-                try {
-                    PackSetup.forget(filesDir, descriptor);
-                } catch (IOException ignoredCleanup) {
-                    // Activation already committed. Stale choices are swept with other staging files.
-                }
-            }
-            return destination.getName();
             }
         } finally {
             ImportedModelSelection.PROCESS_LOCK.unlock();
         }
+    }
+
+    private static String publishWhileLocked(File filesDir, File staged, ModelDescriptor descriptor,
+                                             File destination, boolean pack, boolean same,
+                                             BooleanSupplier cancelled) throws IOException {
+        checkCancelled(cancelled);
+        PackSetup languages = PackSetup.atInstall(filesDir, descriptor);
+        if (same) {
+            if (staged != null) Files.deleteIfExists(staged.toPath());
+        } else {
+            if (destination.exists() && !descriptor.auxiliary) {
+                throw new IOException("A different model already uses this filename. Remove it and retry.");
+            }
+            if (staged == null) throw new IOException("Downloaded pack is missing. Tap Download to retry.");
+            try {
+                Files.move(staged.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE,
+                        StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException unsupported) {
+                Files.move(staged.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
+        }
+        try {
+            VerifiedModelProvenance.markVerified(filesDir, destination, descriptor);
+            if (!descriptor.auxiliary) {
+                if (pack) checkCancelled(cancelled);
+                if (languages == null) ImportedModelSelection.activateWhileLocked(filesDir, destination.getName());
+                else languages.activateWhileLocked(filesDir, destination.getName());
+            }
+        } catch (IOException failure) {
+            if (pack && !same) restoreStagedPack(filesDir, staged, destination, failure);
+            throw failure;
+        }
+        if (pack) {
+            try {
+                PackSetup.forget(filesDir, descriptor);
+            } catch (IOException ignoredCleanup) {
+                // Activation already committed. Stale choices are swept with other staging files.
+            }
+        }
+        return destination.getName();
     }
 
     private static void restoreStagedPack(File filesDir, File staged, File destination, IOException failure) {

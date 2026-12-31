@@ -1078,6 +1078,7 @@ public class ModelsActivity extends AppCompatActivity {
     }
 
     private long partialBytes(ModelDescriptor model) {
+        if (ModelInstaller.hasInstalledPackBytes(getFilesDir(), model)) return model.byteSize;
         File partial = new File(new File(modelsDir(), ".downloads"), model.id + ".part");
         long count = partial.length();
         return count <= model.byteSize ? count : 0L;
@@ -1103,9 +1104,10 @@ public class ModelsActivity extends AppCompatActivity {
 
     /** @param language the answer when a pack needed one, or null */
     private void beginDownload(ModelDescriptor model, String origin, String language) {
+        ModelDownloadLifecycle.Snapshot transfer = DOWNLOAD_LIFECYCLE.snapshot();
         if (transferBusy()) { snackbar(getString(R.string.models_busy)); return; }
         if (model == null || catalogModel(model.id) == null || !model.isVerifiedDownload()
-                || model.auxiliary || isInstalled(model)) {
+                || model.auxiliary || !canDownload(model, transfer)) {
             refreshList();
             return;
         }
@@ -1118,12 +1120,14 @@ public class ModelsActivity extends AppCompatActivity {
             return;
         }
         if (!pack && offersDetector(model, continueChoice(() -> beginDownload(model, origin, null)))) return;
-        if (!hasUsableNetworkAccess()) {
+        if (!ModelInstaller.hasInstalledPackBytes(getFilesDir(), model) && !hasUsableNetworkAccess()) {
             showNetworkAccessDialog(continueChoice(() -> beginDownload(model, origin, language)));
             return;
         }
         if (pack) {
-            PackSetup setup = packSetup(model, language);
+            PackSetup setup = PackSetup.forDownload(getFilesDir(), model, activeKnownModel(),
+                    Locale.getDefault().getLanguage(),
+                    language == null ? PackSetup.remembered(getFilesDir(), model) : language);
             if (asksLanguage(setup, chosen -> beginDownload(model, origin, chosen))) return;
             ModelDescriptor detector = setup.missingDetector(getFilesDir(), model);
             if (detector != null) {
@@ -1140,6 +1144,11 @@ public class ModelsActivity extends AppCompatActivity {
             }
         }
         startDownload(model, origin);
+    }
+
+    private boolean canDownload(ModelDescriptor model, ModelDownloadLifecycle.Snapshot transfer) {
+        return !isInstalled(model) || (transfer.state == ModelDownloadLifecycle.State.FAILED
+                && model.id.equals(transfer.modelId) && ModelGuidance.isLanguagePack(model));
     }
 
     private PackSetup packSetup(ModelDescriptor pack, String language) {
@@ -1256,7 +1265,7 @@ public class ModelsActivity extends AppCompatActivity {
         ModelDescriptor model = ModelCatalog.findById(snapshot.modelId);
         boolean importing = IMPORT_LIFECYCLE.isRunning();
         boolean failed = !importing && snapshot.state == ModelDownloadLifecycle.State.FAILED;
-        boolean offline = failed && !hasUsableNetworkAccess()
+        boolean offline = failed && !ModelInstaller.hasInstalledPackBytes(getFilesDir(), model) && !hasUsableNetworkAccess()
                 && (snapshot.failure == null || snapshot.failure.startsWith("Network")
                 || snapshot.failure.startsWith("Download interrupted"));
         long bytes = failed && model != null ? partialBytes(model) : 0L;
@@ -1287,7 +1296,7 @@ public class ModelsActivity extends AppCompatActivity {
             } else if (!failure.startsWith("Download interrupted")) {
                 ui.note(recovery, 0, getString(R.string.models_download_failed, failure));
             }
-            if (model != null && catalogModel(model.id) != null && !isInstalled(model)) {
+            if (model != null && catalogModel(model.id) != null && canDownload(model, snapshot)) {
                 ui.action(actions, true, getString(bytes > 0 ? R.string.models_transfer_resume
                         : R.string.models_retry_download), R.drawable.ostt_download,
                         () -> {

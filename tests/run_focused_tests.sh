@@ -79,6 +79,7 @@ javac -d "$OUT" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/SpokenLanguages.java" \
   "$ROOT/tests/SpokenLanguagesTest.java" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/PackSetup.java" \
+  "$ROOT/app/src/main/java/dev/notune/transcribe/PackActivation.java" \
   "$ROOT/tests/PackSetupTest.java" \
   "$ROOT/tests/PendingTranscriptRecordTest.java" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/FileTranscriptionContract.java" \

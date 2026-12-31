@@ -14,7 +14,7 @@ import java.util.concurrent.locks.ReentrantLock;
 
 /** Persists which installed speech model is active. */
 final class ImportedModelSelection {
-    private static final String ACTIVE_MODEL_FILE = "active_model";
+    static final String ACTIVE_MODEL_FILE = "active_model";
     static final ReentrantLock PROCESS_LOCK = new ReentrantLock();
 
     private ImportedModelSelection() {}
@@ -49,18 +49,20 @@ final class ImportedModelSelection {
     }
 
     static void activateWhileLocked(File filesDir, String modelName) throws IOException {
-        File activeModel = new File(filesDir, ACTIVE_MODEL_FILE);
-        File temporary = new File(filesDir, ACTIVE_MODEL_FILE + ".tmp");
-        byte[] value = modelName.getBytes(StandardCharsets.UTF_8);
+        writeAtomically(new File(filesDir, ACTIVE_MODEL_FILE), modelName.getBytes(StandardCharsets.UTF_8));
+    }
+
+    static void writeAtomically(File destination, byte[] value) throws IOException {
+        File temporary = new File(destination.getParentFile(), destination.getName() + ".tmp");
         try (FileOutputStream out = new FileOutputStream(temporary)) {
             out.write(value);
             out.getChannel().force(true);
         }
         try {
-            Files.move(temporary.toPath(), activeModel.toPath(),
+            Files.move(temporary.toPath(), destination.toPath(),
                     StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } catch (AtomicMoveNotSupportedException unsupported) {
-            Files.move(temporary.toPath(), activeModel.toPath(),
+            Files.move(temporary.toPath(), destination.toPath(),
                     StandardCopyOption.REPLACE_EXISTING);
         }
     }

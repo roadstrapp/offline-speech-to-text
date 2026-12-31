@@ -87,6 +87,14 @@ final class ModelDownloadTask {
             }
             try {
                 sweepStaleDownloads(filesDir, System.currentTimeMillis());
+                checkStopped(handle);
+                if (ModelInstaller.hasInstalledPackBytes(filesDir, descriptor)) {
+                    listener.onProgress(descriptor.byteSize, descriptor.byteSize);
+                    String installed = ModelInstaller.resumeInstalledPack(filesDir, descriptor, handle::isStopped);
+                    clearValidator(validatorFile);
+                    listener.onComplete(installed);
+                    return;
+                }
                 if (filesDir.getUsableSpace() < descriptor.minimumFreeBytes - part.length()) {
                     throw new IOException("Not enough free storage for this model.");
                 }
@@ -107,11 +115,7 @@ final class ModelDownloadTask {
                 }
                 String installed = ModelInstaller.installVerified(
                         filesDir, part, descriptor, handle::isStopped);
-                try {
-                    Files.deleteIfExists(validatorFile.toPath());
-                } catch (IOException ignoredCleanup) {
-                    // The model is already active. The stale staging sweep can remove this file.
-                }
+                clearValidator(validatorFile);
                 listener.onComplete(installed);
             } catch (IOException | RuntimeException error) {
                 Exception reported = error;
@@ -143,6 +147,14 @@ final class ModelDownloadTask {
                     : handle.isStopped()
                     ? new IOException("Download interrupted. Tap Download to resume.") : error;
             listener.onFailure(safeReason(reported));
+        }
+    }
+
+    private static void clearValidator(File validator) {
+        try {
+            Files.deleteIfExists(validator.toPath());
+        } catch (IOException ignoredCleanup) {
+            // Activation succeeded. The stale staging sweep can remove this file.
         }
     }
 

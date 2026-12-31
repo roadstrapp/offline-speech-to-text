@@ -15,6 +15,11 @@ public class App extends Application {
     public void onCreate() {
         super.onCreate();
         try {
+            PackActivation.recover(getFilesDir());
+        } catch (java.io.IOException e) {
+            Log.e(TAG, "Could not recover interrupted pack activation", e);
+        }
+        try {
             int bootCount = android.provider.Settings.Global.getInt(getContentResolver(),
                     android.provider.Settings.Global.BOOT_COUNT);
             TranscriptDiagnostics.configureClock(bootCount, android.os.SystemClock::elapsedRealtime);

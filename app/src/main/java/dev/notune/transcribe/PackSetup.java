@@ -39,6 +39,16 @@ final class PackSetup {
      */
     static PackSetup plan(File filesDir, ModelDescriptor pack, ModelDescriptor active,
                           String phoneLanguage, String picked) {
+        return plan(filesDir, pack, active, phoneLanguage, picked, false);
+    }
+
+    static PackSetup forDownload(File filesDir, ModelDescriptor pack, ModelDescriptor active,
+                                 String phoneLanguage, String picked) {
+        return plan(filesDir, pack, active, phoneLanguage, picked, true);
+    }
+
+    private static PackSetup plan(File filesDir, ModelDescriptor pack, ModelDescriptor active,
+                                  String phoneLanguage, String picked, boolean downloading) {
         ModelDescriptor current = active == pack ? null : active;
         boolean besidePacks = current != null && ModelGuidance.isLanguagePack(current);
         List<String> saved = SpokenLanguages.read(filesDir);
@@ -49,7 +59,10 @@ final class PackSetup {
                 : hint.isEmpty() ? Collections.emptyList() : Collections.singletonList(hint);
 
         // An installed pack is being switched to, a new one is being added for something else.
-        boolean installed = ModelGuidance.installedPacks(filesDir).contains(pack);
+        boolean installed = !downloading && ModelGuidance.installedPacks(filesDir).contains(pack);
+        if (picked != null && find(pack.languages, picked) != null && find(base, picked) != null) {
+            return new PackSetup(Step.READY, Collections.emptyList(), base);
+        }
         for (String code : base) {
             if (find(pack.languages, code) != null && (installed || find(inUse, code) == null)) {
                 return new PackSetup(Step.READY, Collections.emptyList(), base);
@@ -73,7 +86,8 @@ final class PackSetup {
         List<String> languages = new ArrayList<>(additive ? base : Collections.emptyList());
         if (choice != null) languages.add(choice);
         // One more pack would push out another one and its languages.
-        boolean packsFull = ModelGuidance.packsInUse(filesDir, current).size() == ModelGuidance.MAX_LOADED_PACKS;
+        List<ModelDescriptor> currentPacks = ModelGuidance.packsInUse(filesDir, current);
+        boolean packsFull = currentPacks.size() == ModelGuidance.MAX_LOADED_PACKS && !currentPacks.contains(pack);
         if (choice == null || languages.size() > SpokenLanguages.MAX || packsFull) {
             return new PackSetup(Step.CHANGE_LIST, Collections.emptyList(), base);
         }
@@ -92,30 +106,10 @@ final class PackSetup {
 
     /** The caller holds the model installation lock and has verified the pack. */
     void activateWhileLocked(File filesDir, String packFile) throws IOException {
-        if (step != Step.SAVE) {
+        if (step == Step.SAVE) {
+            PackActivation.activateWhileLocked(filesDir, packFile, languages);
+        } else {
             ImportedModelSelection.activateWhileLocked(filesDir, packFile);
-            return;
-        }
-        File list = new File(filesDir, SpokenLanguages.LIST_FILE);
-        File hint = new File(filesDir, SpokenLanguages.HINT_FILE);
-        byte[] previousList = list.exists() ? Files.readAllBytes(list.toPath()) : null;
-        byte[] previousHint = hint.exists() ? Files.readAllBytes(hint.toPath()) : null;
-        try {
-            save(filesDir);
-            ImportedModelSelection.activateWhileLocked(filesDir, packFile);
-        } catch (IOException failure) {
-            restore(list, previousList, failure);
-            restore(hint, previousHint, failure);
-            throw failure;
-        }
-    }
-
-    private static void restore(File file, byte[] previous, IOException failure) {
-        try {
-            if (previous == null) Files.deleteIfExists(file.toPath());
-            else Files.write(file.toPath(), previous);
-        } catch (IOException restoreFailure) {
-            failure.addSuppressed(restoreFailure);
         }
     }
 
@@ -150,7 +144,7 @@ final class PackSetup {
         // Downloads started by earlier versions do not have a language record.
         if (!choiceFile(filesDir, pack).isFile()) return null;
         String choice = remembered(filesDir, pack);
-        PackSetup setup = plan(filesDir, pack, activeModel(filesDir), null, choice);
+        PackSetup setup = forDownload(filesDir, pack, activeModel(filesDir), null, choice);
         if ((setup.step != Step.READY && !(setup.step == Step.SAVE && setup.languages.contains(choice)))
                 || setup.missingDetector(filesDir, pack) != null) {
             throw new IOException(LANGUAGES_CHANGED);

@@ -30,6 +30,7 @@ public final class PackSetupTest {
         installedPack();
         unfinishedDownload();
         changesDuringAReadyDownloadAreRechecked();
+        installedDownloadKeepsTheExplicitLanguage();
         pageOrder();
         missingLanguages();
         afterDeletion();
@@ -163,6 +164,20 @@ public final class PackSetupTest {
             assert PackSetup.LANGUAGES_CHANGED.equals(expected.getMessage());
         }
         assert SpokenLanguages.fixedHint(root).equals("en");
+    }
+
+    private static void installedDownloadKeepsTheExplicitLanguage() throws Exception {
+        File root = root();
+        install(root, WESTERN);
+        SpokenLanguages.write(root, Arrays.asList("en"));
+        PackSetup setup = PackSetup.forDownload(root, EASTERN, WESTERN, "en", "ru");
+        check(setup, SAVE, "en", "ru");
+        setup.remember(root, EASTERN);
+
+        install(root, EASTERN);
+        ImportedModelSelection.activate(root, WESTERN.fileName);
+        String remembered = PackSetup.remembered(root, EASTERN);
+        check(PackSetup.forDownload(root, EASTERN, WESTERN, "en", remembered), SAVE, "en", "ru");
     }
 
     private static void missingLanguages() throws Exception {

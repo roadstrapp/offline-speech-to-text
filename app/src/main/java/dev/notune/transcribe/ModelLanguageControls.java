@@ -115,9 +115,11 @@ final class ModelLanguageControls {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
                 String tag = tags.get(position);
-                String prior = host.readConfig("model_language");
-                if (tag.equals(prior) || (tag.isEmpty() && "auto".equalsIgnoreCase(prior))) return;
-                host.writeConfig("model_language", tag.isEmpty() ? "auto" : tag);
+                synchronized (SpokenLanguages.class) {
+                    String prior = host.readConfig("model_language");
+                    if (tag.equals(prior) || (tag.isEmpty() && "auto".equalsIgnoreCase(prior))) return;
+                    host.writeConfig("model_language", tag.isEmpty() ? "auto" : tag);
+                }
                 host.languagesChanged();
                 ModelDescriptor activeModel = host.activeModel();
                 host.showMessage(!tag.isEmpty() && activeModel != null

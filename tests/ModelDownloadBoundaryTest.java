@@ -26,6 +26,13 @@ public final class ModelDownloadBoundaryTest {
     private static final byte[] APPROVED = "approved model bytes".getBytes(StandardCharsets.UTF_8);
 
     public static void main(String[] args) throws Exception {
+        if (args.length == 1) {
+            Path files = new File(args[0]).toPath();
+            ModelDescriptor pack = pack("crash", "cs", "sk");
+            ModelInstaller.installVerified(files.toFile(),
+                    files.resolve("models/.downloads/crash.part").toFile(), pack);
+            throw new AssertionError("The parent should stop this process during activation");
+        }
         disallowedRedirectAndRedirectLimitFailClosed();
         ignoredRangeAndMismatchedValidatorRestartFromZero();
         interruptedResponseResumesAutomatically();
@@ -42,6 +49,8 @@ public final class ModelDownloadBoundaryTest {
         unfinishedPacksLeaveTheSavedLanguagesAlone();
         aLatePackCancellationPreservesTheCurrentModelAndLanguages();
         aFailedPackActivationCanBeRetried();
+        aKilledPackActivationRestoresThePreviousSettings();
+        aDestinationOnlyDownloadCanBeRetriedOffline();
         aPackResumedAfterProcessDeathSavesItsLanguage();
         packsDownloadedInTurnKeepEachOthersLanguages();
         aFailedDetectorLeavesTheSavedLanguagesAlone();
@@ -129,6 +138,78 @@ public final class ModelDownloadBoundaryTest {
         assertEquals(pack.fileName, retry.complete, "retry verifies and installs the complete staged pack");
         assertEquals(java.util.Arrays.asList("en", "de", "sk"), SpokenLanguages.read(files.toFile()),
                 "a successful retry saves the chosen language");
+    }
+
+    private static void aKilledPackActivationRestoresThePreviousSettings() throws Exception {
+        Path files = withLanguage("en");
+        ImportedModelSelection.activate(files.toFile(), "original.gguf");
+        ModelDescriptor pack = pack("crash", "cs", "sk");
+        choose(files, pack, "sk");
+        Path part = files.resolve("models/.downloads/crash.part");
+        Files.write(part, APPROVED);
+
+        // The child blocks opening the active pointer's temporary file, after
+        // the preferences changed and the verified pack reached its destination.
+        Path fifo = files.resolve("active_model.tmp");
+        assertEquals(0, new ProcessBuilder("mkfifo", fifo.toString()).start().waitFor(), "activation fixture");
+        Process child = new ProcessBuilder(
+                new File(System.getProperty("java.home"), "bin/java").getPath(),
+                "-ea", "-cp", System.getProperty("java.class.path"),
+                ModelDownloadBoundaryTest.class.getName(), files.toString()).inheritIO().start();
+        try {
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(25);
+            while (child.isAlive() && !"sk".equals(SpokenLanguages.fixedHint(files.toFile()))
+                    && System.nanoTime() < deadline) {
+                Thread.sleep(25L);
+            }
+            assertEquals("sk", SpokenLanguages.fixedHint(files.toFile()), "the child reached the activation boundary");
+            assertTrue(child.isAlive(), "the child is waiting on the pointer publication");
+        } finally {
+            child.destroyForcibly();
+            assertTrue(child.waitFor(10, java.util.concurrent.TimeUnit.SECONDS), "child process exited");
+            Files.delete(fifo);
+        }
+        assertFileBytes(files.resolve("active_model"), "original.gguf".getBytes(StandardCharsets.UTF_8),
+                "the process died before changing its active model");
+        assertTrue(!Files.exists(part), "interrupted install left the pack at its destination");
+        assertTrue(VerifiedModelProvenance.isVerified(files.toFile(), files.resolve("models")
+                .resolve(pack.fileName).toFile(), pack), "the destination already has its verification receipt");
+
+        PackActivation.recover(files.toFile());
+        assertEquals("en", SpokenLanguages.fixedHint(files.toFile()), "startup rolls back the incomplete language edit");
+        assertFileBytes(files.resolve("active_model"), "original.gguf".getBytes(StandardCharsets.UTF_8),
+                "startup keeps the old model");
+        SpokenLanguages.write(files.toFile(), java.util.Arrays.asList("en", "de"));
+        PackActivation.recover(files.toFile());
+        assertEquals(java.util.Arrays.asList("en", "de"), SpokenLanguages.read(files.toFile()),
+                "later user edits survive repeated startup recovery");
+        Result retry = run(files, pack, url -> { throw new AssertionError("retry touched the network"); },
+                new AtomicBoolean());
+        assertEquals(pack.fileName, retry.complete, "explicit Retry completes the already-verified pack");
+        assertEquals(java.util.Arrays.asList("en", "de", "sk"), SpokenLanguages.read(files.toFile()),
+                "retry incorporates the user's later languages");
+    }
+
+    private static void aDestinationOnlyDownloadCanBeRetriedOffline() throws Exception {
+        ModelDescriptor pack = pack("destination", "hi", "ur");
+        Path files = withLanguage("en");
+        ImportedModelSelection.activate(files.toFile(), "original.gguf");
+        choose(files, pack, "hi");
+        Path destination = files.resolve("models").resolve(pack.fileName);
+        byte[] wrong = APPROVED.clone();
+        wrong[0]++;
+        Files.write(destination, wrong);
+        ModelDownloadTask.ConnectionFactory offline = url -> { throw new AssertionError("retry touched the network"); };
+        Result rejected = run(files, pack, offline, new AtomicBoolean());
+        assertTrue(rejected.failure != null && rejected.complete == null, "retry rechecks the digest of destination bytes");
+        assertFileBytes(destination, wrong, "retry preserves a conflicting destination");
+        assertEquals("en", SpokenLanguages.fixedHint(files.toFile()), "digest failure cannot apply the pack's language");
+        Files.write(destination, APPROVED);
+        Result completed = run(files, pack, offline, new AtomicBoolean());
+        assertEquals(pack.fileName, completed.complete, "locally verified bytes complete without a prior receipt");
+        assertEquals("hi", SpokenLanguages.fixedHint(files.toFile()), "the successful retry applies the pack's language");
+        assertTrue(VerifiedModelProvenance.isVerified(files.toFile(), destination.toFile(), pack),
+                "retry writes the receipt before activation");
     }
 
     private static void packsDownloadedInTurnKeepEachOthersLanguages() throws Exception {
@@ -533,7 +614,7 @@ public final class ModelDownloadBoundaryTest {
     }
 
     private static Result run(Path files, ModelDescriptor descriptor,
-                              ScriptedConnections connections, AtomicBoolean cancelled) {
+                              ModelDownloadTask.ConnectionFactory connections, AtomicBoolean cancelled) {
         Result result = new Result();
         ModelDownloadTask.runForTest(files.toFile(), descriptor, result, cancelled, connections);
         return result;
