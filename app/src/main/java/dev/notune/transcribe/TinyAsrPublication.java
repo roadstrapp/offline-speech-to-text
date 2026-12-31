@@ -54,6 +54,7 @@ final class TinyAsrPublication {
             throws IOException {
         return withInstaller(filesDir, () -> {
             List<VerifiedAsset> verified = new ArrayList<>();
+            Set<File> directories = new HashSet<>();
             for (TinyAsrBatch.Asset asset : prepared.assets) {
                 ModelDescriptor model = asset.descriptor;
                 Entry entry = new Entry(model.id, model.fileName, model.auxiliary, !asset.installed, null);
@@ -61,9 +62,18 @@ final class TinyAsrPublication {
                 if (!expected.equals(asset.file.getAbsoluteFile())) throw invalid();
                 BasicFileAttributes identity = identity(expected);
                 ModelInstaller.verifyStaged(expected, model, stopped);
+                sync(expected);
                 checkIdentity(expected, identity);
+                File parent = expected.getParentFile();
+                directories.add(parent);
+                if (!asset.installed) {
+                    directories.add(parent.getParentFile());
+                    directories.add(parent.getParentFile().getParentFile());
+                }
                 verified.add(new VerifiedAsset(asset, identity));
             }
+            // Make the rollback paths durable before any file can leave staging.
+            for (File directory : directories) sync(directory);
             return verified;
         });
     }
@@ -154,6 +164,7 @@ final class TinyAsrPublication {
                 boolean hasStage = exists(stage);
                 boolean hasModel = exists(model);
                 if (hasStage == hasModel) throw invalid();
+                identity(hasModel ? model : stage);
                 if (hasModel) move(model, stage);
             }
             restore(VerifiedModelProvenance.marker(filesDir, entry.name), entry.receipt);
