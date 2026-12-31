@@ -35,6 +35,7 @@ final class ReleaseRecoveryDeviceCheck {
                     evidence = PackRecoveryDeviceCheck.run(test, phase);
                     break;
                 case "tinyasr-en-de":
+                case "tinyasr-en-de-resume":
                 case "tinyasr-en-de-restart":
                     evidence = TinyAsrBatchDeviceCheck.run(test, phase);
                     break;
