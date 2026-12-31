@@ -2028,7 +2028,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
 
         android.widget.LinearLayout header = new android.widget.LinearLayout(activity);
         android.widget.EditText largeInput = new ModelsUi(activity).packTitle(header, ModelCatalog.TINY_ASR,
-                "Afrikaans", () -> {}, ignored -> {});
+                "Afrikaans", () -> {}, ignored -> {}, true, null);
         largeInput.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 2 * largeInput.getTextSize());
         float density = activity.getResources().getDisplayMetrics().density;
         int width = Math.round(density * 272);
