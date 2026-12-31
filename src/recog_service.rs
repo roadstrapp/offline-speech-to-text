@@ -32,7 +32,7 @@ use jni::JNIEnv;
 use once_cell::sync::Lazy;
 
 use crate::background_chunking::CaptureBuffer;
-use crate::background_transcription::{BackgroundTranscriber, Completion};
+use crate::background_transcription::{BackgroundTranscriber, CaptureEngine, Completion};
 use crate::caller_audio_input::{self, EndReason, InputEnd, Readiness, SourceState};
 use crate::engine;
 use crate::voice_session::{
@@ -318,32 +318,6 @@ pub(crate) fn recognition_request(
 
 // --- JNI entry points ---------------------------------------------------------
 
-/// Starts model loading alongside microphone capture. A support-only bind
-/// does not start loading.
-#[no_mangle]
-pub unsafe extern "system" fn Java_dev_notune_transcribe_VoiceRecognitionService_warmModel(
-    env: JNIEnv,
-    _class: JClass,
-    service: JObject,
-) {
-    android_logger::init_once(
-        android_logger::Config::default().with_max_level(log::LevelFilter::Off),
-    );
-
-    let jvm = match env.get_java_vm() {
-        Ok(vm) => Arc::new(vm),
-        Err(_) => return,
-    };
-    let target_ref = match env.new_global_ref(&service) {
-        Ok(r) => r,
-        Err(_) => return,
-    };
-
-    std::thread::spawn(move || {
-        let _ = engine::ensure_loaded_from_thread(&jvm, &target_ref);
-    });
-}
-
 /// Called from `onStartListening`. Begins microphone capture and arms the
 /// silence-based endpoint monitor.
 #[no_mangle]
@@ -355,6 +329,9 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_VoiceRecognitionService
     language: JString,
     model_identity: JString,
 ) {
+    android_logger::init_once(
+        android_logger::Config::default().with_max_level(log::LevelFilter::Off),
+    );
     let request = recognition_request(&mut env, &biasing_words, &language, &model_identity);
     let jvm = match env.get_java_vm() {
         Ok(vm) => Arc::new(vm),
@@ -508,6 +485,7 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_VoiceRecognitionService
         return deliver_start_error(&jvm, &target, ERROR_AUDIO);
     };
     let trace_transcript = call_wants_transcript_diagnostic(&mut env, target.as_obj());
+    let pinned = engine::pin_current_engine(&mut env, target.as_obj()).ok();
 
     let job = {
         let mut slot = CALLER_JOB.lock().unwrap();
@@ -544,7 +522,7 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_VoiceRecognitionService
     let reader = job.clone();
     std::thread::spawn(move || read_caller_audio(reader, source, format));
     let decoder = job.clone();
-    std::thread::spawn(move || decode_caller_audio(decoder));
+    std::thread::spawn(move || decode_caller_audio(decoder, pinned));
     std::thread::spawn(move || caller_cap_monitor(job));
     JNI_TRUE
 }
@@ -951,9 +929,9 @@ fn caller_cap_monitor(job: Arc<CallerJob>) {
 
 /// Decodes the caller's audio window by window while it arrives, each window
 /// admitted as background work, then the tail, and delivers the one result.
-fn decode_caller_audio(job: Arc<CallerJob>) {
+fn decode_caller_audio(job: Arc<CallerJob>, pinned: Option<CaptureEngine>) {
     let mut timing = CallerTiming::default();
-    let result = run_caller_decode(&job, &mut timing);
+    let result = run_caller_decode(&job, &mut timing, pinned);
     let result_ms = elapsed_ms(&job);
     job.input_closed.store(true, Ordering::SeqCst);
     job.queue.stop();
@@ -1072,10 +1050,17 @@ fn caller_timing_values(first_data_ms: u64, input_end_ms: u64, timing: &CallerTi
     ]
 }
 
-fn run_caller_decode(job: &Arc<CallerJob>, timing: &mut CallerTiming) -> CallerDecode {
+fn run_caller_decode(
+    job: &Arc<CallerJob>,
+    timing: &mut CallerTiming,
+    pinned: Option<CaptureEngine>,
+) -> CallerDecode {
     let warmup_started = Instant::now();
     let warm = (|| {
-        let eng = engine::load_current_engine_from_thread(&job.jvm, &job.target)?;
+        let eng = match pinned {
+            Some(eng) => eng,
+            None => engine::load_current_engine_from_thread(&job.jvm, &job.target)?,
+        };
         let setup = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let guard = eng.lock().unwrap_or_else(|p| p.into_inner());
             let model_basename = if job.trace_transcript {

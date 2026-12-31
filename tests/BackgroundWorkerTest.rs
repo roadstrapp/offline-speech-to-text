@@ -104,6 +104,7 @@ struct Control {
     request_terms: Vec<String>,
     request_language: Option<String>,
     request_model_identity: Option<String>,
+    expected_model_identity: Option<String>,
     panic_on_refresh: bool,
     entered: bool,
     release: bool,
@@ -157,6 +158,9 @@ mod engine {
     ) -> Result<Arc<Mutex<Engine>>, String> {
         get_engine().ok_or_else(|| "not loaded".into())
     }
+    pub fn pin_current_engine(_: &mut JNIEnv, _: &objects::JObject) -> Result<Arc<Mutex<Engine>>, String> {
+        get_engine().ok_or_else(|| "not loaded".into())
+    }
     impl Engine {
         pub fn background_window_limit(&self) -> Option<usize> {
             self.limit
@@ -174,6 +178,7 @@ mod engine {
         pub fn begin_request_transcription(&self, request: &RecognitionRequest)
             -> Result<TranscriptionJob, String>
         {
+            self.validate_recognition_request(request)?;
             let mut control = self.control.0.lock().unwrap();
             control.request_terms.clone_from(&request.terms);
             control.request_language.clone_from(&request.language);
@@ -182,6 +187,16 @@ mod engine {
                 count: 0,
                 text: String::new(),
             })
+        }
+
+        pub fn validate_recognition_request(&self, request: &RecognitionRequest) -> Result<(), String> {
+            let control = self.control.0.lock().unwrap();
+            if request.model_identity.is_some() && control.expected_model_identity.is_some()
+                && request.model_identity != control.expected_model_identity
+            {
+                return Err("The speech model changed; try again".into());
+            }
+            Ok(())
         }
 
         pub fn prepared_window_count(job: &TranscriptionJob) -> usize {
@@ -442,6 +457,66 @@ fn recognition_options_reach_only_their_own_job() {
     assert!(control.request_terms.is_empty());
     assert!(control.request_language.is_none());
     assert!(control.request_model_identity.is_none());
+}
+
+#[test]
+fn selection_change_after_short_capture_starts_keeps_its_admitted_engine() {
+    let _serial = TEST_LOCK.lock().unwrap();
+    use background_transcription::{BackgroundTranscriber, Completion};
+
+    for model_identity in [None, Some("4|old model".to_string())] {
+        let (_, _, admitted) = setup(None, None, None, false);
+        admitted.0.lock().unwrap().expected_model_identity = Some("4|old model".to_string());
+        let worker = match model_identity {
+            Some(identity) => BackgroundTranscriber::start_recognition_request(
+                Arc::new(JavaVM),
+                objects::GlobalRef,
+                engine::RecognitionRequest {
+                    language: Some("de".into()),
+                    model_identity: Some(identity),
+                    ..engine::RecognitionRequest::default()
+                },
+            ),
+            None => BackgroundTranscriber::start_with_capture(Arc::new(JavaVM), objects::GlobalRef, None),
+        };
+
+        // Simulate the downloader committing a later engine before Stop. No
+        // utterance window has been prepared and the worker need not have run.
+        let (_, _, next) = setup(None, None, None, false);
+        next.0.lock().unwrap().expected_model_identity = Some("5|new model".to_string());
+        let completion = worker.finish(vec![0.1; 4000], 4000).unwrap();
+        let result = completion.recv_timeout(Duration::from_secs(5)).unwrap();
+        let Completion::Finished { text, pipeline, .. } = result else {
+            panic!("expected a transcript");
+        };
+        assert!(text.unwrap().ends_with("cleaned once"));
+        assert_eq!(pipeline.prepared_windows, 0);
+        assert_eq!(admitted.0.lock().unwrap().calls, 1);
+        assert_eq!(next.0.lock().unwrap().calls, 0);
+    }
+}
+
+#[test]
+fn named_short_capture_refuses_an_engine_that_was_replaced_before_admission() {
+    let _serial = TEST_LOCK.lock().unwrap();
+    use background_transcription::{BackgroundTranscriber, Completion};
+
+    let (_, _, current) = setup(None, None, None, false);
+    current.0.lock().unwrap().expected_model_identity = Some("5|new model".to_string());
+    let worker = BackgroundTranscriber::start_recognition_request(
+        Arc::new(JavaVM),
+        objects::GlobalRef,
+        engine::RecognitionRequest {
+            language: Some("de".into()),
+            model_identity: Some("4|old model".into()),
+            ..engine::RecognitionRequest::default()
+        },
+    );
+    let completion = worker.finish(vec![0.1; 4000], 4000).unwrap();
+    let result = completion.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(matches!(result, Completion::Finished { text: Err(error), .. }
+        if error == "The speech model changed; try again"));
+    assert_eq!(current.0.lock().unwrap().calls, 0);
 }
 
 #[test]

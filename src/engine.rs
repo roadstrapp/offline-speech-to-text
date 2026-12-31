@@ -799,6 +799,11 @@ impl Engine {
         &self,
         request: &RecognitionRequest,
     ) -> Result<TranscriptionJob, String> {
+        self.validate_recognition_request(request)?;
+        Ok(self.begin_job(&request.terms, request.language.as_deref()))
+    }
+
+    pub(crate) fn validate_recognition_request(&self, request: &RecognitionRequest) -> Result<(), String> {
         let current_identity = request.model_identity.as_deref()
             .and_then(|pin| pin.split_once('|'))
             .filter(|(revision, _)| revision.parse::<u64>() == Ok(self.selection_revision))
@@ -808,7 +813,7 @@ impl Engine {
         if (request.language.is_some() || request.model_identity.is_some()) && !language_is_pinned {
             return Err("The speech model changed; try again".into());
         }
-        Ok(self.begin_job(&request.terms, request.language.as_deref()))
+        Ok(())
     }
 
     fn begin_job(&self, request_terms: &[String], language: Option<&str>) -> TranscriptionJob {

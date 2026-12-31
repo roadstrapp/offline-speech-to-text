@@ -320,7 +320,6 @@ public class VoiceRecognitionService extends RecognitionService {
             return;
         }
         try {
-            warmModel(target);
             startListening(target, biasingWords, language, modelIdentity);
             mainHandler.postDelayed(() -> {
                 if (mic.callback == callback && mic.generation == target.generation && !target.readyDelivered) {
@@ -1065,7 +1064,6 @@ public class VoiceRecognitionService extends RecognitionService {
 
     // --- Native methods (implemented in src/recog_service.rs) ----------------
 
-    private native void warmModel(android.content.Context target);
     private static native String snapshotModelIdentity(String path);
 
     /** {@code biasingWords}: one word per line from {@link BiasingWords#sanitize}, or null. */
