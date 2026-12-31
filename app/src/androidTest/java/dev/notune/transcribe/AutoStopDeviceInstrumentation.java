@@ -52,6 +52,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
     private boolean languagePack;
     private boolean languagePackAudio;
     private boolean seedUiUpgrade;
+    private String releaseRecovery;
     private boolean captureCapability;
     private boolean qualifySetup;
     private boolean callerAudioOnly;
@@ -93,6 +94,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         fillerWords = arguments != null && "true".equals(arguments.getString("filler_words"));
         languagePack = arguments != null && "true".equals(arguments.getString("language_pack"));
         languagePackAudio = arguments != null && "true".equals(arguments.getString("language_pack_audio"));
+        releaseRecovery = arguments == null ? null : arguments.getString(ReleaseRecoveryDeviceCheck.ARGUMENT);
         seedUiUpgrade = arguments != null && "true".equals(arguments.getString("seed_ui_upgrade"));
         bluetoothMic = arguments != null && "true".equals(arguments.getString("bluetooth_mic"));
         installedModelsUi = arguments != null && "true".equals(arguments.getString("installed_models_ui"));
@@ -132,6 +134,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
 
     @Override
     public void onStart() {
+        if (releaseRecovery != null) { ReleaseRecoveryDeviceCheck.run(this, releaseRecovery); return; }
         if (cleanupPreview) { CleanupPreviewDeviceTest.run(this); return; }
         if (soundAlikeProbe) { SoundAlikeDeviceTest.runProbe(this); return; }
         if (preferredTermsTiming) { SoundAlikeDeviceTest.runTiming(this); return; }
