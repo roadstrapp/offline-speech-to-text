@@ -1,0 +1,3 @@
+- On the TinyASR models page, one checklist lets you choose multiple languages, including English and German. The app shows the total download before you accept, then verifies and installs the chosen packs together.
+- Find TinyASR packs by language name, including English, Español, and Deutsch.
+- A resumed TinyASR setup can reuse files the app already verified.
