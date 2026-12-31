@@ -765,7 +765,7 @@ impl ZapEncoder {
 
             let base = crate::compat::cat_idx("encoder.encoders.", s, "");
             let full_dim = d0.checked_mul(ds).ok_or(SHAPE)?;
-            // Load proj.weight once as f32 (or dequantized) and pack BOTH proj and proj_t
+            // Pack proj_t directly from the stored row order, which is its column order.
             let (pd_dims, pdata) = w.take(&crate::compat::cat2(&base, ".proj.weight"))?;
             if pd_dims.first() != Some(&dim) || pd_dims[1..].iter().product::<usize>() != full_dim {
                 return Err(SHAPE);
@@ -774,15 +774,13 @@ impl ZapEncoder {
                 Data::Int(q) if q.row == full_dim && q.group % 16 == 0 => {
                     let proj_w = Weight::Int(Quant::new(dim, full_dim, q.group, q.bits == 4, |j, p| q.code(j, p), |j, c| q.scale(j, c * q.group)));
                     let pw_f32 = Data::Int(q).f32(&pd_dims);
-                    let pwt_f32 = transpose_2d(&pw_f32, dim, full_dim);
-                    (Linear { w: proj_w, b: None }, Linear { w: Weight::F32(Packed::from_rows(&pwt_f32, full_dim, dim)), b: None })
+                    (Linear { w: proj_w, b: None }, Linear { w: Weight::F32(Packed::from_cols(&pw_f32, dim, full_dim)), b: None })
                 }
                 data => {
                     let pw_f32 = data.f32(&pd_dims);
-                    let pwt_f32 = transpose_2d(&pw_f32, dim, full_dim);
                     (
                         Linear { w: Weight::F32(Packed::from_rows(&pw_f32, dim, full_dim)), b: None },
-                        Linear { w: Weight::F32(Packed::from_rows(&pwt_f32, full_dim, dim)), b: None },
+                        Linear { w: Weight::F32(Packed::from_cols(&pw_f32, dim, full_dim)), b: None },
                     )
                 }
             };
