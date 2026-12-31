@@ -78,6 +78,16 @@ final class SoundAlikeDeviceTest {
 
     static void runLanguagePackAudio(Instrumentation test) { run(test, "pack"); }
 
+    static String transcribeSavedPack(Instrumentation test) throws Exception {
+        SoundAlikeDeviceTest fixture = new SoundAlikeDeviceTest(test);
+        try {
+            fixture.open();
+            return fixture.transcribe(fixture.slovakClip(), Collections.emptyList());
+        } finally {
+            fixture.close();
+        }
+    }
+
     private static void run(Instrumentation test, String mode) {
         SoundAlikeDeviceTest fixture = new SoundAlikeDeviceTest(test);
         int code = Activity.RESULT_OK;
