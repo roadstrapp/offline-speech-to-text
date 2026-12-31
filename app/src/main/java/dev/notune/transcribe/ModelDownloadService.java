@@ -26,7 +26,6 @@ import androidx.lifecycle.Lifecycle;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
@@ -54,10 +53,12 @@ public final class ModelDownloadService extends Service {
     /** Keeps model load status separate from the completed transfer. */
     static final class Activation extends ContextWrapper {
         final String name;
+        final long revision;
         String status = "Loading model...";
-        Activation(Context context, String name) {
+        Activation(Context context, String name, long revision) {
             super(context.getApplicationContext());
             this.name = name;
+            this.revision = revision;
         }
 
         // Rust calls this on the exact activation target; obsolete callbacks
@@ -65,8 +66,11 @@ public final class ModelDownloadService extends Service {
         public void onStatusUpdate(String status) {
             new Handler(Looper.getMainLooper()).post(() -> {
                 if (activation != this) return;
-                this.status = status;
-                if (activationObserver != null) activationObserver.accept(status);
+                this.status = revision > 0 && "Ready".equals(status)
+                        && !NativeSelectionBridge.isLoaded(getFilesDir(), revision)
+                        ? "Error: Model selection changed while loading"
+                        : status;
+                if (activationObserver != null) activationObserver.accept(this.status);
             });
         }
     }
@@ -85,7 +89,11 @@ public final class ModelDownloadService extends Service {
     }
 
     static Activation beginActivation(Context context, String name) {
-        activation = new Activation(context, name);
+        return beginActivation(context, name, 0L);
+    }
+
+    private static Activation beginActivation(Context context, String name, long revision) {
+        activation = new Activation(context, name, revision);
         if (activationObserver != null) activationObserver.accept(activation.status);
         return activation;
     }
@@ -216,16 +224,20 @@ public final class ModelDownloadService extends Service {
         if (model == null || model.auxiliary || !model.isVerifiedDownload()) return;
         File files = context.getFilesDir();
         File installed = new File(new File(files, "models"), model.fileName);
-        try {
-            File marker = new File(files, "active_model");
-            if (VerifiedModelProvenance.isVerified(files, installed, model)
-                    && model.fileName.equals(new String(Files.readAllBytes(marker.toPath()),
-                            StandardCharsets.UTF_8).trim())) {
+        try (SelectionRevision.Gate selection = SelectionRevision.enter(files)) {
+            selection.read();
+            File marker = new File(files, ImportedModelSelection.ACTIVE_MODEL_FILE);
+            byte[] activeModel = PackActivation.readMarker(marker);
+            if (activeModel != null && model.fileName.equals(new String(activeModel, StandardCharsets.UTF_8).trim())
+                    && VerifiedModelProvenance.isVerified(files, installed, model)) {
                 // Installation won the race with process death.
                 preferences.edit().clear().apply();
                 return;
             }
-        } catch (IOException ignored) { }
+        } catch (IOException unavailable) {
+            // Defer this classification until a coherent selection is readable.
+            return;
+        }
         String origin = preferences.getString(KEY_ORIGIN, "catalog");
         // No automatic restart following an OS/user stop. Resume bytes are
         // retained by ModelDownloadTask and revalidated on an explicit retry.
@@ -389,8 +401,28 @@ public final class ModelDownloadService extends Service {
         active = null;
         owned = null;
         finishForeground();
+        if (completedRevision > 0 && selectionIsCurrent(completedRevision)) {
+            loadInstalled(beginActivation(this, request.batch.request.primary, completedRevision));
+        }
         publishBatchUpdate(request.batch.finished(batchUpdate.downloaded, completedRevision,
                 request.cancelFailure == null ? failure : request.cancelFailure));
+    }
+
+    private boolean selectionIsCurrent(long revision) {
+        try {
+            return SelectionRevision.read(getFilesDir()).revision == revision;
+        } catch (IOException unavailable) {
+            return false;
+        }
+    }
+
+    private void loadInstalled(Activation load) {
+        try {
+            NativeLibraries.load();
+            modelInstalledInBackgroundNative(load);
+        } catch (RuntimeException | LinkageError error) {
+            load.onStatusUpdate("Error: Unable to load installed model");
+        }
     }
 
     private void finish(Request request, String installed, String failure) {
@@ -403,13 +435,7 @@ public final class ModelDownloadService extends Service {
         if (installed != null) {
             // Loading belongs to the completed transfer even if the picker
             // is stopped or destroyed. A reattached picker sees its status.
-            Activation load = beginActivation(this, installed);
-            try {
-                NativeLibraries.load();
-                modelInstalledInBackgroundNative(load);
-            } catch (RuntimeException | LinkageError error) {
-                load.onStatusUpdate("Error: Unable to load installed model");
-            }
+            loadInstalled(beginActivation(this, installed));
             request.listener.onComplete(installed);
         } else {
             request.listener.onFailure(failure);

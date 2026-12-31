@@ -108,6 +108,17 @@ final class TinyAsrBatch {
     private final Function<String, ModelDescriptor> catalog;
     private final StageTransfer transfer;
 
+    TinyAsrBatch(File filesDir) {
+        this(filesDir, () -> {
+            try {
+                return SelectionRevision.read(filesDir).revision;
+            } catch (IOException unavailable) {
+                // All valid prepared selections use a nonnegative revision.
+                return -1L;
+            }
+        });
+    }
+
     TinyAsrBatch(File filesDir, LongSupplier selectionRevision) {
         this(filesDir, selectionRevision, TinyAsrBatch::catalogArtifact, ModelDownloadTask::stageForBatch);
     }
