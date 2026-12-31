@@ -3,6 +3,7 @@ package dev.notune.transcribe;
 import android.app.Instrumentation;
 import android.content.Intent;
 import android.graphics.Bitmap;
+import android.os.SystemClock;
 import android.text.format.Formatter;
 import android.view.KeyEvent;
 import android.view.View;
@@ -20,6 +21,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 
 /** Exercises the checklist using an injected submitter in the isolated validation app. */
 final class TinyAsrLanguageSetupDeviceTest {
@@ -81,10 +83,14 @@ final class TinyAsrLanguageSetupDeviceTest {
                 check(has(picker.get(), "en") && has(picker.get(), "de"), "Draft checks lost after Cancel");
                 checkEnglishGermanQuote(activity, picker.get());
             });
+            AlertDialog reopened = picker.get();
+            waitForWindow(instrumentation, () -> reopened.getWindow().getDecorView().hasWindowFocus(),
+                    "Reopened TinyASR checklist did not gain window focus before Back");
             instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
-            instrumentation.waitForIdleSync();
+            waitForWindow(instrumentation, () -> !reopened.isShowing(),
+                    "Focused TinyASR checklist did not close after system Back");
             onMain(instrumentation, () -> {
-                check(!picker.get().isShowing() && submitted.isEmpty(), "Back submitted or left the dialog open");
+                check(submitted.isEmpty(), "Back submitted a plan");
                 AlertDialog dialog = activity.openTinyAsrLanguageSetup();
                 picker.set(dialog);
                 check(has(dialog, "en") && has(dialog, "de"), "Draft checks lost after Back");
@@ -211,6 +217,17 @@ final class TinyAsrLanguageSetupDeviceTest {
             if (label.equals(list.getItemAtPosition(i))) return i;
         }
         throw new AssertionError("Language absent: " + code);
+    }
+
+    private static void waitForWindow(Instrumentation instrumentation, BooleanSupplier ready, String timeoutMessage) {
+        long deadline = SystemClock.elapsedRealtime() + 5000;
+        AtomicBoolean met = new AtomicBoolean();
+        do {
+            onMain(instrumentation, () -> met.set(ready.getAsBoolean()));
+            if (met.get()) return;
+            SystemClock.sleep(25);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        throw new AssertionError(timeoutMessage);
     }
 
     private static void onMain(Instrumentation instrumentation, Runnable operation) {
