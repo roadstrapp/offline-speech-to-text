@@ -162,15 +162,13 @@ fn call_error(env: &mut JNIEnv, obj: &JObject, code: i32) {
 }
 
 fn call_outcome(env: &mut JNIEnv, obj: &JObject, reason: i32, audio_ms: u64) {
-    let result = env.call_method(
+    let _ = env.call_method(
         obj,
         "onRecognitionOutcome",
         "(IJ)V",
         &[JValue::Int(reason), JValue::Long(audio_ms as i64)],
     );
-    if result.is_err() || env.exception_check().unwrap_or(true) {
-        let _ = env.exception_clear();
-    }
+    let _ = env.exception_clear();
 }
 
 fn call_results(env: &mut JNIEnv, obj: &JObject, text: &str) {
@@ -180,20 +178,12 @@ fn call_results(env: &mut JNIEnv, obj: &JObject, text: &str) {
 }
 
 fn call_wants_transcript_diagnostic(env: &mut JNIEnv, obj: &JObject) -> bool {
-    let result = env
+    let wanted = env
         .call_method(obj, "wantsTranscriptDiagnostic", "()Z", &[])
-        .and_then(|value| value.z());
-    if env.exception_check().unwrap_or(true) {
-        let _ = env.exception_clear();
-        return false;
-    }
-    match result {
-        Ok(flag) => flag,
-        Err(_) => {
-            let _ = env.exception_clear();
-            false
-        }
-    }
+        .and_then(|value| value.z())
+        .unwrap_or(false);
+    let _ = env.exception_clear();
+    wanted
 }
 
 fn saturating_jint(count: usize) -> jint {
@@ -271,19 +261,17 @@ fn call_caller_timing(env: &mut JNIEnv, obj: &JObject, job: &CallerJob, timing: 
         timing,
         result_ms,
     );
-    let result = env.call_method(
+    let _ = env.call_method(
         obj,
         "onCallerAudioTiming",
         "(JJJJJJ)V",
         &values.map(JValue::Long),
     );
-    if result.is_err() || env.exception_check().unwrap_or(true) {
-        let _ = env.exception_clear();
-    }
+    let _ = env.exception_clear();
 }
 
 fn call_metrics(env: &mut JNIEnv, obj: &JObject, audio_ms: u64, compute_ms: u64) {
-    let result = env.call_method(
+    let _ = env.call_method(
         obj,
         "onTranscriptionMetrics",
         "(JJI)V",
@@ -293,9 +281,7 @@ fn call_metrics(env: &mut JNIEnv, obj: &JObject, audio_ms: u64, compute_ms: u64)
             JValue::Int(engine::active_thread_count()),
         ],
     );
-    if result.is_err() || env.exception_check().unwrap_or(true) {
-        let _ = env.exception_clear();
-    }
+    let _ = env.exception_clear();
 }
 
 #[no_mangle]
@@ -645,12 +631,7 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_VoiceRecognitionService
     _env: JNIEnv,
     _class: JClass,
 ) {
-    let session = SESSION
-        .lock()
-        .unwrap()
-        .as_ref()
-        .map(|s| (s.shared.clone(), s.stream.clone()));
-    if let Some((shared, stream)) = session {
+    if let Some((shared, stream)) = current_session() {
         std::thread::spawn(move || finalize(shared, stream));
     }
 }
@@ -661,12 +642,7 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_VoiceRecognitionService
     _env: JNIEnv,
     _class: JClass,
 ) {
-    let session = SESSION
-        .lock()
-        .unwrap()
-        .as_ref()
-        .map(|session| (session.shared.clone(), session.stream.clone()));
-    let Some((shared, stream)) = session else {
+    let Some((shared, stream)) = current_session() else {
         return;
     };
     shared.cancelled.store(true, Ordering::SeqCst);
@@ -722,6 +698,11 @@ fn fail_microphone(env: &mut JNIEnv, shared: &Arc<Endpoint>) {
 
 // --- Session lifecycle --------------------------------------------------------
 
+fn current_session() -> Option<(Arc<Endpoint>, Arc<Mutex<Option<SendStream>>>)> {
+    let session = SESSION.lock().unwrap();
+    session.as_ref().map(|s| (s.shared.clone(), s.stream.clone()))
+}
+
 /// Claims the sole process-wide capture/model owner and tells the caller we are ready.
 /// Returns `None` when another surface owns it or the JVM cannot be attached.
 fn begin_session(
@@ -732,17 +713,9 @@ fn begin_session(
     // A second wrapper start must never replace the process-global owner.
     // Busy, not an audio fault: the keyboard, popup or long recording holds
     // the microphone and model owner, and the caller may simply retry.
-    if SESSION.lock().unwrap().is_some() {
-        if let Ok(mut env) = jvm.attach_current_thread() {
-            call_error(&mut env, target.as_obj(), ERROR_RECOGNIZER_BUSY);
-        }
-        return None;
-    }
-
-    if !claim_session_owner(OWNER_RECOGNITION_SERVICE) {
-        if let Ok(mut env) = jvm.attach_current_thread() {
-            call_error(&mut env, target.as_obj(), ERROR_RECOGNIZER_BUSY);
-        }
+    let busy = SESSION.lock().unwrap().is_some();
+    if busy || !claim_session_owner(OWNER_RECOGNITION_SERVICE) {
+        deliver_start_error(jvm, &target, ERROR_RECOGNIZER_BUSY);
         return None;
     }
 
@@ -899,7 +872,7 @@ fn fail_caller_audio(job: &Arc<CallerJob>) {
     if claim_terminal(job) {
         clear_caller(job);
         if let Ok(mut env) = job.jvm.attach_current_thread() {
-            let audio_ms = job.queue.total_samples().saturating_mul(1000) / 16000;
+            let audio_ms = samples_to_ms(job.queue.total_samples());
             call_outcome(&mut env, job.target.as_obj(), 3, audio_ms);
             call_error(&mut env, job.target.as_obj(), ERROR_AUDIO);
         }
@@ -1021,16 +994,16 @@ fn decode_caller_audio(job: Arc<CallerJob>) {
     match result {
         CallerDecode::Stopped => {}
         CallerDecode::TooShort(total) => {
-            call_outcome(&mut env, target, 1, total.saturating_mul(1000) / 16000);
+            call_outcome(&mut env, target, 1, samples_to_ms(total));
             call_error(&mut env, target, ERROR_NO_MATCH);
         }
         CallerDecode::IncompleteContextFrame => {
-            call_outcome(&mut env, target, 3, job.queue.total_samples().saturating_mul(1000) / 16000);
+            call_outcome(&mut env, target, 3, samples_to_ms(job.queue.total_samples()));
             call_error(&mut env, target, ERROR_AUDIO);
         }
         CallerDecode::Failed(error) => {
             log::error!("caller audio transcription failed: {}", error);
-            call_outcome(&mut env, target, 3, job.queue.total_samples().saturating_mul(1000) / 16000);
+            call_outcome(&mut env, target, 3, samples_to_ms(job.queue.total_samples()));
             call_error(&mut env, target, ERROR_SERVER);
         }
         CallerDecode::Text { text, audio_ms, trace } => {
@@ -1208,7 +1181,7 @@ fn run_caller_decode(job: &Arc<CallerJob>, timing: &mut CallerTiming) -> CallerD
                 add_stage(&mut timing.decode_ms, started);
                 return CallerDecode::Text {
                     text,
-                    audio_ms: total.saturating_mul(1000) / 16000,
+                    audio_ms: samples_to_ms(total),
                     trace,
                 };
             }
@@ -1324,6 +1297,10 @@ fn clear_caller(job: &Arc<CallerJob>) {
     if slot.as_ref().is_some_and(|current| Arc::ptr_eq(current, job)) {
         *slot = None;
     }
+}
+
+fn samples_to_ms(samples: u64) -> u64 {
+    samples.saturating_mul(1000) / 16000
 }
 
 fn elapsed_ms(job: &CallerJob) -> u64 {
@@ -1692,12 +1669,7 @@ fn finalize(shared: Arc<Endpoint>, stream: Arc<Mutex<Option<SendStream>>>) {
     // ~0.2s minimum of audio to bother transcribing.
     if total_samples < 3200 {
         if !shared.cancelled.load(Ordering::SeqCst) {
-            call_outcome(
-                &mut env,
-                target,
-                1,
-                total_samples.saturating_mul(1000) / 16000,
-            );
+            call_outcome(&mut env, target, 1, samples_to_ms(total_samples));
             call_error(&mut env, target, ERROR_NO_MATCH);
         }
         if let Some(completion) = shared.background.cancel() {

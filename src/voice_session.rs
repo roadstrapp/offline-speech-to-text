@@ -309,9 +309,7 @@ fn start_recording_impl(
     let preview_error = preview.clone();
 
     if start_is_cancelled(&mut env, state, gate) {
-        state.session_active.store(false, Ordering::SeqCst);
-        stop_background_worker(state);
-        release_owned_session(state);
+        abandon_start(state);
         return 1;
     }
 
@@ -412,9 +410,7 @@ fn start_recording_impl(
                 error_active.store(false, Ordering::SeqCst);
                 if let Some(completion) = error_background.cancel() {
                     error_inference_running.store(false, Ordering::SeqCst);
-                    if error_owns_session.swap(false, Ordering::SeqCst) {
-                        release_session_owner(error_owner);
-                    }
+                    release_ownership(&error_owns_session, error_owner);
                     std::thread::spawn(move || {
                         let _ = completion.recv();
                     });
@@ -428,15 +424,11 @@ fn start_recording_impl(
             let bluetooth_watched = s.bluetooth_watched();
             let capture = SendStream(s);
             if start_is_cancelled(&mut env, state, gate) {
-                state.session_active.store(false, Ordering::SeqCst);
-                stop_background_worker(state);
-                release_owned_session(state);
+                abandon_start(state);
                 return 1;
             }
             if let Err(e) = capture.0.play() {
-                state.session_active.store(false, Ordering::SeqCst);
-                stop_background_worker(state);
-                release_owned_session(state);
+                abandon_start(state);
                 notify_status(
                     &mut env,
                     state.target_ref.as_obj(),
@@ -591,9 +583,7 @@ fn start_recording_impl(
             0
         }
         Err(e) => {
-            state.session_active.store(false, Ordering::SeqCst);
-            stop_background_worker(state);
-            release_owned_session(state);
+            abandon_start(state);
             notify_status(
                 &mut env,
                 state.target_ref.as_obj(),
@@ -686,9 +676,7 @@ pub fn transcribe_recording(mut env: JNIEnv, state: &mut VoiceSessionState) {
         let mut env = match jvm.attach_current_thread() {
             Ok(e) => e,
             Err(_) => {
-                if owns_session.swap(false, Ordering::SeqCst) {
-                    release_session_owner(owner);
-                }
+                release_ownership(&owns_session, owner);
                 inference_running.store(false, Ordering::SeqCst);
                 return;
             }
@@ -716,9 +704,7 @@ pub fn transcribe_recording(mut env: JNIEnv, state: &mut VoiceSessionState) {
             Err(_) => notify_status(&mut env, obj, "Error: transcription worker stopped"),
         }
         inference_running.store(false, Ordering::SeqCst);
-        if owns_session.swap(false, Ordering::SeqCst) {
-            release_session_owner(owner);
-        }
+        release_ownership(&owns_session, owner);
     });
 }
 
@@ -795,9 +781,21 @@ pub(crate) fn stop_recording_preview(state: &mut VoiceSessionState) {
 }
 
 fn release_owned_session(state: &VoiceSessionState) {
-    if state.owns_session.swap(false, Ordering::SeqCst) {
-        release_session_owner(state.owner);
+    release_ownership(&state.owns_session, state.owner);
+}
+
+/// Releases the process-wide owner once, whichever exit path gets here first.
+fn release_ownership(owns_session: &AtomicBool, owner: u8) {
+    if owns_session.swap(false, Ordering::SeqCst) {
+        release_session_owner(owner);
     }
+}
+
+/// Undoes a start that claimed the session but never delivered audio.
+fn abandon_start(state: &mut VoiceSessionState) {
+    state.session_active.store(false, Ordering::SeqCst);
+    stop_background_worker(state);
+    release_owned_session(state);
 }
 
 fn stop_background_worker(state: &mut VoiceSessionState) {
