@@ -101,9 +101,12 @@ final class SpokenLanguages {
     /** A verified detector for the checked TinyASR languages, in native load preference order. */
     static ModelDescriptor verifiedPackDetector(File filesDir, List<String> checkedLanguages) {
         ModelDescriptor compact = ModelCatalog.tinyLanguageId();
-        if (isVerifiedDetector(filesDir, compact)) return compact;
+        List<String> routes = new ArrayList<>();
+        for (String code : checkedLanguages) routes.add(PackCoveragePlan.routeCode(code));
+        if (routes.stream().allMatch(PackCoveragePlan::compactDetectorSupports)
+                && isVerifiedDetector(filesDir, compact)) return compact;
         ModelDescriptor general = ModelCatalog.languageId();
-        return Collections.disjoint(checkedLanguages, NOT_DETECTED) && isVerifiedDetector(filesDir, general)
+        return Collections.disjoint(routes, NOT_DETECTED) && isVerifiedDetector(filesDir, general)
                 ? general : null;
     }
 

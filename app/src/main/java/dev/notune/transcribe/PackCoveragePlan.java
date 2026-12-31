@@ -92,7 +92,7 @@ final class PackCoveragePlan {
         boolean needsDetector = SpokenLanguages.needsDetector(languages);
         if (needsDetector && !detectorInstalled) {
             for (String language : languages) {
-                if (!TINY_LID_LANGUAGES.contains(language)) unavailable.add(language);
+                if (!compactDetectorSupports(language)) unavailable.add(language);
             }
             if (!unavailable.isEmpty()) return blocked(Status.DETECTOR_UNSUPPORTED, languages, unavailable);
         }
@@ -136,6 +136,10 @@ final class PackCoveragePlan {
             if (index >= 0) coverage |= 1 << index;
         }
         return coverage;
+    }
+
+    static boolean compactDetectorSupports(String language) {
+        return TINY_LID_LANGUAGES.contains(language);
     }
 
     static String routeCode(String code) {
