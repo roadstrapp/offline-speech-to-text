@@ -4,20 +4,13 @@ import dev.notune.transcribe.RecognitionFailure.Reason;
 
 public final class RecognitionFailureTest {
     public static void main(String[] args) {
-        // Missing or unloadable model uses the specific standard code, not the generic server one.
-        check(RecognitionFailure.codeFor(Reason.NO_MODEL) == 13, "no_model code");
-        check(RecognitionFailure.codeFor(Reason.MODEL_LOAD_FAILED) == 13, "load failed code");
-        check(RecognitionFailure.codeFor(Reason.ENGINE_FAILED) == 4, "engine code");
-        check(RecognitionFailure.codeFor(Reason.JOB_LOST) == 4, "job lost code");
-        check(RecognitionFailure.codeFor(Reason.BUSY) == 8, "busy code");
-        check(RecognitionFailure.codeFor(Reason.SERVICE_STOPPED) == 11, "service stopped code");
-        // Every reason maps back to itself or to a safe default from its own code.
         for (Reason r : Reason.values()) {
-            check(RecognitionFailure.forCode(RecognitionFailure.codeFor(r)) != null, "null for " + r);
             check(r.wire.matches("[a-z_]+"), "wire name " + r.wire);
         }
         check(RecognitionFailure.forCode(13) == Reason.NO_MODEL, "13 -> no_model");
         check(RecognitionFailure.forCode(4) == Reason.ENGINE_FAILED, "4 -> engine");
+        check(RecognitionFailure.forCode(8) == Reason.BUSY, "8 -> busy");
+        check(RecognitionFailure.forCode(11) == Reason.SERVICE_STOPPED, "11 -> service_stopped");
         check(RecognitionFailure.forCode(999) == Reason.UNKNOWN, "unknown code");
         check(Reason.NO_MODEL.fixableInApp && !Reason.ENGINE_FAILED.fixableInApp, "fixable flags");
 

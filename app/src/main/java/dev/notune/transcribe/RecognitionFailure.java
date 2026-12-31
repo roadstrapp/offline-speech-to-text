@@ -57,20 +57,4 @@ final class RecognitionFailure {
             default: return Reason.UNKNOWN;
         }
     }
-
-    /** Framework code to send for a reason, using the most specific standard code that exists. */
-    static int codeFor(Reason reason) {
-        switch (reason) {
-            case NO_MODEL:
-            case MODEL_LOAD_FAILED: return ERROR_LANGUAGE_UNAVAILABLE;
-            case LANGUAGE_NOT_SUPPORTED: return ERROR_LANGUAGE_NOT_SUPPORTED;
-            case SERVICE_STOPPED: return ERROR_SERVER_DISCONNECTED;
-            case BUSY: return ERROR_RECOGNIZER_BUSY;
-            case MIC_UNAVAILABLE:
-            case INPUT_FAILED: return ERROR_AUDIO;
-            case INVALID_REQUEST: return ERROR_CLIENT;
-            case PERMISSION_DENIED: return ERROR_INSUFFICIENT_PERMISSIONS;
-            default: return ERROR_SERVER;
-        }
-    }
 }

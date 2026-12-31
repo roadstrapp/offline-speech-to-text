@@ -14,6 +14,7 @@ import androidx.annotation.RequiresApi;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -526,15 +527,6 @@ final class BluetoothMicRoute {
         } catch (RuntimeException ignored) { }
     }
 
-    private static void clearActive() {
-        boolean wasActive;
-        synchronized (LOCK) {
-            wasActive = activeToken != 0L;
-            clearActiveLocked();
-        }
-        if (wasActive) notifyListeners();
-    }
-
     private static void clearActiveLocked() {
         AudioManager manager = activeManager;
         AudioManager.AudioRecordingCallback callback = recordingCallback;
@@ -603,12 +595,6 @@ final class BluetoothMicRoute {
     }
 
     private static List<BluetoothMicPolicy.Device> describe(AudioDeviceInfo[] devices) {
-        List<BluetoothMicPolicy.Device> described = new ArrayList<>();
-        if (devices == null) return described;
-        for (AudioDeviceInfo device : devices) {
-            described.add(new BluetoothMicPolicy.Device(device.getType(),
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ? device.getAddress() : ""));
-        }
-        return described;
+        return describe(devices == null ? null : Arrays.asList(devices));
     }
 }
