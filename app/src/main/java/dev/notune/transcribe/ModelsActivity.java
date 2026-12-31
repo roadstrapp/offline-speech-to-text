@@ -5,13 +5,11 @@ import android.content.ContentResolver;
 import android.content.Intent;
 import android.content.Context;
 import android.content.pm.PackageManager;
-import android.database.Cursor;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Bundle;
-import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.text.format.Formatter;
 import android.util.Log;
@@ -61,22 +59,6 @@ public class ModelsActivity extends AppCompatActivity {
 
     static {
         NativeLibraries.load();
-    }
-
-    /** One entry in the curated download list. Names are proper nouns and stay
-     *  untranslated; descriptions are string resources so they localize. */
-    private static final class ModelLink {
-        final String name;
-        final int descRes;
-        final String size;
-        final String url;
-
-        ModelLink(String name, int descRes, String size, String url) {
-            this.name = name;
-            this.descRes = descRes;
-            this.size = size;
-            this.url = url;
-        }
     }
 
     static final String EXTRA_PAGE = "models.page";
@@ -1532,38 +1514,7 @@ public class ModelsActivity extends AppCompatActivity {
     // --- Download links ----------------------------------------------------
 
     private void showLinksDialog() {
-        List<ModelLink> links = new ArrayList<>();
-        for (ModelDescriptor model : ModelCatalog.curatedDownloads()) {
-            links.add(new ModelLink(model.displayName, R.string.model_desc_source,
-                    Formatter.formatShortFileSize(this, model.byteSize), model.sourceUrl));
-        }
-        links.add(new ModelLink("huggingface.co/handy-computer",
-                R.string.model_desc_browse, "", "https://huggingface.co/handy-computer"));
-        ArrayAdapter<ModelLink> adapter = new ArrayAdapter<ModelLink>(
-                this, R.layout.item_model_link, links) {
-            @Override
-            public View getView(int position, View convertView, android.view.ViewGroup parent) {
-                View row = convertView != null ? convertView
-                        : getLayoutInflater().inflate(R.layout.item_model_link, parent, false);
-                ModelLink link = links.get(position);
-                ((TextView) row.findViewById(R.id.txt_link_name)).setText(link.name);
-                ((TextView) row.findViewById(R.id.txt_link_size)).setText(link.size);
-                ((TextView) row.findViewById(R.id.txt_link_desc)).setText(link.descRes);
-                return row;
-            }
-        };
-        new MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.models_links_title)
-                .setAdapter(adapter, (d, which) -> {
-                    Intent view = new Intent(Intent.ACTION_VIEW, Uri.parse(links.get(which).url));
-                    try {
-                        startActivity(view);
-                    } catch (android.content.ActivityNotFoundException e) {
-                        snackbar(getString(R.string.models_no_browser));
-                    }
-                })
-                .setPositiveButton(android.R.string.ok, null)
-                .show();
+        ModelLinksDialog.show(this, () -> snackbar(getString(R.string.models_no_browser)));
     }
 
     // --- Import ------------------------------------------------------------
@@ -1575,8 +1526,8 @@ public class ModelsActivity extends AppCompatActivity {
         Uri uri = data.getData();
         if (uri == null) return;
 
-        String name = queryDisplayName(uri);
-        long size = querySize(uri);
+        String name = ImportedDocument.name(getContentResolver(), uri);
+        long size = ImportedDocument.size(getContentResolver(), uri);
 
         if (!ModelInstaller.isSafeModelName(name)) {
             new MaterialAlertDialogBuilder(this)
@@ -1632,30 +1583,6 @@ public class ModelsActivity extends AppCompatActivity {
                 refreshList();
             }
         });
-    }
-
-    private String queryDisplayName(Uri uri) {
-        try (Cursor c = getContentResolver().query(uri, null, null, null, null)) {
-            if (c != null && c.moveToFirst()) {
-                int idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
-                if (idx >= 0) return c.getString(idx);
-            }
-        } catch (Exception e) {
-            Log.w(TAG, "Failed to query display name", e);
-        }
-        return uri.getLastPathSegment();
-    }
-
-    private long querySize(Uri uri) {
-        try (Cursor c = getContentResolver().query(uri, null, null, null, null)) {
-            if (c != null && c.moveToFirst()) {
-                int idx = c.getColumnIndex(OpenableColumns.SIZE);
-                if (idx >= 0 && !c.isNull(idx)) return c.getLong(idx);
-            }
-        } catch (Exception e) {
-            Log.w(TAG, "Failed to query size", e);
-        }
-        return -1;
     }
 
     private void snackbar(String message) {
