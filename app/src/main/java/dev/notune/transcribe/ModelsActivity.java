@@ -1227,12 +1227,26 @@ public class ModelsActivity extends AppCompatActivity {
             renderPage();
             return;
         }
-        if (offersDetector(model, () -> beginDownload(model, origin))) return;
+        if (offersDetector(model, () -> whenVisible(() -> beginDownload(model, origin)))) return;
         if (!hasUsableNetworkAccess()) {
             showNetworkAccessDialog(model, origin, null);
             return;
         }
         startDownload(model, origin);
+    }
+
+    /** Android refuses to start a transfer from the background, so wait until the screen is back. */
+    private void whenVisible(Runnable action) {
+        if (getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+            action.run();
+            return;
+        }
+        getLifecycle().addObserver(new androidx.lifecycle.DefaultLifecycleObserver() {
+            @Override public void onStart(androidx.lifecycle.LifecycleOwner visible) {
+                visible.getLifecycle().removeObserver(this);
+                action.run();
+            }
+        });
     }
 
     private void startDownload(ModelDescriptor model, String origin) {

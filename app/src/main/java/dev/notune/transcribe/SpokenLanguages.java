@@ -87,7 +87,7 @@ final class SpokenLanguages {
                     : !ModelGuidance.isEnglishOnly(model) && !ModelGuidance.isAutomaticGranite(model)
                             && !"Parakeet".equals(model.architecture)
                             // The engine refuses other languages, with or without a detector.
-                            && (model.languages.isEmpty() || model.languages.containsAll(spoken));
+                            && (model.languages.isEmpty() || spoken.stream().allMatch(model::supportsLanguage));
         }
         return needed && !detectorInstalled(filesDir, model) ? detectorFor(model) : null;
     }
