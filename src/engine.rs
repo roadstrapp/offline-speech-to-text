@@ -2042,16 +2042,23 @@ impl LoadConfiguration {
     fn capture(files_dir: &Path, revision: u64) -> Result<Self, String> {
         use std::io::Read;
         let active = read_config(&files_dir.join(ACTIVE_MODEL_FILE));
-        let languages = read_config(&files_dir.join(MODEL_LANGUAGES_FILE))
-            .map(|list| crate::language_selection::parse_allowed(&list))
+        let hint = read_config(&files_dir.join(MODEL_LANGUAGE_FILE))
+            .filter(|hint| !hint.eq_ignore_ascii_case("auto"));
+        let language_list = read_config(&files_dir.join(MODEL_LANGUAGES_FILE));
+        let languages = language_list.as_deref()
+            .map(crate::language_selection::parse_allowed)
             .unwrap_or_default();
         let exact = match std::fs::File::open(files_dir.join(ACTIVE_TINY_ASR_SELECTION)) {
             Ok(file) => {
                 let mut record = String::new();
                 file.take(MAX_SELECTION_RECORD_BYTES + 1).read_to_string(&mut record)
                     .map_err(|_| "Cannot read TinyASR selection".to_string())?;
+                let strict_languages = match (language_list.as_ref(), hint.as_ref()) {
+                    (None, Some(fixed)) => std::slice::from_ref(fixed),
+                    _ => &languages,
+                };
                 TinyAsrLoadSnapshot::capture(
-                    &record, revision, active.as_deref().unwrap_or(""), &languages, files_dir,
+                    &record, revision, active.as_deref().unwrap_or(""), strict_languages, files_dir,
                 )?
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
@@ -2060,8 +2067,7 @@ impl LoadConfiguration {
 
         Ok(Self {
             active,
-            hint: read_config(&files_dir.join(MODEL_LANGUAGE_FILE))
-                .filter(|hint| !hint.eq_ignore_ascii_case("auto")),
+            hint,
             languages,
             translate: files_dir.join(MODEL_TRANSLATE_FILE).exists(),
             threads: read_config(&files_dir.join(MODEL_THREADS_FILE))
@@ -2247,6 +2253,24 @@ mod tests {
     }
 
     #[test]
+    fn a_single_pack_publication_captures_the_fixed_language_without_a_list() {
+        use super::{LoadConfiguration, ACTIVE_MODEL_FILE, ACTIVE_TINY_ASR_SELECTION, MODEL_LANGUAGE_FILE};
+        let files = SelectionFiles::new();
+        let primary = "en-es-it-pt.tzf.gz";
+        files.put(ACTIVE_MODEL_FILE, primary.as_bytes());
+        files.put(MODEL_LANGUAGE_FILE, b"en");
+        files.put(ACTIVE_TINY_ASR_SELECTION, format!("1\n5\nen\n{primary}\n\n").as_bytes());
+        files.put(&format!("models/{primary}"), b"primary");
+
+        let configuration = LoadConfiguration::capture(&files.0, 5).unwrap();
+        assert!(configuration.languages.is_empty());
+        assert_eq!(configuration.hint.as_deref(), Some("en"));
+        let exact = configuration.exact.unwrap();
+        assert_eq!(exact.languages, ["en"]);
+        assert!(exact.inventory.detectors.is_empty());
+    }
+
+    #[test]
     fn exact_pack_snapshot_requires_the_current_manifest_and_pins_only_named_files() {
         use super::{TinyAsrLoadSnapshot, TINY_LID_MODEL_PATH};
         let files = SelectionFiles::new();
@@ -2403,6 +2427,18 @@ mod tests {
         files.put("models/fr-de.tzf.gz", b"damaged");
         assert!(capture().load_and_publish(false, Some(2), &mut gate).is_err());
         assert!(std::sync::Arc::ptr_eq(&installed, &get_engine().unwrap()));
+
+        *gate.0.lock().unwrap() = 4;
+        files.put(super::ACTIVE_MODEL_FILE, b"en-es-it-pt.tzf.gz");
+        files.put(super::MODEL_LANGUAGE_FILE, b"en");
+        files.put(super::ACTIVE_TINY_ASR_SELECTION, b"1\n4\nen\nen-es-it-pt.tzf.gz\n\n");
+        let selection = super::LoadConfiguration::capture(&files.0, 4).unwrap().exact.unwrap();
+        assert_eq!(selection.load_and_publish(false, Some(2), &mut gate).unwrap(), Some("Ready"));
+        assert!(super::current_engine(3).is_none());
+        let now = super::current_engine(4).unwrap().0;
+        let engine = now.lock().unwrap();
+        assert_eq!(engine.pack_routes, [("en".to_string(), 0)]);
+        assert!(engine.detector.is_none());
         reset();
     }
 
