@@ -151,11 +151,11 @@ mod engine {
             .unwrap()
             .clone()
     }
-    pub fn ensure_loaded_from_thread(
+    pub fn load_current_engine_from_thread(
         _: &Arc<JavaVM>,
         _: &objects::GlobalRef,
-    ) -> Result<(), String> {
-        Err("not loaded".into())
+    ) -> Result<Arc<Mutex<Engine>>, String> {
+        get_engine().ok_or_else(|| "not loaded".into())
     }
     impl Engine {
         pub fn background_window_limit(&self) -> Option<usize> {

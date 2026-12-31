@@ -14,9 +14,6 @@ final class NativeSelectionBridge {
     static Guard enter(File filesDir) throws IOException {
         SelectionRevision.Gate selection = SelectionRevision.enter(filesDir);
         try {
-            if (TinyAsrPublication.hasPending(filesDir)) {
-                throw new IOException("Model selection recovery is pending");
-            }
             return new Guard(selection, selection.read().revision);
         } catch (IOException | RuntimeException | Error failure) {
             try { selection.close(); }
