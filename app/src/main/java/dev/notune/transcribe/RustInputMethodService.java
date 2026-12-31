@@ -1206,10 +1206,7 @@ public class RustInputMethodService extends InputMethodService {
 
     /** Content-free timing emitted only when the user opted into diagnostics. */
     public void onTranscriptionMetrics(long audioMs, long computeMs, int threads) {
-        DiagnosticLog.event(getFilesDir(), "timing",
-                "process=ime,audio_ms=" + Math.max(0L, audioMs)
-                        + ",duration_ms=" + Math.max(0L, computeMs)
-                        + ",cpu_threads=" + Math.max(0, threads));
+        DiagnosticLog.transcriptionTiming(getFilesDir(), "ime", audioMs, computeMs, threads);
     }
 
     public long getTroubleshootingSessionId() {

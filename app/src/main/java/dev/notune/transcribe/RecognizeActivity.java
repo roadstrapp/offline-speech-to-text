@@ -217,10 +217,7 @@ public class RecognizeActivity extends AppCompatActivity {
 
     /** Content-free timing emitted only when the user opted into diagnostics. */
     public void onTranscriptionMetrics(long audioMs, long computeMs, int threads) {
-        DiagnosticLog.event(getFilesDir(), "timing",
-                "process=app,audio_ms=" + Math.max(0L, audioMs)
-                        + ",duration_ms=" + Math.max(0L, computeMs)
-                        + ",cpu_threads=" + Math.max(0, threads));
+        DiagnosticLog.transcriptionTiming(getFilesDir(), "app", audioMs, computeMs, threads);
     }
 
     // Called from Rust with 0..1

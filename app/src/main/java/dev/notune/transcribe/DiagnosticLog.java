@@ -238,6 +238,13 @@ public final class DiagnosticLog {
         enqueue(filesDir, event, detail, false);
     }
 
+    static void transcriptionTiming(File filesDir, String process, long audioMs, long computeMs,
+                                    int threads) {
+        event(filesDir, "timing", "process=" + process + ",audio_ms=" + Math.max(0L, audioMs)
+                + ",duration_ms=" + Math.max(0L, computeMs)
+                + ",cpu_threads=" + Math.max(0, threads));
+    }
+
     static void troubleshootingEvent(File filesDir, String event, String detail) {
         enqueue(filesDir, event, detail, true);
     }

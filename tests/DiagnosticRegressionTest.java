@@ -16,6 +16,7 @@ public final class DiagnosticRegressionTest {
         if (args.length == 0 || args[0].equals("timestamp")) eventTimestamp();
         if (args.length == 0 || args[0].equals("retention")) retention();
         if (args.length == 0 || args[0].equals("caller_timing")) callerTiming();
+        if (args.length == 0 || args[0].equals("transcription_timing")) transcriptionTiming();
         if (args.length == 0 || args[0].equals("clear")) delayedWrites();
         if (args.length == 0 || args[0].equals("sessions")) sessionDetails();
         if (args.length == 0 || args[0].equals("privacy")) recordValidation();
@@ -163,6 +164,22 @@ public final class DiagnosticRegressionTest {
         assert new String(DiagnosticLog.snapshot(root.toFile()), StandardCharsets.UTF_8)
                 .endsWith(" timing " + detail + "\n")
                 : "Caller audio stage timing must pass the diagnostic allowlist";
+    }
+
+    private static void transcriptionTiming() throws Exception {
+        Path root = Files.createTempDirectory("ostt-transcription-timing-");
+        DiagnosticLog.transcriptionTiming(root.toFile(), "app", 42, 13, 2);
+        assert DiagnosticLog.snapshot(root.toFile()).length == 0 : "Timing requires basic opt-in";
+
+        DiagnosticLog.setEnabled(root.toFile(), true);
+        DiagnosticLog.transcriptionTiming(root.toFile(), "app", 42, 13, 2);
+        DiagnosticLog.transcriptionTiming(root.toFile(), "ime", -1, 23, 3);
+        DiagnosticLog.transcriptionTiming(root.toFile(), "service", 27, -1, -2);
+        String records = new String(DiagnosticLog.snapshot(root.toFile()), StandardCharsets.UTF_8);
+        assert records.lines().count() == 3;
+        assert records.contains(" timing process=app,audio_ms=42,duration_ms=13,cpu_threads=2\n");
+        assert records.contains(" timing process=ime,audio_ms=0,duration_ms=23,cpu_threads=3\n");
+        assert records.contains(" timing process=service,audio_ms=27,duration_ms=0,cpu_threads=0\n");
     }
 
     private static void retention() throws Exception {
