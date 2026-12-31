@@ -70,7 +70,24 @@ final class SpokenLanguages {
     }
 
     static boolean detectorInstalled(File filesDir) {
-        ModelDescriptor detector = ModelCatalog.languageId();
+        return isVerifiedDetector(filesDir, ModelCatalog.tinyLanguageId())
+                || isVerifiedDetector(filesDir, ModelCatalog.languageId());
+    }
+
+    /** Preferred language detector for the active speech model (compact tinylid for packs). */
+    static ModelDescriptor detectorFor(ModelDescriptor activeModel) {
+        return activeModel != null && ModelGuidance.isLanguagePack(activeModel)
+                ? ModelCatalog.tinyLanguageId()
+                : ModelCatalog.languageId();
+    }
+
+    static boolean isDetector(ModelDescriptor descriptor) {
+        return descriptor != null
+                && (descriptor == ModelCatalog.languageId()
+                    || descriptor == ModelCatalog.tinyLanguageId());
+    }
+
+    private static boolean isVerifiedDetector(File filesDir, ModelDescriptor detector) {
         File file = new File(new File(filesDir, ModelInstaller.AUXILIARY_DIRECTORY),
                 detector.fileName);
         return VerifiedModelProvenance.isVerified(filesDir, file, detector);

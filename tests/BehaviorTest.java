@@ -190,7 +190,7 @@ public final class BehaviorTest {
         assertEquals(true, model.abis.contains("arm64-v8a")
                         && !model.requiresDotProduct && !model.requiresFp16,
                 "the baseline backend keeps every arm64 model installable");
-        assertEquals(33, ModelCatalog.curatedDownloads().size(), "picker only offers qualified choices");
+        assertEquals(37, ModelCatalog.curatedDownloads().size(), "picker only offers qualified choices");
         ModelDescriptor v2 = ModelCatalog.findByFileName("parakeet-tdt-0.6b-v2-Q4_K_M.gguf");
         assertEquals(true, ModelCatalog.curatedDownloads().contains(v2)
                         && v2.isVerifiedDownload() && v2.byteSize == 475491840L
@@ -245,8 +245,8 @@ public final class BehaviorTest {
                 }
             }
         }
-        assertEquals(75, ModelCatalog.verifiedDownloads().size(),
-                "every model variant supported by the pinned runtime is downloadable, with 12 language packs");
+        assertEquals(79, ModelCatalog.verifiedDownloads().size(),
+                "every model variant supported by the pinned runtime is downloadable, with 16 language packs");
         checkTranscribeCpp060Models();
         assertEquals(true, ModelCatalog.verifiedDownloads().stream().allMatch(
                         ModelDescriptor::isVerifiedDownload),

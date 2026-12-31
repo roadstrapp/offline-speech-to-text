@@ -10,6 +10,8 @@ use std::path::Path;
 const PACK_SUFFIX: &str = ".tzf.gz";
 /// Published packs unpack to 37-43 MB. A larger file is not one of them.
 const MAX_UNPACKED_BYTES: u64 = 128 * 1024 * 1024;
+/// Published tinylid.bin unpacks to ~4.4 MB.
+const MAX_LID_UNPACKED_BYTES: u64 = 16 * 1024 * 1024;
 /// The encoder attends over a whole piece and was published for sentences of up to 20 seconds.
 const MAX_PIECE_SAMPLES: usize = 20 * crate::long_audio::SAMPLE_RATE;
 /// Silence before the first word, without which it can be lost.
@@ -83,6 +85,49 @@ impl Model {
             }
         }
         Ok(text)
+    }
+}
+
+/// TinyASR's built-in spoken language identifier (`tinylid.bin.gz`).
+/// Restricts predictions to the caller's candidate languages and folds sister-language
+/// probability mass onto the closest allowed candidate.
+pub(crate) struct LidModel {
+    model: tinyasr::lid::Model,
+}
+
+impl LidModel {
+    pub(crate) fn open(path: &Path, threads: i32) -> Result<LidModel, String> {
+        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let is_gzip = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.to_ascii_lowercase().ends_with(".gz"));
+        let bytes = if is_gzip {
+            unpack(file, MAX_LID_UNPACKED_BYTES)?
+        } else {
+            let mut buf = Vec::new();
+            file.take(MAX_LID_UNPACKED_BYTES + 1)
+                .read_to_end(&mut buf)
+                .map_err(|e| e.to_string())?;
+            if buf.len() as u64 > MAX_LID_UNPACKED_BYTES {
+                return Err("this language detector is too large".to_string());
+            }
+            buf
+        };
+        let mut model = tinyasr::lid::Model::from_bytes(&bytes).map_err(str::to_owned)?;
+        model.set_threads(threads.max(1) as usize);
+        Ok(LidModel { model })
+    }
+
+    /// True if this detector knows every candidate language in `languages`.
+    pub(crate) fn supports_all(&self, languages: &[String]) -> bool {
+        crate::language_selection::supports_all(self.model.languages(), languages)
+    }
+
+    /// Picks the most likely language in `candidates` for mono 16 kHz audio.
+    pub(crate) fn detect(&self, samples: &[f32], candidates: &[String]) -> Option<String> {
+        let refs: Vec<&str> = candidates.iter().map(String::as_str).collect();
+        self.model.detect(samples, &refs).map(|(code, _prob)| code)
     }
 }
 

@@ -94,9 +94,9 @@ final class ModelInstaller {
         return isSafeName(name, ".gguf") && name.length() <= MAX_IMPORT_NAME;
     }
 
-    /** Auxiliary downloads may be one pinned zip archive, such as the AI cleanup pack. */
+    /** Auxiliary downloads may be a pinned zip archive (cleanup pack) or gzipped binary (tinylid). */
     static boolean isSafeArchiveName(String name) {
-        return isSafeName(name, ".zip");
+        return isSafeName(name, ".zip") || isSafeName(name, ".bin.gz");
     }
 
     private static boolean isSafeName(String name, String extension) {

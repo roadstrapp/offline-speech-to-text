@@ -97,6 +97,61 @@ public final class RecognitionModelReadinessTest {
         select(root, ModelCatalog.findByFileName("he.tzf.gz"), true);
         check(root, null, "iw", READY);
         check(root, null, null, READY);
+
+        // Multi-pack routing: active pl-cs-sk + companion en-es-it-pt + companion fr-de (3 packs).
+        File multi = Files.createTempDirectory("multi-pack-readiness").toFile();
+        ModelDescriptor plCsSk = ModelCatalog.findByFileName("pl-cs-sk.tzf.gz");
+        ModelDescriptor enEsItPt = ModelCatalog.findByFileName("en-es-it-pt.tzf.gz");
+        ModelDescriptor frDe = ModelCatalog.findByFileName("fr-de.tzf.gz");
+        select(multi, plCsSk, true);
+        installPack(multi, enEsItPt, true);
+        SpokenLanguages.write(multi, Arrays.asList("sk", "en"));
+        assert Arrays.asList("sk", "en").equals(
+                ModelGuidance.installedPackLanguages(multi, plCsSk, Arrays.asList("sk", "en"), ""));
+        // Two covered languages require a language detector (compact tinylid or GGUF).
+        check(multi, null, null, SETUP_REQUIRED);
+        check(multi, ModelCatalog.tinyLanguageId(), null, PENDING);
+        check(multi, ModelCatalog.languageId(), null, PENDING);
+        installAux(multi, ModelCatalog.tinyLanguageId());
+        check(multi, null, null, READY);
+        check(multi, null, "sk", READY);
+        check(multi, null, "en-US", READY);
+        check(multi, null, "de", UNSUPPORTED);
+
+        // Adding a third installed pack covers a third language automatically.
+        installPack(multi, frDe, true);
+        SpokenLanguages.write(multi, Arrays.asList("sk", "en", "de"));
+        assert Arrays.asList("sk", "en", "de").equals(
+                ModelGuidance.installedPackLanguages(multi, plCsSk, Arrays.asList("sk", "en", "de"), ""));
+        check(multi, null, null, READY);
+        check(multi, null, "de-DE", READY);
+        check(multi, null, "ja", UNSUPPORTED);
+    }
+
+    private static File installPack(File root, ModelDescriptor model, boolean verified) throws Exception {
+        File dir = new File(root, "models");
+        Files.createDirectories(dir.toPath());
+        File path = new File(dir, model.fileName);
+        try (RandomAccessFile modelFile = new RandomAccessFile(path, "rw")) {
+            modelFile.setLength(model.byteSize);
+            modelFile.write(new byte[] {0x1f, (byte) 0x8b});
+        }
+        if (verified) VerifiedModelProvenance.markVerified(root, path, model);
+        else VerifiedModelProvenance.forget(root, model.fileName);
+        return path;
+    }
+
+    private static File installAux(File root, ModelDescriptor detector) throws Exception {
+        File dir = new File(root, ModelInstaller.AUXILIARY_DIRECTORY);
+        Files.createDirectories(dir.toPath());
+        File path = new File(dir, detector.fileName);
+        try (RandomAccessFile file = new RandomAccessFile(path, "rw")) {
+            file.setLength(detector.byteSize);
+            if (detector.fileName.endsWith(".gz")) file.write(new byte[] {0x1f, (byte) 0x8b});
+            else file.writeBytes("GGUF");
+        }
+        VerifiedModelProvenance.markVerified(root, path, detector);
+        return path;
     }
 
     private static File select(File root, ModelDescriptor model, boolean verified) throws Exception {

@@ -206,6 +206,26 @@ public final class ModelCatalog {
             512L * MIB, 26693632L + 64L * MIB,
             ModelDescriptor.Provenance.EXACT_PINNED, true);
 
+    /**
+     * TinyASR's compact spoken-language identifier (tinylid, ~3.9 MB, Apache-2.0),
+     * with candidate-set restriction and sister-language probability folding.
+     * Auxiliary: downloaded on request for TinyASR language packs.
+     */
+    private static final ModelDescriptor TINY_LANGUAGE_ID = new ModelDescriptor(
+            "tinyasr-tinylid", "TinyASR language detector",
+            TINY_ASR, TINY_ASR, "tinylid.bin.gz",
+            3877996L, "40237963d6012b31ac8a62a3efe887f0a1a1a07ed6dd99bf0b3e48b739029876",
+            "https://huggingface.co/TelegramMessenger/TinyASR/resolve/"
+                    + "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/tinylid.bin.gz?download=true",
+            "https://huggingface.co/TelegramMessenger/TinyASR",
+            "Apache-2.0", "https://www.apache.org/licenses/LICENSE-2.0",
+            Collections.singleton("arm64-v8a"), false, false,
+            Collections.<String>emptySet(),
+            ModelDescriptor.Capability.UNSUPPORTED, ModelDescriptor.Capability.UNSUPPORTED,
+            ModelDescriptor.Capability.UNSUPPORTED, ModelDescriptor.Capability.UNSUPPORTED,
+            256L * MIB, 3877996L + 32L * MIB,
+            ModelDescriptor.Provenance.EXACT_PINNED, true);
+
     private static final List<ModelDescriptor> DOWNLOADS;
 
     static {
@@ -276,6 +296,10 @@ public final class ModelCatalog {
         add(models, "Whisper", "whisper-large-v2-gguf", "86dd8fbcd7324624f86d826e7fc241f4922ee987", "whisper-large-v2-Q4_K_M.gguf", 996526080L, "76aa37b205abc1fb7a9e7aaf0655b8747995b81e6bb72c18f4b1acf59e222f79");
         add(models, "Whisper", "whisper-large-v3-gguf", "274ad1d1cf680b7ee53cc70f78461394cd3a344b", "whisper-large-v3-Q4_K_M.gguf", 997303008L, "6fe933811cec4cd3159debc46520ecd3aac6c7e322ece2ac61fcfdab184e1fe0");
         add(models, "Whisper", "whisper-large-v3-turbo-gguf", "ceea6c8a94a21ab85be244d311e874a39344dbf5", WHISPER_TURBO_FILE, 536069728L, "ecfe9b6beb4ab18fef49187cc968cc74b5168b94629c8830e2ca6b794c6e25ed");
+        addPack(models, "en-es-it-pt.tzf.gz", 32201841L, "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20", "en", "es", "it", "pt");
+        addPack(models, "en-ru-uk.tzf.gz", 33400935L, "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53", "en", "ru", "uk");
+        addPack(models, "fr-de.tzf.gz", 32274593L, "bad824503ae2250abab9004e36e863746e540209e01200a2294314e185a6b226", "fr", "de");
+        addPack(models, "nl-sv-no-da-is-af.tzf.gz", 38278216L, "f3953e13b986071c11fc333ae6d9ca973fc0a67e9364fb5203e4ac7082e8d234", "nl", "sv", "no", "da", "is", "af");
         addPack(models, "fa.tzf.gz", 35815690L, "88dce8f9af55e337f325834222808017fe5764a35e5a8ac52375b4779808e71f", "fa");
         addPack(models, "he.tzf.gz", 37799563L, "dcda824d137c690816796803af6dfccaab82beb3a1d9387e446803b12aa2d365", "he");
         addPack(models, "tr-az.tzf.gz", 31313496L, "8c24de3262e4615cb0734a32be7ebf9e48eaddf60d9a9bfd4f95d16bb0691a78", "tr", "az");
@@ -296,6 +320,8 @@ public final class ModelCatalog {
     public static ModelDescriptor verifiedDefault() { return PARAKEET; }
 
     public static ModelDescriptor languageId() { return LANGUAGE_ID; }
+
+    public static ModelDescriptor tinyLanguageId() { return TINY_LANGUAGE_ID; }
 
     /** Returns a specialized balanced model only when one matches the locale. */
     static ModelDescriptor localePreferredBalanced(String languageTag) {

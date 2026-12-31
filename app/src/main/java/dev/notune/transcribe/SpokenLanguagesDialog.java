@@ -29,6 +29,11 @@ final class SpokenLanguagesDialog {
      */
     static void show(AppCompatActivity activity, File filesDir, List<String> candidates,
                      Runnable onChanged) {
+        show(activity, filesDir, candidates, null, onChanged);
+    }
+
+    static void show(AppCompatActivity activity, File filesDir, List<String> candidates,
+                     ModelDescriptor activeModel, Runnable onChanged) {
         List<String> codes = new ArrayList<>();
         for (String code : candidates) if (!codes.contains(code)) codes.add(code);
         Collections.sort(codes, (a, b) -> displayName(a).compareToIgnoreCase(displayName(b)));
@@ -56,16 +61,16 @@ final class SpokenLanguagesDialog {
                     for (int i = 0; i < checked.length; i++) {
                         if (checked[i]) chosen.add(codes.get(i));
                     }
-                    save(activity, filesDir, chosen, onChanged);
+                    save(activity, filesDir, chosen, activeModel, onChanged);
                 })
                 .setNeutralButton(R.string.spoken_languages_clear, (dialog, which) ->
-                        save(activity, filesDir, new ArrayList<>(), onChanged))
+                        save(activity, filesDir, new ArrayList<>(), activeModel, onChanged))
                 .setNegativeButton(android.R.string.cancel, null)
                 .show();
     }
 
     private static void save(AppCompatActivity activity, File filesDir, List<String> chosen,
-                             Runnable onChanged) {
+                             ModelDescriptor activeModel, Runnable onChanged) {
         Runnable persist = () -> {
             try {
                 SpokenLanguages.write(filesDir, chosen);
@@ -77,14 +82,14 @@ final class SpokenLanguagesDialog {
             }
         };
         if (SpokenLanguages.needsDetector(chosen) && !SpokenLanguages.detectorInstalled(filesDir)) {
-            offerDetector(activity, filesDir, persist);
+            offerDetector(activity, filesDir, SpokenLanguages.detectorFor(activeModel), persist);
         } else {
             persist.run();
         }
     }
 
-    private static void offerDetector(AppCompatActivity activity, File filesDir, Runnable onChanged) {
-        ModelDescriptor detector = ModelCatalog.languageId();
+    private static void offerDetector(AppCompatActivity activity, File filesDir,
+                                      ModelDescriptor detector, Runnable onChanged) {
         new MaterialAlertDialogBuilder(activity)
                 .setTitle(R.string.spoken_languages_detector_title)
                 .setMessage(activity.getString(R.string.spoken_languages_detector_body,

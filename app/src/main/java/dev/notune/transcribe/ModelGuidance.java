@@ -30,6 +30,9 @@ final class ModelGuidance {
         return ModelCatalog.TINY_ASR.equals(model.architecture);
     }
 
+    /** Matches language_selection::MAX_LOADED_PACKS. */
+    static final int MAX_LOADED_PACKS = 4;
+
     /**
      * The languages a pack would use, matching language_selection::pack_languages. Empty means the
      * user has to change the language choice first; the detector picks among several.
@@ -45,6 +48,110 @@ final class ModelGuidance {
         }
         if (chosen.isEmpty() && spoken.size() < 2 && pack.languages.size() == 1) chosen.addAll(pack.languages);
         return new java.util.ArrayList<>(chosen);
+    }
+
+    /**
+     * The languages covered by the active TinyASR pack plus any verified companion packs installed
+     * in {@code models/}, matching {@code language_selection::plan_pack_routes}.
+     */
+    static List<String> installedPackLanguages(
+            java.io.File filesDir, ModelDescriptor activePack, List<String> spoken, String hint) {
+        if (spoken.size() < 2) {
+            return packLanguages(activePack, spoken, hint);
+        }
+        List<ModelDescriptor> selected = selectInstalledPacks(filesDir, activePack, spoken);
+        java.util.Set<String> chosen = new java.util.LinkedHashSet<>();
+        for (String code : spoken) {
+            String wantedLang = new java.util.Locale(code).getLanguage();
+            for (ModelDescriptor pack : selected) {
+                String match = matchPackLanguage(pack, wantedLang);
+                if (match != null) {
+                    chosen.add(match);
+                    break;
+                }
+            }
+        }
+        return new java.util.ArrayList<>(chosen);
+    }
+
+    /** Whether the active pack or a companion pack loaded for {@code spoken} supports {@code tag}. */
+    static boolean installedPacksSupportLanguage(
+            java.io.File filesDir, ModelDescriptor activePack, List<String> spoken, String tag) {
+        if (activePack.supportsLanguage(tag)) return true;
+        if (spoken.size() < 2) return false;
+        for (ModelDescriptor pack : selectInstalledPacks(filesDir, activePack, spoken)) {
+            if (pack.supportsLanguage(tag)) return true;
+        }
+        return false;
+    }
+
+    private static List<ModelDescriptor> selectInstalledPacks(
+            java.io.File filesDir, ModelDescriptor activePack, List<String> spoken) {
+        List<ModelDescriptor> selected = new java.util.ArrayList<>();
+        selected.add(activePack);
+        java.io.File modelsDir = new java.io.File(filesDir, "models");
+        java.io.File[] files = modelsDir.listFiles();
+        if (files == null) return selected;
+
+        List<ModelDescriptor> companions = new java.util.ArrayList<>();
+        for (java.io.File file : files) {
+            if (!file.isFile() || !file.getName().endsWith(ModelInstaller.PACK_EXTENSION)) continue;
+            if (file.getName().equals(activePack.fileName)) continue;
+            ModelDescriptor desc = ModelCatalog.findByFileName(file.getName());
+            if (desc != null && isLanguagePack(desc)
+                    && VerifiedModelProvenance.isVerified(filesDir, file, desc)) {
+                companions.add(desc);
+            }
+        }
+        companions.sort(java.util.Comparator.comparing(d -> d.fileName));
+
+        boolean[] covered = new boolean[spoken.size()];
+        for (int i = 0; i < spoken.size(); i++) {
+            String wantedLang = new java.util.Locale(spoken.get(i)).getLanguage();
+            covered[i] = matchPackLanguage(activePack, wantedLang) != null;
+        }
+        boolean[] used = new boolean[companions.size()];
+        while (selected.size() < MAX_LOADED_PACKS) {
+            int bestIdx = -1;
+            int bestCount = 0;
+            int bestFirst = Integer.MAX_VALUE;
+            for (int c = 0; c < companions.size(); c++) {
+                if (used[c]) continue;
+                int count = 0;
+                int first = Integer.MAX_VALUE;
+                for (int i = 0; i < spoken.size(); i++) {
+                    if (covered[i]) continue;
+                    String wantedLang = new java.util.Locale(spoken.get(i)).getLanguage();
+                    if (matchPackLanguage(companions.get(c), wantedLang) != null) {
+                        count++;
+                        if (first == Integer.MAX_VALUE) first = i;
+                    }
+                }
+                if (count > bestCount || (count > 0 && count == bestCount && first < bestFirst)) {
+                    bestIdx = c;
+                    bestCount = count;
+                    bestFirst = first;
+                }
+            }
+            if (bestIdx < 0) break;
+            used[bestIdx] = true;
+            ModelDescriptor chosenPack = companions.get(bestIdx);
+            selected.add(chosenPack);
+            for (int i = 0; i < spoken.size(); i++) {
+                if (!covered[i]) {
+                    String wantedLang = new java.util.Locale(spoken.get(i)).getLanguage();
+                    if (matchPackLanguage(chosenPack, wantedLang) != null) covered[i] = true;
+                }
+            }
+        }
+        return selected;
+    }
+
+    private static String matchPackLanguage(ModelDescriptor pack, String wantedLang) {
+        for (String own : pack.languages) {
+            if (new java.util.Locale(own).getLanguage().equals(wantedLang)) return own;
+        }
+        return null;
     }
 
     /** Whether the saved languages rule this model out until the user changes them. */

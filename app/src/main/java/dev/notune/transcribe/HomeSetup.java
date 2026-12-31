@@ -94,7 +94,8 @@ final class HomeSetup {
                 display = host.getString(R.string.guidance_english);
                 settings.setDetail(display);
             } else if (model != null && ModelGuidance.isLanguagePack(model)) {
-                List<String> used = ModelGuidance.packLanguages(model, spoken, SpokenLanguages.fixedHint(files));
+                List<String> used = ModelGuidance.installedPackLanguages(
+                        files, model, spoken, SpokenLanguages.fixedHint(files));
                 if (!used.isEmpty()) {
                     // The full name lists the pack's languages, which would repeat the one in use.
                     title = model.architecture;

@@ -34,6 +34,8 @@ const MODEL_LANGUAGES_FILE: &str = "model_languages";
 /// Where the downloaded language-ID model lives, relative to filesDir. Kept out of `models/`
 /// so it can never be selected as the speech model.
 pub(crate) const LANGUAGE_ID_MODEL_PATH: &str = "aux-models/lang-id-voxlingua107-ecapa-Q8_0.gguf";
+/// TinyASR's compact language-ID model (`tinylid.bin.gz`), stored alongside the GGUF detector.
+pub(crate) const TINY_LID_MODEL_PATH: &str = "aux-models/tinylid.bin.gz";
 /// Marker file in filesDir: when present, models that support translation
 /// (e.g. Whisper) translate speech to English instead of transcribing it.
 /// Ignored by models without translation support.
@@ -225,19 +227,29 @@ mod transcript_diagnostic_tests {
     }
 }
 
+/// Minimum audio length (300 ms at 16 kHz) before asking tinylid to switch languages.
+const TINY_LID_MIN_SAMPLES: usize = 4_800;
+
+enum DetectorBackend {
+    TranscribeCpp {
+        session: transcribe_cpp::LangIdSession,
+        min_samples: usize,
+    },
+    TinyLid(crate::tiny_asr::LidModel),
+}
+
 /// Picks the spoken language among the user's own languages, which plain automatic detection
 /// cannot be told (closely related languages are easily mistaken for each other).
 struct LanguageDetector {
-    session: transcribe_cpp::LangIdSession,
-    /// Detector labels for the user's languages.
+    backend: DetectorBackend,
+    /// Labels the active detector uses for the user's languages.
     allowed: Vec<String>,
     /// Last allowed recognition code; the first selected language is used before any result.
     previous: String,
-    min_samples: usize,
 }
 
 impl LanguageDetector {
-    fn open(path: &Path, languages: &[String], threads: i32) -> Result<LanguageDetector, String> {
+    fn open_transcribe_cpp(path: &Path, languages: &[String], threads: i32) -> Result<LanguageDetector, String> {
         let model = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             transcribe_cpp::Model::load_with(path, &model_load_options())
         }))
@@ -248,29 +260,71 @@ impl LanguageDetector {
             .langid_session_with(&transcribe_cpp::LangIdSessionOptions { n_threads: threads })
             .map_err(|e| e.to_string())?;
         Ok(LanguageDetector {
-            session,
+            backend: DetectorBackend::TranscribeCpp {
+                session,
+                min_samples: (info.min_audio_ms.max(0) as usize).saturating_mul(16),
+            },
             allowed: languages
                 .iter()
                 .map(|code| crate::language_selection::detector_label(code).to_string())
                 .collect(),
             previous: crate::language_selection::recognition_code(&languages[0]).to_string(),
-            min_samples: (info.min_audio_ms.max(0) as usize).saturating_mul(16),
+        })
+    }
+
+    fn open_tiny_lid(path: &Path, languages: &[String], threads: i32) -> Result<LanguageDetector, String> {
+        let model = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            crate::tiny_asr::LidModel::open(path, threads)
+        }))
+        .map_err(|_| "language model loader rejected this file".to_string())??;
+        let allowed: Vec<String> = languages
+            .iter()
+            .map(|code| crate::language_selection::recognition_code(code).to_string())
+            .collect();
+        if !model.supports_all(&allowed) {
+            return Err("tinylid does not cover all chosen languages".to_string());
+        }
+        let previous = allowed[0].clone();
+        Ok(LanguageDetector {
+            backend: DetectorBackend::TinyLid(model),
+            allowed,
+            previous,
         })
     }
 
     /// The most likely of the user's languages for this clip, as a recognition hint.
     fn detect(&mut self, samples: &[f32]) -> String {
-        if samples.len() >= self.min_samples {
-            let options = transcribe_cpp::LangIdOptions {
-                allowed: Some(self.allowed.clone()),
-            };
-            match self.session.run(samples, &options) {
-                Ok(result) => {
-                    if let Some(code) = result.code().filter(|code| self.allowed.iter().any(|allowed| allowed == code)) {
-                        self.previous = crate::language_selection::recognition_code(code).to_string();
+        match &mut self.backend {
+            DetectorBackend::TranscribeCpp { session, min_samples } => {
+                if samples.len() >= *min_samples {
+                    let options = transcribe_cpp::LangIdOptions {
+                        allowed: Some(self.allowed.clone()),
+                    };
+                    match session.run(samples, &options) {
+                        Ok(result) => {
+                            if let Some(code) = result
+                                .code()
+                                .filter(|code| self.allowed.iter().any(|allowed| allowed == code))
+                            {
+                                self.previous =
+                                    crate::language_selection::recognition_code(code).to_string();
+                            }
+                        }
+                        Err(e) => {
+                            log::warn!("language detection failed ({e}); keeping {}", self.previous)
+                        }
                     }
                 }
-                Err(e) => log::warn!("language detection failed ({e}); keeping {}", self.previous),
+            }
+            DetectorBackend::TinyLid(model) => {
+                if samples.len() >= TINY_LID_MIN_SAMPLES {
+                    if let Some(code) = model.detect(samples, &self.allowed) {
+                        let norm = crate::language_selection::recognition_code(&code);
+                        if self.allowed.iter().any(|allowed| allowed == norm) {
+                            self.previous = norm.to_string();
+                        }
+                    }
+                }
             }
         }
         self.previous.clone()
@@ -352,6 +406,10 @@ pub struct Engine {
     diagnostic_family: i32,
     /// `None` for TinyASR, which runs straight from its weights.
     session: Option<transcribe_cpp::Session>,
+    /// Companion TinyASR packs loaded alongside the active pack for multi-language lists.
+    pack_companions: Vec<crate::tiny_asr::Model>,
+    /// Maps each routed recognition language code -> pack index (`0` = active, `1..` = companion).
+    pack_routes: Vec<(String, usize)>,
     language: Option<String>,
     requires_language: bool,
     /// Present when the user speaks several languages and the language-ID model is installed.
@@ -545,7 +603,7 @@ impl Engine {
             Some(safe_limit - final_silence)
         };
         let detector = if language_policy == ModelLanguagePolicy::Detect {
-            open_detector(&files_dir, allowed_languages, threads)?
+            open_detector(&files_dir, allowed_languages, threads, false)?
         } else { None };
         ACTIVE_THREADS.store(threads, Ordering::Relaxed);
         Ok(Engine {
@@ -562,6 +620,8 @@ impl Engine {
                 _ => 0,
             },
             session: Some(session),
+            pack_companions: Vec::new(),
+            pack_routes: Vec::new(),
             speech_model,
             language,
             requires_language,
@@ -586,8 +646,9 @@ impl Engine {
         })
     }
 
-    /// A TinyASR language pack. It writes in exactly the language it is told, and has none of
-    /// the translation, prompt or style options.
+    /// One or more TinyASR language packs. Each pack writes in the exact language it is told;
+    /// when the user speaks languages spanning multiple installed packs, companion packs are
+    /// loaded alongside the active pack and routed by the language detector.
     fn load_pack(
         mut speech_model: SpeechModel,
         language: Option<String>,
@@ -596,14 +657,76 @@ impl Engine {
         threads: i32,
         files_dir: PathBuf,
     ) -> Result<Engine, String> {
-        let Weights::TinyAsr(pack) = &mut speech_model.weights else {
-            return Err("not a language pack".to_string());
+        let active_path = speech_model.source.path.clone();
+        let active_langs = {
+            let Weights::TinyAsr(pack) = &mut speech_model.weights else {
+                return Err("not a language pack".to_string());
+            };
+            pack.set_threads(threads);
+            pack.languages().to_vec()
         };
-        pack.set_threads(threads);
-        let chosen = crate::language_selection::pack_languages(
-            pack.languages(), allowed_languages, language.as_deref(),
+
+        let companion_candidates = if allowed_languages.len() >= 2 {
+            discover_companion_packs(&files_dir, &active_path)
+        } else {
+            Vec::new()
+        };
+        let planned = crate::language_selection::plan_pack_routes(
+            &active_langs,
+            &companion_candidates,
+            allowed_languages,
+            language.as_deref(),
+            crate::language_selection::MAX_LOADED_PACKS,
         )?;
-        let detector = open_detector(&files_dir, &chosen, threads)?;
+
+        let mut pack_companions: Vec<crate::tiny_asr::Model> = Vec::new();
+        let mut loaded_paths: Vec<PathBuf> = Vec::new();
+        let mut pack_routes: Vec<(String, usize)> = Vec::new();
+        for (lang, owner) in planned {
+            match owner {
+                None => pack_routes.push((lang, 0)),
+                Some(path) => {
+                    let idx = if let Some(pos) = loaded_paths.iter().position(|p| p == &path) {
+                        pos + 1
+                    } else {
+                        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            crate::tiny_asr::Model::open(&path)
+                        })) {
+                            Ok(Ok(mut companion)) => {
+                                companion.set_threads(threads);
+                                loaded_paths.push(path);
+                                pack_companions.push(companion);
+                                pack_companions.len()
+                            }
+                            Ok(Err(e)) => {
+                                log::warn!("skipping companion pack {}: {}", path.display(), e);
+                                continue;
+                            }
+                            Err(_) => {
+                                log::warn!("companion pack {} rejected by loader", path.display());
+                                continue;
+                            }
+                        }
+                    };
+                    if pack_companions[idx - 1]
+                        .languages()
+                        .iter()
+                        .any(|c| crate::language_selection::recognition_code(c) == crate::language_selection::recognition_code(&lang))
+                    {
+                        pack_routes.push((lang, idx));
+                    }
+                }
+            }
+        }
+        let chosen: Vec<String> = pack_routes.iter().map(|(lang, _)| lang.clone()).collect();
+        if chosen.is_empty() {
+            return Err(if allowed_languages.len() >= 2 {
+                "This model supports none of the languages in your list".to_string()
+            } else {
+                crate::language_selection::PACK_LANGUAGE_REQUIRED.to_string()
+            });
+        }
+        let detector = open_detector(&files_dir, &chosen, threads, true)?;
         let ready_status = if chosen.len() < allowed_languages.len() {
             "Ready (this model covers only some of the languages in your list)"
         } else if translate {
@@ -615,6 +738,8 @@ impl Engine {
             threads,
             diagnostic_family: TINYASR_FAMILY,
             session: None,
+            pack_companions,
+            pack_routes,
             speech_model,
             language: chosen.into_iter().next(),
             requires_language: true,
@@ -1059,7 +1184,28 @@ impl Engine {
                 .ok_or(crate::language_selection::PACK_LANGUAGE_REQUIRED)?;
             // Android may ask for Hebrew by its older code.
             let language = crate::language_selection::recognition_code(&language).to_owned();
-            let text = pack.transcribe(samples, &language, vocabulary)?;
+            let target_pack = self
+                .pack_routes
+                .iter()
+                .find(|(code, _)| crate::language_selection::recognition_code(code) == language)
+                .map(|&(_, idx)| idx)
+                .or_else(|| {
+                    if pack.languages().iter().any(|c| crate::language_selection::recognition_code(c) == language) {
+                        Some(0)
+                    } else {
+                        self.pack_companions
+                            .iter()
+                            .position(|p| p.languages().iter().any(|c| crate::language_selection::recognition_code(c) == language))
+                            .map(|pos| pos + 1)
+                    }
+                })
+                .unwrap_or(0);
+            let model = if target_pack == 0 {
+                pack
+            } else {
+                &self.pack_companions[target_pack - 1]
+            };
+            let text = model.transcribe(samples, &language, vocabulary)?;
             let transcript = transcribe_cpp::Transcript { text, language: Some(language), ..Default::default() };
             return Ok((transcript, Default::default()));
         }
@@ -1456,19 +1602,69 @@ fn read_config(path: &Path) -> Option<String> {
     }
 }
 
+/// Finds other installed `.tzf.gz` language packs in `models/`, sorted deterministically by name.
+fn discover_companion_packs(files_dir: &Path, active_path: &Path) -> Vec<(PathBuf, Vec<String>)> {
+    let Ok(entries) = std::fs::read_dir(files_dir.join("models")) else {
+        return Vec::new();
+    };
+    let mut found: Vec<(String, PathBuf, Vec<String>)> = entries
+        .filter_map(|entry| entry.ok())
+        .filter_map(|entry| {
+            let path = entry.path();
+            if path == active_path || !path.is_file() || !crate::tiny_asr::is_pack(&path) {
+                return None;
+            }
+            let name = path.file_name()?.to_str()?.to_string();
+            let langs = crate::language_selection::pack_filename_languages(&name);
+            if langs.is_empty() {
+                return None;
+            }
+            Some((name, path, langs))
+        })
+        .collect();
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found.into_iter().map(|(_, path, langs)| (path, langs)).collect()
+}
+
 /// A multi-language choice requires a usable detector; failure must not silently enable
-/// unrestricted recognition.
-fn open_detector(files_dir: &Path, languages: &[String], threads: i32) -> Result<Option<LanguageDetector>, String> {
+/// unrestricted recognition. TinyASR packs prefer the compact `tinylid.bin.gz` detector and
+/// fall back to the GGUF detector when already installed; GGUF models do the reverse.
+fn open_detector(
+    files_dir: &Path,
+    languages: &[String],
+    threads: i32,
+    prefer_tiny_lid: bool,
+) -> Result<Option<LanguageDetector>, String> {
     if languages.len() < 2 {
         return Ok(None);
     }
-    let path = files_dir.join(LANGUAGE_ID_MODEL_PATH);
-    if !path.is_file() {
+    let tiny_path = files_dir.join(TINY_LID_MODEL_PATH);
+    let gguf_path = files_dir.join(LANGUAGE_ID_MODEL_PATH);
+    let candidates: [(bool, &Path); 2] = if prefer_tiny_lid {
+        [(true, &tiny_path), (false, &gguf_path)]
+    } else {
+        [(false, &gguf_path), (true, &tiny_path)]
+    };
+    let mut any_present = false;
+    for (is_tiny, path) in candidates {
+        if !path.is_file() {
+            continue;
+        }
+        any_present = true;
+        let opened = if is_tiny {
+            LanguageDetector::open_tiny_lid(path, languages, threads)
+        } else {
+            LanguageDetector::open_transcribe_cpp(path, languages, threads)
+        };
+        match opened {
+            Ok(detector) => return Ok(Some(detector)),
+            Err(e) => log::warn!("language detector {} unavailable: {}", path.display(), e),
+        }
+    }
+    if !any_present {
         return Err("Download the language detector or choose a single language".to_string());
     }
-    LanguageDetector::open(&path, languages, threads)
-        .map(Some)
-        .map_err(|_| "Language detector unavailable; download it again or choose one language".to_string())
+    Err("Language detector unavailable; download it again or choose one language".to_string())
 }
 
 /// Performs the model load: the selected imported GGUF if any (falling back
