@@ -292,6 +292,8 @@ public class ModelsActivity extends AppCompatActivity {
     protected void onStart() {
         super.onStart();
         observingDownloads = true;
+        // A pack installed while this screen was hidden can have added its language.
+        languages.refresh();
         ModelDownloadService.observeActivation(activationObserver);
         DOWNLOAD_LIFECYCLE.attach(downloadObserver);
         IMPORT_LIFECYCLE.attach(importObserver);
@@ -1126,14 +1128,19 @@ public class ModelsActivity extends AppCompatActivity {
                         () -> whenVisible(() -> beginDownload(model, origin, language)));
                 return;
             }
-            // The download service loads the pack itself, so it has to find these languages.
-            if (!savesLanguages(setup)) return;
+            try {
+                setup.remember(getFilesDir(), model);
+            } catch (IOException error) {
+                snackbar(getString(R.string.spoken_languages_save_failed));
+                return;
+            }
         }
         startDownload(model, origin);
     }
 
     private PackSetup packSetup(ModelDescriptor pack, String language) {
-        return PackSetup.plan(getFilesDir(), pack, activeKnownModel(), Locale.getDefault().getLanguage(), language);
+        return PackSetup.plan(getFilesDir(), pack, activeKnownModel(), Locale.getDefault().getLanguage(),
+                language == null ? PackSetup.remembered(getFilesDir(), pack) : language);
     }
 
     /** What the user downloads: a pack brings the detector when it needs one. */
@@ -1202,6 +1209,8 @@ public class ModelsActivity extends AppCompatActivity {
             if (snapshot.state == ModelDownloadLifecycle.State.IDLE) return;
             if (snapshot.state == ModelDownloadLifecycle.State.COMPLETE) {
                 DOWNLOAD_LIFECYCLE.clearTerminal();
+                // Installing a pack can add its language.
+                languages.refresh();
                 if (!ModelDownloadService.hasActivation(snapshot.installedName)) {
                     showModelStatus(getString(R.string.models_loading));
                     reloadModelWhenIdle();

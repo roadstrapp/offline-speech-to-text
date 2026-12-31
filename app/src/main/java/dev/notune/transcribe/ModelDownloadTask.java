@@ -150,6 +150,7 @@ final class ModelDownloadTask {
         File downloads = new File(new File(filesDir, "models"), ".downloads");
         Files.deleteIfExists(new File(downloads, descriptor.id + ".part").toPath());
         Files.deleteIfExists(new File(downloads, descriptor.id + ".validator").toPath());
+        PackSetup.forget(filesDir, descriptor);
     }
 
     static void sweepStaleDownloads(File filesDir, long nowMillis) throws IOException {

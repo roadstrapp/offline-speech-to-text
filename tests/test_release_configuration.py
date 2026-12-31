@@ -493,6 +493,14 @@ class ReleaseConfigurationTest(unittest.TestCase):
         self.assertNotIn("com.google.android.material.color.DynamicColors", ime)
         self.assertIn("new ContextThemeWrapper(night, R.style.AppTheme)", ime)
 
+    def test_pack_download_saves_languages_only_when_installed(self):
+        source = (ROOT / "app/src/main/java/dev/notune/transcribe/ModelsActivity.java").read_text()
+        begin = source.split("beginDownload(ModelDescriptor model, String origin, String language) {", 1)[1]
+        begin = begin.split("\n    }\n", 1)[0]
+        self.assertNotIn("savesLanguages(", begin)
+        self.assertLess(begin.index("missingDetector("), begin.index("setup.remember("))
+        self.assertLess(begin.index("setup.remember("), begin.index("startDownload("))
+
     def test_successful_import_activates_and_reloads_model(self):
         source = (ROOT / "app/src/main/java/dev/notune/transcribe/ModelsActivity.java").read_text()
         task = (ROOT / "app/src/main/java/dev/notune/transcribe/ModelImportTask.java").read_text()

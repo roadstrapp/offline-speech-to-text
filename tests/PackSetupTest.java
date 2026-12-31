@@ -28,6 +28,7 @@ public final class PackSetupTest {
         besideAnotherPack();
         fifthPack();
         installedPack();
+        unfinishedDownload();
         pageOrder();
         missingLanguages();
         afterDeletion();
@@ -55,13 +56,13 @@ public final class PackSetupTest {
     private static void besideAnotherModel() throws Exception {
         File root = root();
         check(plan(root, HINDI, PARAKEET, "hi", null), SAVE, "hi");
-        // Whisper would follow the saved language at once, so the user has to choose it.
-        check(plan(root, HINDI, WHISPER, "hi", null), ASK, "hi");
+        check(plan(root, HINDI, WHISPER, "hi", null), SAVE, "hi");
         SpokenLanguages.write(root, Arrays.asList("en"));
         check(plan(root, HINDI, PARAKEET, "en", "ur"), SAVE, "ur");
         SpokenLanguages.write(root, Arrays.asList("en", "fr"));
         check(plan(root, HINDI, PARAKEET, "en", "ur"), SAVE, "en", "fr", "ur");
-        check(plan(root, HINDI, GRANITE, "en", "ur"), CHANGE_LIST, "en", "fr");
+        // Granite refuses Urdu, but it is no longer in use when the languages are saved.
+        check(plan(root, HINDI, GRANITE, "en", "ur"), SAVE, "en", "fr", "ur");
         check(plan(root, HINDI, WHISPER, "en", "ur"), SAVE, "en", "fr", "ur");
     }
 
@@ -113,6 +114,27 @@ public final class PackSetupTest {
         assert ModelGuidance.packsInUse(root, WESTERN).equals(Arrays.asList(WESTERN));
         assert ModelGuidance.packsInUse(root, GRANITE).isEmpty();
         assert ModelGuidance.packsInUse(root, null).isEmpty();
+    }
+
+    private static void unfinishedDownload() throws Exception {
+        File root = root();
+        SpokenLanguages.write(root, Arrays.asList("en"));
+        plan(root, SLOVAK, PARAKEET, "en", "cs").remember(root, SLOVAK);
+        plan(root, HINDI, PARAKEET, "en", "ur").remember(root, HINDI);
+        assert SpokenLanguages.fixedHint(root).equals("en") : "only an installed pack changes the languages";
+        // Each pack keeps its own answer, so a restarted app does not ask again.
+        assert PackSetup.remembered(root, SLOVAK).equals("cs");
+        assert PackSetup.remembered(root, HINDI).equals("ur");
+        assert PackSetup.atInstall(root, HINDI).languages.equals(Arrays.asList("ur"));
+        ModelDownloadTask.discardStagedDownload(root, SLOVAK);
+        assert PackSetup.remembered(root, SLOVAK) == null : "a cancelled download forgets its answer";
+        assert PackSetup.atInstall(root, SLOVAK) == null;
+        // A list saved during the download is kept.
+        SpokenLanguages.write(root, Arrays.asList("en", "fr"));
+        assert PackSetup.atInstall(root, HINDI).languages.equals(Arrays.asList("en", "fr", "ur"));
+        File fresh = root();
+        plan(fresh, PERSIAN, null, "fa", null).remember(fresh, PERSIAN);
+        assert PackSetup.remembered(fresh, PERSIAN) == null : "a pack with one language needs no choice";
     }
 
     private static void pageOrder() {
@@ -171,7 +193,7 @@ public final class PackSetupTest {
         return Files.createTempDirectory("pack-setup").toFile();
     }
 
-    private static void install(File root, ModelDescriptor model) throws Exception {
+    static void install(File root, ModelDescriptor model) throws Exception {
         File dir = new File(root, "models");
         Files.createDirectories(dir.toPath());
         File path = new File(dir, model.fileName);

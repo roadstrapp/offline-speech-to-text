@@ -2,6 +2,8 @@ package dev.notune.transcribe;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -31,7 +33,7 @@ final class PackSetup {
 
     /**
      * @param active the model in use, or null
-     * @param phoneLanguage picked without asking when the pack has it and no current model would change
+     * @param phoneLanguage picked without asking when the pack has it
      * @param picked the user's answer to an earlier ASK, or null
      */
     static PackSetup plan(File filesDir, ModelDescriptor pack, ModelDescriptor active,
@@ -63,20 +65,15 @@ final class PackSetup {
         }
         String choice = picked == null ? null : find(choices, picked);
         if (choice == null && choices.size() == 1) choice = choices.get(0);
-        // Whisper and Canary keep following the saved language until the pack replaces them.
-        boolean followsSaved = current != null && !besidePacks
-                && ModelGuidance.languageLock(current) == ModelDescriptor.Capability.SUPPORTED;
-        if (choice == null && !followsSaved) choice = find(choices, phoneLanguage);
+        if (choice == null) choice = find(choices, phoneLanguage);
         boolean ask = choice == null;
         if (ask && !choices.isEmpty()) choice = choices.get(0);
 
         List<String> languages = new ArrayList<>(additive ? base : Collections.emptyList());
         if (choice != null) languages.add(choice);
-        boolean currentRefuses = additive && current != null && !besidePacks && choice != null
-                && (followsSaved || ModelGuidance.isAutomaticGranite(current)) && !current.supportsLanguage(choice);
         // One more pack would push out another one and its languages.
         boolean packsFull = ModelGuidance.packsInUse(filesDir, current).size() == ModelGuidance.MAX_LOADED_PACKS;
-        if (choice == null || languages.size() > SpokenLanguages.MAX || currentRefuses || packsFull) {
+        if (choice == null || languages.size() > SpokenLanguages.MAX || packsFull) {
             return new PackSetup(Step.CHANGE_LIST, Collections.emptyList(), base);
         }
         return ask ? new PackSetup(Step.ASK, choices, languages)
@@ -90,6 +87,54 @@ final class PackSetup {
 
     void save(File filesDir) throws IOException {
         if (step == Step.SAVE) SpokenLanguages.write(filesDir, languages);
+    }
+
+    /** Keeps the chosen language with the download. The saved languages change only with {@link #atInstall}. */
+    void remember(File filesDir, ModelDescriptor pack) throws IOException {
+        File file = choiceFile(filesDir, pack);
+        if (step != Step.SAVE) {
+            Files.deleteIfExists(file.toPath());
+            return;
+        }
+        Files.createDirectories(file.getParentFile().toPath());
+        Files.write(file.toPath(), languages.get(languages.size() - 1).getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** The language chosen for an unfinished download, or null. */
+    static String remembered(File filesDir, ModelDescriptor pack) {
+        try {
+            return new String(Files.readAllBytes(choiceFile(filesDir, pack).toPath()), StandardCharsets.UTF_8);
+        } catch (IOException none) {
+            return null;
+        }
+    }
+
+    static void forget(File filesDir, ModelDescriptor pack) throws IOException {
+        Files.deleteIfExists(choiceFile(filesDir, pack).toPath());
+    }
+
+    /**
+     * The languages to save once {@code pack} is selected, or null. Call it before installing the pack.
+     * It starts from the languages saved now, because they can change during a download.
+     */
+    static PackSetup atInstall(File filesDir, ModelDescriptor pack) {
+        String choice = remembered(filesDir, pack);
+        if (choice == null) return null;
+        PackSetup setup = plan(filesDir, pack, activeModel(filesDir), null, choice);
+        return setup.step == Step.SAVE && setup.languages.contains(choice) ? setup : null;
+    }
+
+    private static ModelDescriptor activeModel(File filesDir) {
+        try {
+            return ModelCatalog.findByFileName(new String(Files.readAllBytes(
+                    new File(filesDir, "active_model").toPath()), StandardCharsets.UTF_8).trim());
+        } catch (IOException none) {
+            return null;
+        }
+    }
+
+    private static File choiceFile(File filesDir, ModelDescriptor pack) {
+        return new File(filesDir, "models/.downloads/" + pack.id + ".language");
     }
 
     /** Installed packs first, then packs for {@code wanted} languages, then the rest by name. */

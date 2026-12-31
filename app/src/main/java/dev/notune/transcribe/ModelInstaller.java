@@ -51,6 +51,7 @@ final class ModelInstaller {
                  FileChannel lockChannel = lockAccess.getChannel();
                  FileLock ignored = lockChannel.lock()) {
             checkCancelled(cancelled);
+            PackSetup languages = PackSetup.atInstall(filesDir, descriptor);
             File destination = new File(modelsDir, descriptor.fileName);
             boolean same = destination.isFile() && destination.length() == descriptor.byteSize
                     && descriptor.sha256.equalsIgnoreCase(sha256(destination, cancelled));
@@ -70,6 +71,8 @@ final class ModelInstaller {
             VerifiedModelProvenance.markVerified(filesDir, destination, descriptor);
             if (!descriptor.auxiliary) {
                 ImportedModelSelection.activateWhileLocked(filesDir, destination.getName());
+                if (languages != null) languages.save(filesDir);
+                PackSetup.forget(filesDir, descriptor);
             }
             return destination.getName();
             }

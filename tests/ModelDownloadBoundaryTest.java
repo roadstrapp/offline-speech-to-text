@@ -34,6 +34,106 @@ public final class ModelDownloadBoundaryTest {
         conflictingDestinationIsRecoverableAndAtomicActivationSucceeds();
         staleStagingIsSweptButFreshResumeStateSurvives();
         blossomArchiveInstallsOnlyAsAuxiliaryDownload();
+        unfinishedPacksLeaveTheSavedLanguagesAlone();
+        aPackResumedAfterProcessDeathSavesItsLanguage();
+        packsDownloadedInTurnKeepEachOthersLanguages();
+        aFailedDetectorLeavesTheSavedLanguagesAlone();
+    }
+
+    private static void unfinishedPacksLeaveTheSavedLanguagesAlone() throws Exception {
+        ModelDescriptor pack = pack("first", "cs", "sk");
+        for (boolean cancel : new boolean[] {true, false}) {
+            Path files = withLanguage("en");
+            choose(files, pack, "sk");
+            AtomicBoolean cancelled = new AtomicBoolean();
+            Result result = run(files, pack, cancel
+                    ? new ScriptedConnections().add(200, APPROVED, headers("ETag", "v1"), () -> cancelled.set(true))
+                    : new ScriptedConnections().add(500, new byte[0], headers()), cancelled);
+            assertTrue(result.failure != null && result.complete == null, "the pack download does not finish");
+            assertEquals("en", SpokenLanguages.fixedHint(files.toFile()), "saved language after cancel=" + cancel);
+            assertEquals(cancel ? null : "sk", PackSetup.remembered(files.toFile(), pack),
+                    "only a failed download can be resumed with its answer");
+        }
+    }
+
+    private static void aPackResumedAfterProcessDeathSavesItsLanguage() throws Exception {
+        ModelDescriptor pack = pack("first", "cs", "sk");
+        Path files = withLanguage("en");
+        choose(files, pack, "sk");
+        // The process died here: only files are left, and no callback ran.
+        Path downloads = files.resolve("models/.downloads");
+        Files.write(downloads.resolve(pack.id + ".part"), java.util.Arrays.copyOf(APPROVED, 8));
+        Files.write(downloads.resolve(pack.id + ".validator"), "v1".getBytes(StandardCharsets.UTF_8));
+        assertEquals("en", SpokenLanguages.fixedHint(files.toFile()), "process death changes no language");
+        // Resuming plans again without an answer from the user.
+        PackSetup resumed = PackSetup.plan(files.toFile(), pack, null, "en", PackSetup.remembered(files.toFile(), pack));
+        assertEquals(PackSetup.Step.SAVE, resumed.step, "resuming does not ask again");
+        resumed.remember(files.toFile(), pack);
+        Result result = run(files, pack, new ScriptedConnections().add(206,
+                java.util.Arrays.copyOfRange(APPROVED, 8, APPROVED.length), headers("Content-Range",
+                        "bytes 8-" + (APPROVED.length - 1) + "/" + APPROVED.length, "ETag", "v1")), new AtomicBoolean());
+        assertEquals(null, result.failure, "the pack resumes");
+        assertFileBytes(files.resolve("active_model"), pack.fileName.getBytes(StandardCharsets.UTF_8), "pack selected");
+        assertEquals("sk", SpokenLanguages.fixedHint(files.toFile()), "the installed pack saves its language");
+        assertEquals(null, PackSetup.remembered(files.toFile(), pack), "nothing is left to apply twice");
+    }
+
+    private static void packsDownloadedInTurnKeepEachOthersLanguages() throws Exception {
+        ModelDescriptor first = pack("first", "cs", "sk");
+        ModelDescriptor second = pack("second", "ur", "mr");
+        Path files = withLanguage("en");
+        choose(files, first, "sk");
+        run(files, first, new ScriptedConnections().add(500, new byte[0], headers()), new AtomicBoolean());
+        choose(files, second, "mr");
+        assertEquals(null, run(files, second, new ScriptedConnections().add(200, APPROVED, headers("ETag", "v1")),
+                new AtomicBoolean()).failure, "the second pack installs first");
+        assertEquals("mr", SpokenLanguages.fixedHint(files.toFile()), "each pack saves its own language");
+        // Both languages are wanted by the time the first one is resumed.
+        SpokenLanguages.write(files.toFile(), java.util.Arrays.asList("en", "mr"));
+        assertEquals(null, run(files, first, new ScriptedConnections().add(200, APPROVED, headers("ETag", "v1")),
+                new AtomicBoolean()).failure, "the first pack installs second");
+        assertEquals(new java.util.HashSet<>(java.util.Arrays.asList("en", "mr", "sk")),
+                new java.util.HashSet<>(SpokenLanguages.read(files.toFile())), "no language is lost");
+    }
+
+    /** The detector comes first, so its failure ends the setup before the pack is requested. */
+    private static void aFailedDetectorLeavesTheSavedLanguagesAlone() throws Exception {
+        java.io.File files = withLanguage("fa").toFile();
+        ModelDescriptor hindi = ModelCatalog.findByFileName("hi-mr-ur.tzf.gz");
+        ModelDescriptor persian = ModelCatalog.findByFileName("fa.tzf.gz");
+        PackSetupTest.install(files, persian);
+        PackSetup setup = PackSetup.plan(files, hindi, persian, "fa", "hi");
+        assertEquals(java.util.Arrays.asList("fa", "hi"), setup.languages, "both packs are wanted");
+        ModelDescriptor detector = setup.missingDetector(files, hindi);
+        assertEquals(ModelCatalog.tinyLanguageId(), detector, "two languages need the detector");
+        Result result = run(files.toPath(), detector,
+                new ScriptedConnections().add(500, new byte[0], headers()), new AtomicBoolean());
+        assertTrue(result.failure != null, "the detector fails");
+        assertEquals("fa", SpokenLanguages.fixedHint(files), "saved language");
+        assertTrue(SpokenLanguages.read(files).isEmpty(), "no list is saved");
+        assertEquals(java.util.Collections.singletonList(persian), ModelGuidance.packsInUse(files, persian),
+                "the current pack stays in use");
+    }
+
+    private static Path withLanguage(String code) throws Exception {
+        Path files = Files.createTempDirectory("ostt-pack-languages-test");
+        SpokenLanguages.write(files.toFile(), Collections.singletonList(code));
+        return files;
+    }
+
+    private static void choose(Path files, ModelDescriptor pack, String language) throws Exception {
+        PackSetup.plan(files.toFile(), pack, null, "en", language).remember(files.toFile(), pack);
+    }
+
+    private static ModelDescriptor pack(String name, String... languages) throws Exception {
+        return new ModelDescriptor(name, name, ModelCatalog.TINY_ASR, "test",
+                name + ModelInstaller.PACK_EXTENSION, APPROVED.length, sha256(APPROVED),
+                "https://huggingface.co/example/" + name, "https://huggingface.co/example", "test-license",
+                "https://example.invalid/license", Collections.singleton("arm64-v8a"),
+                false, false, new java.util.LinkedHashSet<>(java.util.Arrays.asList(languages)),
+                ModelDescriptor.Capability.UNSUPPORTED, ModelDescriptor.Capability.UNSUPPORTED,
+                ModelDescriptor.Capability.UNKNOWN, ModelDescriptor.Capability.UNKNOWN,
+                1, 1, ModelDescriptor.Provenance.EXACT_PINNED);
     }
 
     private static void blossomArchiveInstallsOnlyAsAuxiliaryDownload() throws Exception {
