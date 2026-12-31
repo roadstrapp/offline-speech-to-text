@@ -59,6 +59,14 @@ public final class SpokenLanguagesTest {
         assert ModelCatalog.findByFileName(detector.fileName) == null;
         assert !SpokenLanguages.detectorInstalled(dir);
 
+        ModelDescriptor tinyDetector = ModelCatalog.tinyLanguageId();
+        assert tinyDetector.auxiliary && tinyDetector.isVerifiedDownload();
+        assert ModelCatalog.findByFileName(tinyDetector.fileName) == null;
+        assert SpokenLanguages.detectorFor(ModelCatalog.findByFileName("pl-cs-sk.tzf.gz")) == tinyDetector;
+        assert SpokenLanguages.detectorFor(ModelCatalog.findByFileName("canary-1b-v2-Q4_K_M.gguf")) == detector;
+        assert SpokenLanguages.isDetector(detector) && SpokenLanguages.isDetector(tinyDetector);
+        assert !SpokenLanguages.isDetector(ModelCatalog.verifiedDefault());
+
         // Installing it lands in aux-models, leaves the active model alone and verifies size.
         File staged = new File(dir, "staged");
         Files.write(staged.toPath(), new byte[(int) detector.byteSize]);

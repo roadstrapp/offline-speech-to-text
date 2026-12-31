@@ -73,20 +73,23 @@ final class RecognitionModelReadiness {
 
     private static RecognitionModelReadiness withModel(File filesDir, File modelFile, ModelDescriptor model,
             String tag, ModelDescriptor transfer) {
+        List<String> spoken = SpokenLanguages.read(filesDir);
         if (tag != null) {
             if (model.languages.isEmpty()) return result(State.UNKNOWN, tag);
-            if (!canChoose(model, tag)) {
+            boolean supportedByModel = canChoose(model, tag)
+                    || (ModelGuidance.isLanguagePack(model)
+                        && ModelGuidance.installedPacksSupportLanguage(filesDir, model, spoken, tag));
+            if (!supportedByModel) {
                 return result(canChoose(transfer, tag) ? State.PENDING : State.UNSUPPORTED, tag);
             }
         }
         if (model.languages.isEmpty()) return result(State.UNKNOWN, tag);
         // Keep this aligned with language_selection::model_policy. The shared engine
         // still needs to load the user's configuration before applying a request hint.
-        List<String> spoken = SpokenLanguages.read(filesDir);
         if (ModelGuidance.isLanguagePack(model)) {
-            // Keep this aligned with language_selection::pack_languages.
-            int languages = ModelGuidance.packLanguages(
-                    model, spoken, SpokenLanguages.fixedHint(filesDir)).size();
+            // Keep this aligned with language_selection::plan_pack_routes.
+            int languages = ModelGuidance.installedPackLanguages(
+                    filesDir, model, spoken, SpokenLanguages.fixedHint(filesDir)).size();
             if (languages == 0) return result(State.SETUP_REQUIRED, tag);
             if (languages > 1 && !SpokenLanguages.detectorInstalled(filesDir)) {
                 return withoutDetector(filesDir, tag, transfer);
@@ -113,11 +116,14 @@ final class RecognitionModelReadiness {
 
     private static RecognitionModelReadiness withoutDetector(
             File filesDir, String tag, ModelDescriptor transfer) {
-        File detector = new File(new File(filesDir, ModelInstaller.AUXILIARY_DIRECTORY),
-                ModelCatalog.languageId().fileName);
+        File auxDir = new File(filesDir, ModelInstaller.AUXILIARY_DIRECTORY);
+        File ggufDetector = new File(auxDir, ModelCatalog.languageId().fileName);
+        File tinyDetector = new File(auxDir, ModelCatalog.tinyLanguageId().fileName);
         // The native loader can still use an older detector without a receipt.
-        if (hasGgufHeader(detector)) return result(State.UNKNOWN, tag);
-        return result(transfer == ModelCatalog.languageId()
+        if (hasGgufHeader(ggufDetector) || hasGzipHeader(tinyDetector)) {
+            return result(State.UNKNOWN, tag);
+        }
+        return result(SpokenLanguages.isDetector(transfer)
                 ? State.PENDING : State.SETUP_REQUIRED, tag);
     }
 
@@ -144,6 +150,10 @@ final class RecognitionModelReadiness {
 
     private static boolean hasModelHeader(File file) {
         if (!file.getName().endsWith(ModelInstaller.PACK_EXTENSION)) return hasGgufHeader(file);
+        return hasGzipHeader(file);
+    }
+
+    private static boolean hasGzipHeader(File file) {
         try (FileInputStream in = new FileInputStream(file)) {
             return in.read() == 0x1f && in.read() == 0x8b;
         } catch (IOException unavailable) {
