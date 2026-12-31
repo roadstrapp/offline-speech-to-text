@@ -3,6 +3,7 @@ package dev.notune.transcribe;
 import android.text.format.Formatter;
 import android.view.View;
 import android.widget.Button;
+import android.widget.ListView;
 
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
@@ -98,6 +99,11 @@ final class TinyAsrLanguageSetupDialog {
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.dictionary_apply, null)
                 .show();
+        // AppCompat applies the supplied checks as rows bind. Restore offscreen checks now too.
+        ListView list = dialog.getListView();
+        for (int i = 0; i < checked.length; i++) {
+            if (checked[i]) list.setItemChecked(i, true);
+        }
         DefaultLifecycleObserver observer = new DefaultLifecycleObserver() {
             @Override public void onDestroy(LifecycleOwner owner) { dialog.dismiss(); }
         };

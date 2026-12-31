@@ -63,9 +63,7 @@ final class TinyAsrLanguageSetupDeviceTest {
                 check(!action(dialog).isEnabled(), "An empty choice can submit");
                 toggle(dialog, "en");
                 toggle(dialog, "de");
-                long englishGerman = DETECTOR.byteSize + WESTERN.byteSize + GERMAN.byteSize;
-                check(action(dialog).getText().toString().equals(activity.getString(R.string.ostt_download_size,
-                        Formatter.formatShortFileSize(activity, englishGerman))), "Incorrect joint download size");
+                checkEnglishGermanQuote(activity, dialog);
             });
             capture(instrumentation, root, "tinyasr-language-checklist.png");
             onMain(instrumentation, () -> {
@@ -80,7 +78,8 @@ final class TinyAsrLanguageSetupDeviceTest {
             onMain(instrumentation, () -> {
                 AlertDialog previous = picker.getAndSet(activity.openTinyAsrLanguageSetup());
                 check(!previous.isShowing() && picker.get() != previous, "Cancel left the checklist open");
-                check(has(picker.get(), "en") && has(picker.get(), "de"), "Draft lost after Cancel");
+                check(has(picker.get(), "en") && has(picker.get(), "de"), "Draft checks lost after Cancel");
+                checkEnglishGermanQuote(activity, picker.get());
             });
             instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
             instrumentation.waitForIdleSync();
@@ -88,7 +87,8 @@ final class TinyAsrLanguageSetupDeviceTest {
                 check(!picker.get().isShowing() && submitted.isEmpty(), "Back submitted or left the dialog open");
                 AlertDialog dialog = activity.openTinyAsrLanguageSetup();
                 picker.set(dialog);
-                check(has(dialog, "en") && has(dialog, "de"), "Draft lost after Back");
+                check(has(dialog, "en") && has(dialog, "de"), "Draft checks lost after Back");
+                checkEnglishGermanQuote(activity, dialog);
                 action(dialog).performClick();
                 check(dialog.isShowing() && submitted.size() == 1, "Rejected submission lost the draft");
                 TinyAsrLanguageSetupDialog.Consent consent = submitted.get(0);
@@ -157,6 +157,12 @@ final class TinyAsrLanguageSetupDeviceTest {
                 instrumentation.waitForIdleSync();
             }
         }
+    }
+
+    private static void checkEnglishGermanQuote(ModelsActivity activity, AlertDialog dialog) {
+        long bytes = DETECTOR.byteSize + WESTERN.byteSize + GERMAN.byteSize;
+        check(action(dialog).getText().toString().equals(activity.getString(R.string.ostt_download_size,
+                Formatter.formatShortFileSize(activity, bytes))), "Incorrect English and German download size");
     }
 
     private static void cacheFixture(File root, List<ModelDescriptor> fixtures, ModelDescriptor fixture)
