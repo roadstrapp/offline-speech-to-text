@@ -697,7 +697,7 @@ impl Identity {
             self.modified.0, self.modified.1, self.changed.0, self.changed.1)
     }
 
-    fn new(info: std::fs::Metadata) -> Self {
+    pub(crate) fn new(info: std::fs::Metadata) -> Self {
         use std::os::unix::fs::MetadataExt;
         Self {
             device: info.dev(),

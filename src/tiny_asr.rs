@@ -98,22 +98,7 @@ pub(crate) struct LidModel {
 impl LidModel {
     pub(crate) fn open(path: &Path, threads: i32) -> Result<LidModel, String> {
         let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-        let is_gzip = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.to_ascii_lowercase().ends_with(".gz"));
-        let bytes = if is_gzip {
-            unpack(file, MAX_LID_UNPACKED_BYTES)?
-        } else {
-            let mut buf = Vec::new();
-            file.take(MAX_LID_UNPACKED_BYTES + 1)
-                .read_to_end(&mut buf)
-                .map_err(|e| e.to_string())?;
-            if buf.len() as u64 > MAX_LID_UNPACKED_BYTES {
-                return Err("this language detector is too large".to_string());
-            }
-            buf
-        };
+        let bytes = unpack(file, MAX_LID_UNPACKED_BYTES)?;
         let mut model = tinyasr::lid::Model::from_bytes(&bytes).map_err(str::to_owned)?;
         model.set_threads(threads.max(1) as usize);
         Ok(LidModel { model })
