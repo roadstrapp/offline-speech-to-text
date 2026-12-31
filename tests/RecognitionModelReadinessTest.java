@@ -5,6 +5,7 @@ import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Arrays;
+import java.util.List;
 
 import static dev.notune.transcribe.RecognitionModelReadiness.State.*;
 
@@ -103,8 +104,16 @@ public final class RecognitionModelReadinessTest {
         ModelDescriptor plCsSk = ModelCatalog.findByFileName("pl-cs-sk.tzf.gz");
         ModelDescriptor enEsItPt = ModelCatalog.findByFileName("en-es-it-pt.tzf.gz");
         ModelDescriptor frDe = ModelCatalog.findByFileName("fr-de.tzf.gz");
+        List<String> skEn = Arrays.asList("sk", "en"), csSk = Arrays.asList("cs", "sk");
         select(multi, plCsSk, true);
+        // A single usable language needs no detector.
+        assert SpokenLanguages.missingDetector(multi, plCsSk, skEn) == null;
+        // A pack without the saved languages can still be chosen beside one that has them.
+        assert !ModelGuidance.needsLanguageChoice(multi, enEsItPt, csSk, "");
+        assert ModelGuidance.needsLanguageChoice(multi, enEsItPt, Arrays.asList("ja", "fa"), "");
+        assert ModelGuidance.needsLanguageChoice(multi, enEsItPt, Arrays.asList(), "sk");
         installPack(multi, enEsItPt, true);
+        assert SpokenLanguages.missingDetector(multi, plCsSk, skEn) == ModelCatalog.tinyLanguageId();
         SpokenLanguages.write(multi, Arrays.asList("sk", "en"));
         assert Arrays.asList("sk", "en").equals(
                 ModelGuidance.installedPackLanguages(multi, plCsSk, Arrays.asList("sk", "en"), ""));
@@ -131,6 +140,13 @@ public final class RecognitionModelReadinessTest {
         ModelDescriptor whisper = ModelCatalog.findByFileName("whisper-small-Q4_K_M.gguf");
         assert SpokenLanguages.detectorInstalled(multi, plCsSk);
         assert !SpokenLanguages.detectorInstalled(multi, whisper);
+        assert SpokenLanguages.missingDetector(multi, plCsSk, skEn) == null;
+        assert SpokenLanguages.missingDetector(multi, whisper, skEn) == ModelCatalog.languageId();
+        assert SpokenLanguages.missingDetector(multi, whisper, Arrays.asList("sk")) == null;
+        for (String none : new String[] {ModelCatalog.GRANITE_5_FILE, ModelCatalog.PARAKEET_V2_FILE,
+                "parakeet-tdt-0.6b-v3-Q8_0.gguf", "whisper-tiny.en-Q4_K_M.gguf"}) {
+            assert SpokenLanguages.missingDetector(multi, ModelCatalog.findByFileName(none), skEn) == null : none;
+        }
         select(multi, whisper, true);
         check(multi, null, null, SETUP_REQUIRED);
         check(multi, ModelCatalog.tinyLanguageId(), null, SETUP_REQUIRED);

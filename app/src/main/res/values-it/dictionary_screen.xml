@@ -29,7 +29,8 @@
     <string name="dictionary_max_words">Hai raggiunto il limite di %1$d parole. Rimuovi una parola prima di aggiungerne un’altra.</string>
     <string name="dictionary_max_corrections">Hai raggiunto il limite di %1$d correzioni. Rimuovi una correzione prima di aggiungerne un’altra.</string>
     <string name="dictionary_words_tip_granite">In modalità automatica o in inglese, Granite Speech 5 confronta le frasi e i nomi come GreenPark con l’audio.</string>
-    <string name="dictionary_words_tip_parakeet">Parakeet dà più peso alle parole preferite durante il riconoscimento.</string>
+    <string name="dictionary_words_tip_audio">Questo modello confronta le corrispondenze probabili della lista con l’audio durante il riconoscimento.</string>
+    <string name="dictionary_words_tip_boost">Questo modello dà più peso alle parole preferite durante il riconoscimento.</string>
     <string name="dictionary_words_tip_whisper">Whisper usa le prime parole dell’elenco come suggerimenti durante la trascrizione.</string>
     <string name="dictionary_words_support">Dopo la trascrizione, OSTT ripristina la grafia dell’elenco per le corrispondenze esatte e simili. In inglese verifica anche le parole che suonano allo stesso modo.</string>
     <string name="dictionary_words_tip">La grafia preferita si applica dopo la trascrizione. Usa Correzioni per gli errori ricorrenti.</string>

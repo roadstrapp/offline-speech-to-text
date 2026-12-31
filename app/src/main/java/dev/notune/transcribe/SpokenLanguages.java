@@ -78,6 +78,18 @@ final class SpokenLanguages {
                 || isVerifiedDetector(filesDir, ModelCatalog.languageId());
     }
 
+    /** The detector to download before {@code model} can use {@code spoken}, or null; see model_policy in language_selection.rs. */
+    static ModelDescriptor missingDetector(File filesDir, ModelDescriptor model, List<String> spoken) {
+        boolean needed = needsDetector(spoken);
+        if (needed && model != null) {
+            needed = ModelGuidance.isLanguagePack(model)
+                    ? ModelGuidance.installedPackLanguages(filesDir, model, spoken, "").size() > 1
+                    : !ModelGuidance.isEnglishOnly(model) && !ModelGuidance.isAutomaticGranite(model)
+                            && !"Parakeet".equals(model.architecture);
+        }
+        return needed && !detectorInstalled(filesDir, model) ? detectorFor(model) : null;
+    }
+
     /** Preferred language detector for the active speech model (compact tinylid for packs). */
     static ModelDescriptor detectorFor(ModelDescriptor activeModel) {
         return activeModel != null && ModelGuidance.isLanguagePack(activeModel)

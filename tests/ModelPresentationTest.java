@@ -104,7 +104,8 @@ public final class ModelPresentationTest {
         assert "GigaAM v4".equals(ModelPresentation.nameForFile(gigaam.fileName));
         assert "GigaAM Multilingual v2".equals(ModelPresentation.nameForFile(gigaamMultilingual.fileName));
         for (ModelDescriptor model : new ModelDescriptor[]{nano, gigaam, gigaamMultilingual}) {
-            assert ModelGuidance.preferredWords(model) == ModelGuidance.PreferredWords.TEXT_ONLY;
+            assert ModelGuidance.preferredWords(model) == (model == nano
+                    ? ModelGuidance.PreferredWords.AUDIO_CHECK : ModelGuidance.PreferredWords.TEXT_ONLY);
             assert ModelGuidance.translation(model) == ModelDescriptor.Capability.UNSUPPORTED;
         }
         assert ModelGuidance.speed(nano) == ModelGuidance.Speed.X6;

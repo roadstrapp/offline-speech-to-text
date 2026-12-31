@@ -695,7 +695,8 @@ public class ModelsActivity extends AppCompatActivity {
         } else if (!pack && SpokenLanguages.needsDetector(languages)
                 && model.languageChoice == ModelDescriptor.Capability.UNSUPPORTED) {
             ui.note(downloadCatalog, R.drawable.ostt_info, getString(R.string.models_list_ignored));
-        } else if (languages.stream().anyMatch(language -> !model.supportsLanguage(language))) {
+        } else if (pack ? ModelGuidance.installedPackLanguages(getFilesDir(), model, languages, "").size() < languages.size()
+                : languages.stream().anyMatch(language -> !model.supportsLanguage(language))) {
             ui.note(downloadCatalog, R.drawable.ostt_info, getString(R.string.models_mismatch));
         }
         if (translateSwitch.isChecked()
@@ -1226,6 +1227,7 @@ public class ModelsActivity extends AppCompatActivity {
             renderPage();
             return;
         }
+        if (offersDetector(model, () -> beginDownload(model, origin))) return;
         if (!hasUsableNetworkAccess()) {
             showNetworkAccessDialog(model, origin, null);
             return;
@@ -1423,7 +1425,7 @@ public class ModelsActivity extends AppCompatActivity {
     }
 
     private boolean needsLanguage(ModelDescriptor model) {
-        return ModelGuidance.needsLanguageChoice(model, SpokenLanguages.read(getFilesDir()),
+        return ModelGuidance.needsLanguageChoice(getFilesDir(), model, SpokenLanguages.read(getFilesDir()),
                 SpokenLanguages.fixedHint(getFilesDir()));
     }
 
@@ -1444,9 +1446,19 @@ public class ModelsActivity extends AppCompatActivity {
         return true;
     }
 
+    /** Without its detector the engine refuses the model, so offer it first and then run {@code next}. */
+    private boolean offersDetector(ModelDescriptor model, Runnable next) {
+        ModelDescriptor missing = model == null ? null
+                : SpokenLanguages.missingDetector(getFilesDir(), model, SpokenLanguages.read(getFilesDir()));
+        if (missing != null) SpokenLanguagesDialog.offerDetector(this, getFilesDir(), missing, next);
+        return missing != null;
+    }
+
     private void selectModel(String fileNameOrNull) {
         if (transferBusy()) { snackbar(getString(R.string.models_busy)); return; }
-        if (needsLanguageChange(ModelCatalog.findByFileName(fileNameOrNull))) return;
+        ModelDescriptor model = ModelCatalog.findByFileName(fileNameOrNull);
+        if (needsLanguageChange(model)
+                || offersDetector(model, () -> selectModel(fileNameOrNull))) return;
         try {
             if (fileNameOrNull == null) {
                 ImportedModelSelection.deactivate(getFilesDir());
@@ -1490,8 +1502,8 @@ public class ModelsActivity extends AppCompatActivity {
                     if (fileName.equals(readConfig("active_model"))) {
                         selectModel(null);
                     } else {
-                        // The engine may have this pack loaded beside the active one.
-                        if (fileName.endsWith(ModelInstaller.PACK_EXTENSION)) reloadModel(ModelsActivity.this);
+                        // The engine may have this pack loaded beside the active one. Reload when nothing uses it.
+                        if (fileName.endsWith(ModelInstaller.PACK_EXTENSION)) reloadDownloadedModelNative();
                         if (page == PAGE_IMPORTED || page == PAGE_DETAIL) handleBackNavigation();
                         refreshList();
                     }

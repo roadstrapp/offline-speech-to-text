@@ -29,7 +29,8 @@
     <string name="dictionary_max_words">Достигнут лимит в %1$d слов. Удалите одно слово, чтобы добавить другое.</string>
     <string name="dictionary_max_corrections">Достигнут лимит в %1$d исправлений. Удалите одно исправление, чтобы добавить другое.</string>
     <string name="dictionary_words_tip_granite">В автоматическом режиме и для английского языка Granite Speech 5 сверяет с записью фразы и имена вроде GreenPark.</string>
-    <string name="dictionary_words_tip_parakeet">При распознавании Parakeet отдаёт предпочтение словам из списка.</string>
+    <string name="dictionary_words_tip_audio">При распознавании эта модель сверяет с записью вероятные совпадения из списка.</string>
+    <string name="dictionary_words_tip_boost">При распознавании эта модель отдаёт предпочтение словам из списка.</string>
     <string name="dictionary_words_tip_whisper">Whisper использует первые слова из списка как подсказки при расшифровке.</string>
     <string name="dictionary_words_support">После расшифровки OSTT восстанавливает написание слов из списка при точном или близком совпадении. Для английского языка учитывается и сходство звучания.</string>
     <string name="dictionary_words_tip">Предпочитаемое написание применяется после расшифровки. Для частых ошибок используйте раздел «Исправления».</string>

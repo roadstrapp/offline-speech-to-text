@@ -770,12 +770,14 @@ public final class CustomTermsActivity extends AppCompatActivity {
         wordsTip = R.string.dictionary_words_tip;
         switch (method) {
             case AUDIO_CHECK:
-                supportText = R.string.custom_terms_support_granite_5;
-                wordsTip = R.string.dictionary_words_tip_granite;
+                boolean granite = ModelCatalog.GRANITE_5_FILE.equals(descriptor.fileName);
+                supportText = granite ? R.string.custom_terms_support_granite_5 : R.string.dictionary_words_support;
+                wordsTip = granite ? R.string.dictionary_words_tip_granite : R.string.dictionary_words_tip_audio;
                 break;
             case WORD_BOOST:
-                supportText = R.string.custom_terms_support_unavailable;
-                wordsTip = R.string.dictionary_words_tip_parakeet;
+                supportText = ModelGuidance.isLanguagePack(descriptor)
+                        ? R.string.dictionary_words_support : R.string.custom_terms_support_unavailable;
+                wordsTip = R.string.dictionary_words_tip_boost;
                 break;
             case TEXT_HINTS:
                 supportText = R.string.custom_terms_support_whisper;

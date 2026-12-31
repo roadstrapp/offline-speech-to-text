@@ -29,7 +29,8 @@
     <string name="dictionary_max_words">Du hast %1$d Wörter gespeichert. Entferne ein Wort, um ein weiteres hinzuzufügen.</string>
     <string name="dictionary_max_corrections">Du hast %1$d Korrekturen gespeichert. Entferne eine Korrektur, um eine weitere hinzuzufügen.</string>
     <string name="dictionary_words_tip_granite">Bei automatischer Spracherkennung oder Englisch prüft Granite Speech 5 Ausdrücke und Namen wie GreenPark anhand der Aufnahme.</string>
-    <string name="dictionary_words_tip_parakeet">Parakeet gewichtet deine bevorzugten Wörter bei der Erkennung stärker.</string>
+    <string name="dictionary_words_tip_audio">Dieses Modell prüft mögliche Treffer aus deiner Liste bei der Erkennung anhand der Aufnahme.</string>
+    <string name="dictionary_words_tip_boost">Dieses Modell gewichtet deine bevorzugten Wörter bei der Erkennung stärker.</string>
     <string name="dictionary_words_tip_whisper">Whisper nutzt die ersten Wörter deiner Liste als Hinweise bei der Transkription.</string>
     <string name="dictionary_words_support">Nach der Transkription übernimmt OSTT die Schreibweisen deiner Liste bei genauen oder ähnlichen Treffern. Auf Englisch prüft es auch gleich klingende Wörter.</string>
     <string name="dictionary_words_tip">Deine Schreibweisen gelten nach der Transkription. Nutze Korrekturen für wiederkehrende Fehler.</string>

@@ -98,7 +98,10 @@ final class ModelQualificationDeviceTest {
             fixture.download(model);
             fixture.select(name);
             fixture.report.put("transcription", fixture.transcribe());
-            if (ModelCatalog.COHERE_2_NANO_FILE.equals(name)) fixture.keywordRun();
+            if (ModelCatalog.COHERE_2_NANO_FILE.equals(name)) {
+                fixture.keywordRun();
+                fixture.preferredNameRun();
+            }
             if (ModelCatalog.GRANITE_4_1_2B_FILE.equals(name)) {
                 fixture.keywordRun();
                 fixture.granite2bLanguageAndTranslateRun(name);
@@ -177,9 +180,14 @@ final class ModelQualificationDeviceTest {
 
     /** Each recording goes to the pack that writes its language, until the second pack is deleted. */
     private void twoPacks(ModelDescriptor pack) throws Exception {
+        // Only the compact detector is left to tell the languages apart.
+        check(new File(new File(directory, ModelInstaller.AUXILIARY_DIRECTORY),
+                ModelCatalog.languageId().fileName).delete(), "large detector was not installed");
+        downloadDetector(ModelCatalog.tinyLanguageId(), pack.fileName);
+        // The second pack has neither saved language; the first one still writes both.
         ModelDescriptor second = ModelCatalog.findByFileName("en-es-it-pt.tzf.gz");
         download(second);
-        downloadDetector(ModelCatalog.tinyLanguageId(), pack.fileName);
+        slovak("second_pack_active");
         SpokenLanguages.write(directory, java.util.Arrays.asList("sk", "en"));
         select(pack.fileName);
         for (int round = 1; round <= 2; round++) {
@@ -220,6 +228,29 @@ final class ModelQualificationDeviceTest {
                 "madagaskar je zďaleka tým najväčším a je sám o sebe kontinentom keď ide o divokú prírodu");
         report.put(key, run);
         check(run.getDouble("word_error_rate") <= 0.2, key + ": " + run.getString("text"));
+    }
+
+    /** Without the decoder check, Nano writes "Lulechka" and the text corrections leave it (held-out clip). */
+    private void preferredNameRun() throws Exception {
+        File terms = new File(directory, CustomTerms.FILE_NAME);
+        byte[] original = terms.isFile() ? Files.readAllBytes(terms.toPath()) : null;
+        try {
+            Files.deleteIfExists(terms.toPath());
+            JSONObject plain = lelechka();
+            report.put("name_without_terms", plain);
+            check(!plain.getString("text").contains("Lelechka"), "the clip no longer needs the preferred word");
+            CustomTerms.write(directory, "Lelechka");
+            JSONObject checked = lelechka();
+            report.put("name_with_terms", checked);
+            check(checked.getString("text").contains("Lelechka"), "preferred name not used: " + checked.getString("text"));
+        } finally {
+            if (original == null) Files.deleteIfExists(terms.toPath());
+            else Files.write(terms.toPath(), original);
+        }
+    }
+
+    private JSONObject lelechka() throws Exception {
+        return transcribe("librispeech-lelechka.wav", "0a352658b41fba37167a9fde5d3aeee20587ce7ceeee9a5e4505b6a0311911bd", "several days passed lelechka caught cold");
     }
 
     /** Models that use preferred words during recognition still write the sentence, with its punctuation. */
@@ -308,9 +339,11 @@ final class ModelQualificationDeviceTest {
         check(!held.exists(), "stale detector fixture exists");
         Files.move(auxiliary.toPath(), held.toPath());
         try {
-            java.lang.reflect.Method select = ModelsActivity.class.getDeclaredMethod("selectModel", String.class);
-            select.setAccessible(true);
-            test.runOnMainSync(() -> { try { select.invoke(models, name); } catch (Exception e) { throw new AssertionError(e); } });
+            java.lang.reflect.Method reload = ModelsActivity.class.getDeclaredMethod("reloadModel", ModelsActivity.class);
+            reload.setAccessible(true);
+            // The model screen offers the detector instead of loading, so load it the way a restart does.
+            ImportedModelSelection.activate(directory, name);
+            test.runOnMainSync(() -> { try { reload.invoke(models, models); } catch (Exception e) { throw new AssertionError(e); } });
             long deadline = SystemClock.elapsedRealtime() + 300000;
             boolean rejected = false;
             while (SystemClock.elapsedRealtime() < deadline) {

@@ -155,8 +155,9 @@ final class ModelGuidance {
     }
 
     /** Whether the saved languages rule this model out until the user changes them. */
-    static boolean needsLanguageChoice(ModelDescriptor model, List<String> spoken, String hint) {
-        return isLanguagePack(model) ? packLanguages(model, spoken, hint).isEmpty()
+    static boolean needsLanguageChoice(
+            java.io.File filesDir, ModelDescriptor model, List<String> spoken, String hint) {
+        return isLanguagePack(model) ? installedPackLanguages(filesDir, model, spoken, hint).isEmpty()
                 : excludesEnglish(model, spoken);
     }
 
@@ -181,6 +182,9 @@ final class ModelGuidance {
         if (isLanguagePack(model)) return PreferredWords.WORD_BOOST;
         switch (model.fileName) {
             case ModelCatalog.GRANITE_5_FILE:
+            case ModelCatalog.COHERE_2_NANO_FILE:
+            case "cohere-transcribe-2.0-nano-Q4_K_M.gguf":
+            case "cohere-transcribe-2.0-Q4_K_M.gguf":
                 return PreferredWords.AUDIO_CHECK;
             case DefaultModelContract.FILE_NAME:
             case "parakeet-tdt-0.6b-v3-Q8_0.gguf":
@@ -192,9 +196,6 @@ final class ModelGuidance {
             case ModelCatalog.GRANITE_4_1_2B_FILE:
             case ModelCatalog.CANARY_FLASH_FILE:
             case "canary-1b-v2-Q4_K_M.gguf":
-            case ModelCatalog.COHERE_2_NANO_FILE:
-            case "cohere-transcribe-2.0-nano-Q4_K_M.gguf":
-            case "cohere-transcribe-2.0-Q4_K_M.gguf":
             case ModelCatalog.GIGAAM_V4_FILE:
             case ModelCatalog.GIGAAM_MULTILINGUAL_FILE:
             case ModelCatalog.RUMBLE_2_FLASH_FILE:

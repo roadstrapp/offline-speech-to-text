@@ -81,14 +81,15 @@ final class SpokenLanguagesDialog {
                         .setPositiveButton(android.R.string.ok, null).show();
             }
         };
-        if (SpokenLanguages.needsDetector(chosen) && !SpokenLanguages.detectorInstalled(filesDir, activeModel)) {
-            offerDetector(activity, filesDir, SpokenLanguages.detectorFor(activeModel), persist);
+        ModelDescriptor missing = SpokenLanguages.missingDetector(filesDir, activeModel, chosen);
+        if (missing != null) {
+            offerDetector(activity, filesDir, missing, persist);
         } else {
             persist.run();
         }
     }
 
-    private static void offerDetector(AppCompatActivity activity, File filesDir,
+    static void offerDetector(AppCompatActivity activity, File filesDir,
                                       ModelDescriptor detector, Runnable onChanged) {
         new MaterialAlertDialogBuilder(activity)
                 .setTitle(R.string.spoken_languages_detector_title)

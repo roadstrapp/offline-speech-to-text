@@ -35,7 +35,7 @@
  namespace {
  
  constexpr const char * kTag = "cohere_v2";
-@@ -1215,6 +1236,118 @@
+@@ -1215,6 +1236,128 @@
  // Single utterance
  // ---------------------------------------------------------------------------
  
@@ -151,17 +151,27 @@
 +    return scored;
 +}
 +
++// An exception must not reach the Rust caller. Unscored edits are never used.
++int32_t score_terms_or_none(void * ctx, const char * const * edited, int32_t n, float * gain) noexcept {
++    try {
++        return score_terms(ctx, edited, n, gain);
++    } catch (...) {
++        std::fill(gain, gain + n, -INFINITY);
++        return 0;
++    }
++}
++
  // Transcribes one recording (chunked when long) into the session's result
  // slot. Returns OK, ABORTED (partial result kept), OUTPUT_TRUNCATED (result
  // kept), or an error.
-@@ -1304,6 +1437,11 @@
+@@ -1304,6 +1447,11 @@
              pr.text      = m->text.decode(outs[0].generated.data(), outs[0].generated.size());
              pr.truncated = outs[0].truncated;
          }
 +        if (const auto observer = term_observer;
 +            observer.callback != nullptr && st == TRANSCRIBE_OK && !pr.truncated && !pr.text.empty()) {
 +            TermContext context{ s, m, &rc, enc.T_valid, &outs[0].generated, &pr.text };
-+            observer.callback(observer.data, pr.text.data(), pr.text.size(), score_terms, &context);
++            observer.callback(observer.data, pr.text.data(), pr.text.size(), score_terms_or_none, &context);
 +        }
          if (st == TRANSCRIBE_OK && rc.want_words()) {
              align_piece(m, rc, enc, !long_form && dump >= DumpLevel::Light, pr);

@@ -294,6 +294,7 @@ impl LanguageDetector {
 
     /// The language of this clip among the user's own, as a recognition hint.
     fn detect(&mut self, samples: &[f32]) -> String {
+        let samples = without_added_silence(samples);
         let ratio = match &self.backend {
             DetectorBackend::TranscribeCpp { .. } => ECAPA_SWITCH_RATIO,
             DetectorBackend::TinyLid(_) => TINY_LID_SWITCH_RATIO,
@@ -319,6 +320,11 @@ impl LanguageDetector {
         }
         crate::language_selection::recognition_code(self.previous.as_deref().unwrap_or(&self.allowed[0])).to_string()
     }
+}
+
+/// Silence added for the recognizer would make a clip look long enough to tell its language.
+fn without_added_silence(samples: &[f32]) -> &[f32] {
+    &samples[..samples.iter().rposition(|&x| x != 0.0).map_or(0, |last| last + 1)]
 }
 
 /// The likeliest of `allowed`, or `previous` unless another is `ratio` times as likely.
@@ -683,66 +689,35 @@ impl Engine {
             pack.languages().to_vec()
         };
 
-        let companion_candidates = if allowed_languages.len() >= 2 {
+        let companions = if allowed_languages.len() >= 2 {
             discover_companion_packs(&files_dir, &active_path)
         } else {
             Vec::new()
         };
-        let planned = crate::language_selection::plan_pack_routes(
-            &active_langs,
-            &companion_candidates,
-            allowed_languages,
-            language.as_deref(),
-            crate::language_selection::MAX_LOADED_PACKS,
-        )?;
-
-        let mut pack_companions: Vec<crate::tiny_asr::Model> = Vec::new();
-        let mut loaded_paths: Vec<PathBuf> = Vec::new();
-        let mut pack_routes: Vec<(String, usize)> = Vec::new();
-        for (lang, owner) in planned {
-            match owner {
-                None => pack_routes.push((lang, 0)),
-                Some(path) => {
-                    let idx = if let Some(pos) = loaded_paths.iter().position(|p| p == &path) {
-                        pos + 1
-                    } else {
-                        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            crate::tiny_asr::Model::open(&path)
-                        })) {
-                            Ok(Ok(mut companion)) => {
-                                companion.set_threads(threads);
-                                loaded_paths.push(path);
-                                pack_companions.push(companion);
-                                pack_companions.len()
-                            }
-                            Ok(Err(e)) => {
-                                log::warn!("skipping companion pack {}: {}", path.display(), e);
-                                continue;
-                            }
-                            Err(_) => {
-                                log::warn!("companion pack {} rejected by loader", path.display());
-                                continue;
-                            }
-                        }
-                    };
-                    if pack_companions[idx - 1]
-                        .languages()
-                        .iter()
-                        .any(|c| crate::language_selection::recognition_code(c) == crate::language_selection::recognition_code(&lang))
-                    {
-                        pack_routes.push((lang, idx));
-                    }
+        let (pack_companions, pack_routes) = open_companions(
+            companions,
+            |installed| {
+                crate::language_selection::plan_pack_routes(
+                    &active_langs,
+                    installed,
+                    allowed_languages,
+                    language.as_deref(),
+                    crate::language_selection::MAX_LOADED_PACKS,
+                )
+            },
+            |path, expected| {
+                let mut companion = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    crate::tiny_asr::Model::open(path)
+                }))
+                .map_err(|_| "rejected by loader".to_string())??;
+                if !crate::language_selection::supports_all(companion.languages(), expected) {
+                    return Err("does not have the languages in its name".to_string());
                 }
-            }
-        }
+                companion.set_threads(threads);
+                Ok(companion)
+            },
+        )?;
         let chosen: Vec<String> = pack_routes.iter().map(|(lang, _)| lang.clone()).collect();
-        if chosen.is_empty() {
-            return Err(if allowed_languages.len() >= 2 {
-                "This model supports none of the languages in your list".to_string()
-            } else {
-                crate::language_selection::PACK_LANGUAGE_REQUIRED.to_string()
-            });
-        }
         let detector = open_detector(&files_dir, &chosen, threads, true)?;
         let ready_status = if chosen.len() < allowed_languages.len() {
             "Ready (this model covers only some of the languages in your list)"
@@ -1653,6 +1628,37 @@ fn discover_companion_packs(files_dir: &Path, active_path: &Path) -> Vec<(PathBu
     found.into_iter().map(|(_, path, langs)| (path, langs)).collect()
 }
 
+/// Opens the companions that `plan` routes languages to, as `(language, 0 = active pack, else 1 + companion)`.
+/// A companion that fails to open is left out and the plan is made again: another pack may have its languages.
+fn open_companions<M>(
+    mut installed: Vec<(PathBuf, Vec<String>)>,
+    plan: impl Fn(&[(PathBuf, Vec<String>)]) -> Result<Vec<(String, Option<PathBuf>)>, &'static str>,
+    open: impl Fn(&Path, &[String]) -> Result<M, String>,
+) -> Result<(Vec<M>, Vec<(String, usize)>), String> {
+    let mut opened: Vec<(PathBuf, M)> = Vec::new();
+    loop {
+        let planned = plan(&installed)?;
+        let wanted = |path: &Path| planned.iter().any(|(_, owner)| owner.as_deref() == Some(path));
+        opened.retain(|(path, _)| wanted(path));
+        let next = installed.iter().position(|(path, _)| wanted(path) && !opened.iter().any(|(p, _)| p == path));
+        let Some(next) = next else {
+            let routes = planned.iter().map(|(language, owner)| {
+                let companion = owner.as_ref().and_then(|path| opened.iter().position(|(p, _)| p == path));
+                (language.clone(), companion.map_or(0, |index| index + 1))
+            }).collect();
+            return Ok((opened.into_iter().map(|(_, model)| model).collect(), routes));
+        };
+        let (path, languages) = &installed[next];
+        match open(path, languages) {
+            Ok(model) => opened.push((path.clone(), model)),
+            Err(e) => {
+                log::warn!("skipping companion pack {}: {}", path.display(), e);
+                installed.remove(next);
+            }
+        }
+    }
+}
+
 /// A multi-language choice requires a usable detector; failure must not silently enable
 /// unrestricted recognition. TinyASR packs prefer the compact `tinylid.bin.gz` detector and
 /// fall back to the GGUF detector when already installed. Other models use only the GGUF one,
@@ -1837,10 +1843,45 @@ fn preview_language_hint(configured: Option<&str>, supported: &[String]) -> Opti
 #[cfg(test)]
 mod tests {
     use super::{
-        automatic_thread_limit, balanced_thread_count, effective_run_language, preview_language_hint, resolve_translation,
-        spoken_label, TranscriptionJob,
+        automatic_thread_limit, balanced_thread_count, effective_run_language, open_companions, preview_language_hint,
+        resolve_translation, spoken_label, without_added_silence, TranscriptionJob, TINY_LID_MIN_SAMPLES,
     };
     use transcribe_cpp::Task;
+    use std::path::PathBuf;
+
+    #[test]
+    fn silence_added_for_the_recognizer_is_not_speech_to_detect() {
+        let mut clip = vec![0.1f32; 4_800];
+        clip[2_000] = 0.0;
+        crate::audio_finalization::append_final_decode_silence(&mut clip);
+        assert!(clip.len() >= TINY_LID_MIN_SAMPLES);
+        assert_eq!(without_added_silence(&clip).len(), 4_800);
+        assert!(without_added_silence(&[0.0; 10]).is_empty());
+    }
+
+    #[test]
+    fn a_damaged_companion_leaves_its_languages_to_another_pack() {
+        let list = |codes: &[&str]| codes.iter().map(|c| c.to_string()).collect::<Vec<_>>();
+        let installed = vec![
+            (PathBuf::from("en-es-it-pt.tzf.gz"), list(&["en", "es", "it", "pt"])),
+            (PathBuf::from("en-ru-uk.tzf.gz"), list(&["en", "ru", "uk"])),
+        ];
+        let route = |broken: &[&str]| {
+            open_companions(
+                installed.clone(),
+                |packs| crate::language_selection::plan_pack_routes(
+                    &list(&["pl", "cs", "sk"]), packs, &list(&["sk", "en"]), None, 4),
+                |path, _| match path.to_str().unwrap() {
+                    name if broken.contains(&name) => Err("damaged".to_string()),
+                    name => Ok(name.to_string()),
+                },
+            ).unwrap()
+        };
+        let sk_en = |pack| vec![("sk".to_string(), 0), ("en".to_string(), pack)];
+        assert_eq!(route(&[]), (list(&["en-es-it-pt.tzf.gz"]), sk_en(1)));
+        assert_eq!(route(&["en-es-it-pt.tzf.gz"]), (list(&["en-ru-uk.tzf.gz"]), sk_en(1)));
+        assert_eq!(route(&["en-es-it-pt.tzf.gz", "en-ru-uk.tzf.gz"]), (vec![], vec![("sk".to_string(), 0)]));
+    }
 
     #[test]
     fn an_unsure_detector_keeps_the_previous_language() {
