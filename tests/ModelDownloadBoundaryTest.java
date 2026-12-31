@@ -51,9 +51,12 @@ public final class ModelDownloadBoundaryTest {
         interruptionPreservesValidatedStagingForExplicitResume();
         concurrentOwnershipFailsWithoutTouchingStaging();
         conflictingDestinationIsRecoverableAndAtomicActivationSucceeds();
+        existingDestinationIsVerifiedEvenWithAReceipt();
         staleStagingIsSweptButFreshResumeStateSurvives();
         blossomArchiveInstallsOnlyAsAuxiliaryDownload();
         unfinishedPacksLeaveTheSavedLanguagesAlone();
+        aCorruptCompletePackKeepsTheLanguageChoiceForRetry();
+        aStorageFailureKeepsTheCompletePackAndValidator();
         aLatePackCancellationPreservesTheCurrentModelAndLanguages();
         aFailedPackActivationCanBeRetried();
         aKilledPackActivationRestoresThePreviousSettings();
@@ -193,6 +196,62 @@ public final class ModelDownloadBoundaryTest {
             assertEquals(cancel ? null : "sk", PackSetup.remembered(files.toFile(), pack),
                     "only a failed download can be resumed with its answer");
         }
+    }
+
+    private static void aCorruptCompletePackKeepsTheLanguageChoiceForRetry() throws Exception {
+        ModelDescriptor pack = pack("corrupt", "cs", "sk");
+        Path files = withLanguage("en");
+        ImportedModelSelection.activate(files.toFile(), "original.gguf");
+        choose(files, pack, "sk");
+        Path downloads = files.resolve("models/.downloads");
+        Path part = Files.write(downloads.resolve(pack.id + ".part"), new byte[APPROVED.length]);
+        Path validator = Files.writeString(downloads.resolve(pack.id + ".validator"), "v1");
+
+        ScriptedConnections offline = new ScriptedConnections();
+        Result corrupt = run(files, pack, offline, new AtomicBoolean());
+        assertEquals("Downloaded file failed integrity verification.", corrupt.failure,
+                "a complete part from a previous process still needs the pinned digest");
+        assertEquals(0, offline.openCount, "a complete staged part is verified locally");
+        assertFalse(Files.exists(part), "corrupt bytes are discarded");
+        assertFalse(Files.exists(validator), "the corrupt part's validator is discarded");
+        assertFalse(Files.exists(files.resolve("models").resolve(pack.fileName)), "the pack is not installed");
+        assertEquals("original.gguf", Files.readString(files.resolve("active_model")), "the old model stays active");
+        assertEquals("en", SpokenLanguages.fixedHint(files.toFile()), "the old language stays active");
+        assertEquals("sk", PackSetup.remembered(files.toFile(), pack), "retry retains the pending choice");
+
+        ScriptedConnections clean = new ScriptedConnections().add(200, APPROVED, headers("ETag", "v2"));
+        assertEquals(pack.fileName, run(files, pack, clean, new AtomicBoolean()).complete,
+                "a fresh transfer installs the exact bytes");
+        assertEquals(null, clean.firstOpened.requestHeaders.get("Range"), "retry starts from zero");
+        assertEquals("sk", SpokenLanguages.fixedHint(files.toFile()), "the exact pack saves the pending choice");
+    }
+
+    private static void aStorageFailureKeepsTheCompletePackAndValidator() throws Exception {
+        ModelDescriptor pack = pack("storage-failure", "cs", "sk");
+        Path files = withLanguage("en");
+        ImportedModelSelection.activate(files.toFile(), "original.gguf");
+        choose(files, pack, "sk");
+        Path downloads = files.resolve("models/.downloads");
+        Path part = Files.write(downloads.resolve(pack.id + ".part"), APPROVED);
+        Path validator = Files.writeString(downloads.resolve(pack.id + ".validator"), "v1");
+        Path installLock = files.resolve("model_install.lock");
+        Files.delete(installLock);
+        Files.createDirectory(installLock);
+
+        ScriptedConnections offline = new ScriptedConnections();
+        Result blocked = run(files, pack, offline, new AtomicBoolean());
+        assertEquals("Network or storage error. Tap Download to retry.", blocked.failure,
+                "installer I/O is distinct from a staged size or digest mismatch");
+        assertFileBytes(part, APPROVED, "storage failure keeps all staged bytes");
+        assertEquals("v1", Files.readString(validator), "storage failure keeps the validator");
+        assertEquals("sk", PackSetup.remembered(files.toFile(), pack), "storage failure keeps the pending choice");
+        assertEquals("original.gguf", Files.readString(files.resolve("active_model")), "the old model stays active");
+        assertEquals("en", SpokenLanguages.fixedHint(files.toFile()), "the old language stays active");
+
+        Files.delete(installLock);
+        assertEquals(pack.fileName, run(files, pack, offline, new AtomicBoolean()).complete,
+                "the complete part installs after private storage recovers");
+        assertEquals(0, offline.openCount, "both attempts use the complete local part");
     }
 
     private static void aPackResumedAfterProcessDeathSavesItsLanguage() throws Exception {
@@ -817,6 +876,37 @@ public final class ModelDownloadBoundaryTest {
                 "activation pointer names the exact installed artifact");
         assertFileBytes(valid.resolve("models/verified.gguf"), APPROVED,
                 "atomic activation preserves exact bytes");
+    }
+
+    private static void existingDestinationIsVerifiedEvenWithAReceipt() throws Exception {
+        ModelDescriptor model = descriptor(APPROVED);
+        Path files = staged("ostt-destination-digest-test", new String(APPROVED, StandardCharsets.UTF_8), "v1");
+        Path destination = files.resolve("models").resolve(model.fileName);
+        Path part = files.resolve("models/.downloads/test-model.part");
+        ScriptedConnections offline = new ScriptedConnections();
+        assertEquals(model.fileName, run(files, model, offline, new AtomicBoolean()).complete,
+                "initial install leaves a verified destination and receipt");
+        ImportedModelSelection.activate(files.toFile(), "original.gguf");
+        byte[] wrong = new byte[APPROVED.length];
+        Files.write(destination, wrong);
+        Files.write(part, APPROVED);
+        assertTrue(VerifiedModelProvenance.isVerified(files.toFile(), destination.toFile(), model),
+                "the receipt alone still describes the expected size and catalog entry");
+
+        Result conflict = run(files, model, offline, new AtomicBoolean());
+        assertEquals("A different model already uses this filename. Remove it and retry.", conflict.failure,
+                "the separate destination digest rejects a same-size conflict despite the receipt");
+        assertFileBytes(destination, wrong, "a conflicting speech model stays in place");
+        assertFileBytes(part, APPROVED, "the valid staged replacement is kept for retry");
+        assertEquals("original.gguf", Files.readString(files.resolve("active_model")), "the old model stays active");
+
+        Files.write(destination, APPROVED);
+        Path originalFile = Files.createLink(files.resolve("original-destination"), destination);
+        assertEquals(model.fileName, run(files, model, offline, new AtomicBoolean()).complete,
+                "an exact destination can be reused");
+        assertTrue(Files.isSameFile(originalFile, destination), "reuse preserves the installed file");
+        assertFalse(Files.exists(part), "reuse clears staging");
+        assertEquals(0, offline.openCount, "the complete staged part never needs a connection");
     }
 
     private static void staleStagingIsSweptButFreshResumeStateSurvives() throws Exception {

@@ -9,6 +9,7 @@ import java.nio.channels.FileLock;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Locale;
@@ -18,6 +19,10 @@ import java.util.function.BooleanSupplier;
 final class ModelInstaller {
     /** Where {@linkplain ModelDescriptor#auxiliary auxiliary} models live, under filesDir. */
     static final String AUXILIARY_DIRECTORY = "aux-models";
+
+    static final class StagedIntegrityException extends IOException {
+        StagedIntegrityException() { super("staged model failed integrity verification"); }
+    }
 
     private ModelInstaller() {}
 
@@ -43,6 +48,17 @@ final class ModelInstaller {
         return file.isFile() && file.length() == descriptor.byteSize;
     }
 
+    static void verifyStaged(File staged, ModelDescriptor descriptor, BooleanSupplier cancelled)
+            throws IOException {
+        BasicFileAttributes attributes = Files.readAttributes(staged.toPath(), BasicFileAttributes.class);
+        if (!attributes.isRegularFile()) throw new IOException("staged model is missing");
+        long size = attributes.size();
+        String digest = size == descriptor.byteSize ? sha256(staged, cancelled) : null;
+        if (!ModelDownloadPolicy.acceptArtifact(size, digest, descriptor)) {
+            throw new StagedIntegrityException();
+        }
+    }
+
     private static String placeAndActivate(File filesDir, File staged, ModelDescriptor descriptor,
                                            BooleanSupplier cancelled) throws IOException {
         checkCancelled(cancelled);
@@ -53,11 +69,7 @@ final class ModelInstaller {
         }
         boolean pack = !descriptor.auxiliary && ModelGuidance.isLanguagePack(descriptor);
         if (staged == null && !pack) throw new IOException("Only a language pack can be resumed from its destination.");
-        if (staged != null && !staged.isFile()) throw new IOException("staged model is missing");
-        if (staged != null && (staged.length() != descriptor.byteSize
-                || !descriptor.sha256.equalsIgnoreCase(sha256(staged, cancelled)))) {
-            throw new IOException("staged model failed integrity verification");
-        }
+        if (staged != null) verifyStaged(staged, descriptor, cancelled);
         checkCancelled(cancelled);
         File modelsDir = new File(filesDir, descriptor.auxiliary ? AUXILIARY_DIRECTORY : "models");
         if (!modelsDir.isDirectory() && !modelsDir.mkdirs()) {

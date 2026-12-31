@@ -16,7 +16,6 @@ import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
-import java.security.MessageDigest;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
@@ -101,6 +100,7 @@ final class ModelDownloadTask {
                               StageListener listener, Handle handle, ConnectionFactory connections) {
         Objects.requireNonNull(batch);
         transfer(filesDir, descriptor, listener, handle, connections, batch, (part, validator) -> {
+            ModelInstaller.verifyStaged(part, descriptor, handle::isStopped);
             checkStopped(handle);
             clearValidator(validator);
             listener.onStaged(part);
@@ -151,12 +151,6 @@ final class ModelDownloadTask {
                     download(descriptor, part, validatorFile, listener, handle, connections);
                 }
                 checkStopped(handle);
-                String digest = sha256(part, handle);
-                if (!ModelDownloadPolicy.acceptArtifact(part.length(), digest, descriptor)) {
-                    Files.deleteIfExists(part.toPath());
-                    Files.deleteIfExists(validatorFile.toPath());
-                    throw new IOException("Downloaded file failed integrity verification.");
-                }
                 completion.finish(part, validatorFile);
             } catch (IOException | RuntimeException error) {
                 Exception reported = error;
@@ -169,6 +163,14 @@ final class ModelDownloadTask {
                     }
                 } else if (handle.isStopped()) {
                     reported = new IOException("Download interrupted. Tap Download to resume.");
+                } else if (error instanceof ModelInstaller.StagedIntegrityException) {
+                    try {
+                        Files.deleteIfExists(part.toPath());
+                        Files.deleteIfExists(validatorFile.toPath());
+                        reported = new IOException("Downloaded file failed integrity verification.", error);
+                    } catch (IOException cleanupError) {
+                        reported = cleanupError;
+                    }
                 } else if (error.getMessage() != null
                         && error.getMessage().startsWith("Download exceeded")) {
                     try {
@@ -533,26 +535,5 @@ final class ModelDownloadTask {
         if (etag != null && !etag.trim().isEmpty()) return etag.trim();
         String modified = connection.getHeaderField("Last-Modified");
         return modified == null ? "" : modified.trim();
-    }
-
-    private static String sha256(File file, Handle handle) throws IOException {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            try (FileInputStream input = new FileInputStream(file)) {
-                byte[] buffer = new byte[1024 * 1024];
-                int read;
-                while ((read = input.read(buffer)) != -1) {
-                    checkStopped(handle);
-                    digest.update(buffer, 0, read);
-                }
-            }
-            StringBuilder result = new StringBuilder(64);
-            for (byte value : digest.digest()) {
-                result.append(String.format(Locale.ROOT, "%02x", value & 0xff));
-            }
-            return result.toString();
-        } catch (java.security.NoSuchAlgorithmException impossible) {
-            throw new IOException("SHA-256 is unavailable.", impossible);
-        }
     }
 }
