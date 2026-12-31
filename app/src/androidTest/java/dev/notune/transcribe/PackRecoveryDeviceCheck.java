@@ -94,8 +94,12 @@ final class PackRecoveryDeviceCheck {
                 journal.write(saved);
             }
         }
-        SpokenLanguages.write(files, setup.languages);
-        ImportedModelSelection.activate(files, SLOVAK.fileName);
+        // Seed the raw on-disk checkpoint. Public mutation entry points recover the
+        // pending journal before writing, which would remove this restart witness.
+        Files.write(new File(files, LIST).toPath(), String.join(",", setup.languages).getBytes(StandardCharsets.UTF_8));
+        Files.delete(new File(files, HINT).toPath());
+        Files.write(new File(files, ACTIVE).toPath(), SLOVAK.fileName.getBytes(StandardCharsets.UTF_8));
+        require(new File(files, PENDING).isFile(), "The restart witness lost its recovery journal");
         out.put("interrupted", committedState(files)).put("norwegian_choice_checked", true);
     }
 
