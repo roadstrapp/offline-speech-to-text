@@ -446,32 +446,6 @@ public class ModelsActivity extends AppCompatActivity {
         }
     }
 
-    private int familyIcon(String family) {
-        switch (family) {
-            case "Granite": return R.drawable.models_granite;
-            case "Cohere":
-            case "Parakeet": return R.drawable.ostt_globe;
-            case "Whisper": return R.drawable.models_feather;
-            case "Canary": return R.drawable.models_translate;
-            case ModelCatalog.TINY_ASR: return R.drawable.models_audio;
-            default: return R.drawable.ostt_layers;
-        }
-    }
-
-    private String familyDescription(String family, boolean full) {
-        switch (family) {
-            case "Granite": return getString(full ? R.string.models_granite_intro : R.string.models_granite_summary);
-            case "Parakeet": return getString(full ? R.string.models_parakeet_intro : R.string.models_parakeet_summary);
-            case "Whisper": return getString(full ? R.string.models_whisper_intro : R.string.models_whisper_summary);
-            case "Canary": return getString(full ? R.string.models_canary_intro : R.string.models_canary_summary);
-            case "Cohere": return getString(R.string.models_cohere_summary);
-            case "GigaAM": return getString(R.string.models_gigaam_summary);
-            case "Nemotron": return getString(R.string.models_nemotron_summary);
-            case ModelCatalog.TINY_ASR: return getString(R.string.guidance_language_pack);
-            default: return getString(R.string.models_family_specialist);
-        }
-    }
-
     private String size(ModelDescriptor model) {
         return Formatter.formatShortFileSize(this, model.byteSize);
     }
@@ -514,7 +488,7 @@ public class ModelsActivity extends AppCompatActivity {
             ModelDescriptor model = ModelCatalog.findByFileName(file);
             if (model == null || catalogModel(model.id) == null || isInstalled(model)
                     || (!hasInstalledModels && model == recommendedModel)) continue;
-            ui.row(downloadCatalog, familyIcon(model.architecture), ModelPresentation.shortName(model),
+            ui.row(downloadCatalog, ModelGuidanceText.familyIcon(model.architecture), ModelPresentation.shortName(model),
                     getString(ModelGuidanceText.subtitle(model)), size(model), false,
                     () -> showModelDetails(model)).setTag(model.id);
             ui.divider(downloadCatalog);
@@ -533,8 +507,8 @@ public class ModelsActivity extends AppCompatActivity {
         int index = 0;
         for (String family : families.keySet()) {
             if (index++ > 0) ui.divider(downloadCatalog);
-            View row = ui.row(downloadCatalog, familyIcon(family), family,
-                    familyDescription(family, false), null, false,
+            View row = ui.row(downloadCatalog, ModelGuidanceText.familyIcon(family), family,
+                    getString(ModelGuidanceText.familyDescription(family, false)), null, false,
                     () -> showPage(route(PAGE_VERSIONS, family)));
             row.setTag(family);
             row.setId(R.id.models_family);
@@ -547,7 +521,7 @@ public class ModelsActivity extends AppCompatActivity {
         List<ModelDescriptor> versions = families.get(family);
         if (versions == null) { handleBackNavigation(); return; }
         if (ModelCatalog.TINY_ASR.equals(family)) { renderPacks(versions); return; }
-        ui.note(downloadCatalog, 0, familyDescription(family, true));
+        ui.note(downloadCatalog, 0, getString(ModelGuidanceText.familyDescription(family, true)));
         ui.section(downloadCatalog, R.string.models_versions, false);
         for (ModelDescriptor model : versions) {
             String subtitle = languageSummary(model);
@@ -1081,7 +1055,7 @@ public class ModelsActivity extends AppCompatActivity {
         if (fileName == null) subtitle = getString(BuildConfig.HAS_BUNDLED_MODEL
                 ? R.string.models_builtin_sub : R.string.models_builtin_retained_sub);
         if (active) ui.section(modelList, R.string.models_in_use, true);
-        int icon = active ? 0 : known ? familyIcon(model.architecture) : R.drawable.models_folder;
+        int icon = active ? 0 : known ? ModelGuidanceText.familyIcon(model.architecture) : R.drawable.models_folder;
         ui.row(modelList, icon, title, subtitle, null, active, () -> {
             Bundle next = known ? route(PAGE_DETAIL, model.id) : route(PAGE_IMPORTED, fileName);
             next.putBoolean("downloaded", fileName != null);

@@ -53,4 +53,30 @@ final class ModelGuidanceText {
         }
         return R.string.guidance_unknown;
     }
+
+    static int familyIcon(String family) {
+        switch (family) {
+            case "Granite": return R.drawable.models_granite;
+            case "Cohere":
+            case "Parakeet": return R.drawable.ostt_globe;
+            case "Whisper": return R.drawable.models_feather;
+            case "Canary": return R.drawable.models_translate;
+            case ModelCatalog.TINY_ASR: return R.drawable.models_audio;
+            default: return R.drawable.ostt_layers;
+        }
+    }
+
+    static int familyDescription(String family, boolean full) {
+        switch (family) {
+            case "Granite": return full ? R.string.models_granite_intro : R.string.models_granite_summary;
+            case "Parakeet": return full ? R.string.models_parakeet_intro : R.string.models_parakeet_summary;
+            case "Whisper": return full ? R.string.models_whisper_intro : R.string.models_whisper_summary;
+            case "Canary": return full ? R.string.models_canary_intro : R.string.models_canary_summary;
+            case "Cohere": return R.string.models_cohere_summary;
+            case "GigaAM": return R.string.models_gigaam_summary;
+            case "Nemotron": return R.string.models_nemotron_summary;
+            case ModelCatalog.TINY_ASR: return R.string.guidance_language_pack;
+            default: return R.string.models_family_specialist;
+        }
+    }
 }
