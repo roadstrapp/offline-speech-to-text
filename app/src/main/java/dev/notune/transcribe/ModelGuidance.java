@@ -56,10 +56,15 @@ final class ModelGuidance {
      */
     static List<String> installedPackLanguages(
             java.io.File filesDir, ModelDescriptor activePack, List<String> spoken, String hint) {
+        return installedPackLanguages(filesDir, activePack, spoken, hint, null);
+    }
+
+    static List<String> installedPackLanguages(java.io.File filesDir, ModelDescriptor activePack,
+                                               List<String> spoken, String hint, ModelDescriptor pendingPack) {
         if (spoken.size() < 2) {
             return packLanguages(activePack, spoken, hint);
         }
-        List<ModelDescriptor> selected = selectInstalledPacks(filesDir, activePack, spoken);
+        List<ModelDescriptor> selected = selectInstalledPacks(filesDir, activePack, spoken, pendingPack);
         java.util.Set<String> chosen = new java.util.LinkedHashSet<>();
         for (String code : spoken) {
             String wantedLang = new java.util.Locale(code).getLanguage();
@@ -79,7 +84,7 @@ final class ModelGuidance {
             java.io.File filesDir, ModelDescriptor activePack, List<String> spoken, String tag) {
         if (activePack.supportsLanguage(tag)) return true;
         if (spoken.size() < 2) return false;
-        for (ModelDescriptor pack : selectInstalledPacks(filesDir, activePack, spoken)) {
+        for (ModelDescriptor pack : selectInstalledPacks(filesDir, activePack, spoken, null)) {
             if (pack.supportsLanguage(tag)) return true;
         }
         return false;
@@ -90,7 +95,7 @@ final class ModelGuidance {
         if (active == null || !isLanguagePack(active)) return java.util.Collections.emptyList();
         List<String> spoken = SpokenLanguages.read(filesDir);
         return spoken.size() < 2 ? java.util.Collections.singletonList(active)
-                : selectInstalledPacks(filesDir, active, spoken);
+                : selectInstalledPacks(filesDir, active, spoken, null);
     }
 
     /** Verified packs in {@code models/}, by file name. */
@@ -111,11 +116,12 @@ final class ModelGuidance {
     }
 
     private static List<ModelDescriptor> selectInstalledPacks(
-            java.io.File filesDir, ModelDescriptor activePack, List<String> spoken) {
+            java.io.File filesDir, ModelDescriptor activePack, List<String> spoken, ModelDescriptor pendingPack) {
         List<ModelDescriptor> selected = new java.util.ArrayList<>();
         selected.add(activePack);
         List<ModelDescriptor> companions = installedPacks(filesDir);
         companions.remove(activePack);
+        companions.remove(pendingPack);
 
         boolean[] covered = new boolean[spoken.size()];
         for (int i = 0; i < spoken.size(); i++) {

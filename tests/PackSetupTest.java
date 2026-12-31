@@ -2,7 +2,6 @@ package dev.notune.transcribe;
 
 import java.io.File;
 import java.io.RandomAccessFile;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -32,6 +31,7 @@ public final class PackSetupTest {
         unfinishedDownload();
         changesDuringAReadyDownloadAreRechecked();
         installedDownloadKeepsTheExplicitLanguage();
+        retryKeepsLanguagesWhenThePendingPackBecomesACompanion();
         pageOrder();
         missingLanguages();
         afterDeletion();
@@ -208,6 +208,29 @@ public final class PackSetupTest {
         check(PackSetup.forDownload(root, EASTERN, WESTERN, "en", remembered), SAVE, "en", "ru");
     }
 
+    private static void retryKeepsLanguagesWhenThePendingPackBecomesACompanion() throws Exception {
+        File root = root();
+        install(root, HINDI);
+        install(root, ModelCatalog.tinyLanguageId());
+        SpokenLanguages.write(root, Arrays.asList("hi", "sk"));
+        PackSetup setup = PackSetup.forDownload(root, SLOVAK, HINDI, "cs", null);
+        check(setup, READY, "hi", "sk");
+        setup.remember(root, SLOVAK);
+        check(PackSetup.atInstall(root, SLOVAK), READY, "hi", "sk");
+
+        // The app stopped after verifying the destination and before selecting the new pack.
+        install(root, SLOVAK);
+        ImportedModelSelection.activate(root, HINDI.fileName);
+        assert ModelGuidance.packsInUse(root, HINDI).equals(Arrays.asList(HINDI, SLOVAK));
+        PackSetup retry = PackSetup.forDownload(root, SLOVAK, HINDI, "cs", PackSetup.remembered(root, SLOVAK));
+        check(retry, READY, "hi", "sk");
+        retry.remember(root, SLOVAK);
+        PackSetup atInstall = PackSetup.atInstall(root, SLOVAK);
+        check(atInstall, READY, "hi", "sk");
+        ImportedModelSelection.activate(root, SLOVAK.fileName, atInstall);
+        assert SpokenLanguages.read(root).equals(Arrays.asList("hi", "sk"));
+    }
+
     private static void missingLanguages() throws Exception {
         File root = root();
         assert PackSetup.forMissingLanguages(root, PARAKEET) == null;
@@ -256,7 +279,7 @@ public final class PackSetupTest {
     }
 
     static void install(File root, ModelDescriptor model) throws Exception {
-        File dir = new File(root, "models");
+        File dir = new File(root, model.auxiliary ? ModelInstaller.AUXILIARY_DIRECTORY : "models");
         Files.createDirectories(dir.toPath());
         File path = new File(dir, model.fileName);
         try (RandomAccessFile file = new RandomAccessFile(path, "rw")) {
@@ -264,6 +287,6 @@ public final class PackSetupTest {
             file.write(new byte[] {0x1f, (byte) 0x8b});
         }
         VerifiedModelProvenance.markVerified(root, path, model);
-        Files.write(new File(root, "active_model").toPath(), model.fileName.getBytes(StandardCharsets.UTF_8));
+        if (!model.auxiliary) ImportedModelSelection.activate(root, model.fileName);
     }
 }

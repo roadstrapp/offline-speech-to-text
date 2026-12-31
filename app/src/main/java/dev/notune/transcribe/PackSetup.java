@@ -53,8 +53,10 @@ final class PackSetup {
         boolean besidePacks = current != null && ModelGuidance.isLanguagePack(current);
         List<String> saved = SpokenLanguages.read(filesDir);
         String hint = SpokenLanguages.fixedHint(filesDir);
+        // A stopped install may have left its verified bytes among the current pack's companions.
         List<String> inUse = besidePacks
-                ? ModelGuidance.installedPackLanguages(filesDir, current, saved, hint) : Collections.emptyList();
+                ? ModelGuidance.installedPackLanguages(filesDir, current, saved, hint, downloading ? pack : null)
+                : Collections.emptyList();
         List<String> base = !saved.isEmpty() ? saved : !inUse.isEmpty() ? inUse
                 : hint.isEmpty() ? Collections.emptyList() : Collections.singletonList(hint);
 
