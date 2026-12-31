@@ -98,6 +98,7 @@ final class ModelQualificationDeviceTest {
             fixture.download(model);
             fixture.select(name);
             fixture.report.put("transcription", fixture.transcribe());
+            if (ModelCatalog.COHERE_2_NANO_FILE.equals(name)) fixture.keywordRun();
             if (ModelCatalog.GRANITE_4_1_2B_FILE.equals(name)) {
                 fixture.keywordRun();
                 fixture.granite2bLanguageAndTranslateRun(name);
@@ -221,7 +222,7 @@ final class ModelQualificationDeviceTest {
         check(run.getDouble("word_error_rate") <= 0.2, key + ": " + run.getString("text"));
     }
 
-    /** The 2B model hears preferred words as a keyword prompt and takes punctuation from a plain decode. */
+    /** Models that use preferred words during recognition still write the sentence, with its punctuation. */
     private void keywordRun() throws Exception {
         File terms = new File(directory, CustomTerms.FILE_NAME);
         byte[] original = terms.isFile() ? Files.readAllBytes(terms.toPath()) : null;
@@ -229,9 +230,9 @@ final class ModelQualificationDeviceTest {
             CustomTerms.write(directory, "Americans\nKennedy\nMarmot\nZapstore\nAmber");
             JSONObject run = transcribe();
             String text = run.getString("text");
-            check(run.getDouble("word_error_rate") <= 0.15, "2B keyword run accuracy");
-            check(text.matches("(?s).*[.?!].*"), "2B keyword run lost sentence punctuation");
-            check(Character.isUpperCase(text.trim().charAt(0)), "2B keyword run lost the sentence capital");
+            check(run.getDouble("word_error_rate") <= 0.15, "keyword run accuracy");
+            check(text.matches("(?s).*[.?!].*"), "keyword run lost sentence punctuation");
+            check(Character.isUpperCase(text.trim().charAt(0)), "keyword run lost the sentence capital");
             report.put("transcription_with_terms", run);
         } finally {
             if (original == null) Files.deleteIfExists(terms.toPath());

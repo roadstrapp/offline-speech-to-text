@@ -227,8 +227,13 @@ mod transcript_diagnostic_tests {
     }
 }
 
-/// Minimum audio length (300 ms at 16 kHz) before asking tinylid to switch languages.
-const TINY_LID_MIN_SAMPLES: usize = 4_800;
+/// Shorter clips keep the previous language: tinylid is wrong more often on them than speakers switch.
+const TINY_LID_MIN_SAMPLES: usize = 8_000;
+/// How many times as likely another language must be than the previous one before it replaces it. On short
+/// clips a detector often errs by a small margin, and most people keep speaking the same language. ECAPA
+/// overstates its certainty, so it needs the wider margin.
+const TINY_LID_SWITCH_RATIO: f32 = 5.0;
+const ECAPA_SWITCH_RATIO: f32 = 15.0;
 
 enum DetectorBackend {
     TranscribeCpp {
@@ -244,8 +249,8 @@ struct LanguageDetector {
     backend: DetectorBackend,
     /// Labels the active detector uses for the user's languages.
     allowed: Vec<String>,
-    /// Last allowed recognition code; the first selected language is used before any result.
-    previous: String,
+    /// The language of the last clip long enough to tell; before that, the first selected one is used.
+    previous: Option<String>,
 }
 
 impl LanguageDetector {
@@ -268,7 +273,7 @@ impl LanguageDetector {
                 .iter()
                 .map(|code| crate::language_selection::detector_label(code).to_string())
                 .collect(),
-            previous: crate::language_selection::recognition_code(&languages[0]).to_string(),
+            previous: None,
         })
     }
 
@@ -284,51 +289,53 @@ impl LanguageDetector {
         if !model.supports_all(&allowed) {
             return Err("tinylid does not cover all chosen languages".to_string());
         }
-        let previous = allowed[0].clone();
-        Ok(LanguageDetector {
-            backend: DetectorBackend::TinyLid(model),
-            allowed,
-            previous,
-        })
+        Ok(LanguageDetector { backend: DetectorBackend::TinyLid(model), allowed, previous: None })
     }
 
-    /// The most likely of the user's languages for this clip, as a recognition hint.
+    /// The language of this clip among the user's own, as a recognition hint.
     fn detect(&mut self, samples: &[f32]) -> String {
-        match &mut self.backend {
-            DetectorBackend::TranscribeCpp { session, min_samples } => {
-                if samples.len() >= *min_samples {
-                    let options = transcribe_cpp::LangIdOptions {
-                        allowed: Some(self.allowed.clone()),
-                    };
-                    match session.run(samples, &options) {
-                        Ok(result) => {
-                            if let Some(code) = result
-                                .code()
-                                .filter(|code| self.allowed.iter().any(|allowed| allowed == code))
-                            {
-                                self.previous =
-                                    crate::language_selection::recognition_code(code).to_string();
-                            }
-                        }
-                        Err(e) => {
-                            log::warn!("language detection failed ({e}); keeping {}", self.previous)
-                        }
+        let ratio = match &self.backend {
+            DetectorBackend::TranscribeCpp { .. } => ECAPA_SWITCH_RATIO,
+            DetectorBackend::TinyLid(_) => TINY_LID_SWITCH_RATIO,
+        };
+        let likely = match &mut self.backend {
+            DetectorBackend::TranscribeCpp { session, min_samples } if samples.len() >= *min_samples => {
+                let options = transcribe_cpp::LangIdOptions { allowed: Some(self.allowed.clone()) };
+                match session.run(samples, &options) {
+                    Ok(result) => result.candidates.into_iter().map(|c| (c.code, c.p)).collect(),
+                    Err(e) => {
+                        log::warn!("language detection failed ({e}); keeping the previous language");
+                        Vec::new()
                     }
                 }
             }
-            DetectorBackend::TinyLid(model) => {
-                if samples.len() >= TINY_LID_MIN_SAMPLES {
-                    if let Some(code) = model.detect(samples, &self.allowed) {
-                        let norm = crate::language_selection::recognition_code(&code);
-                        if self.allowed.iter().any(|allowed| allowed == norm) {
-                            self.previous = norm.to_string();
-                        }
-                    }
-                }
+            DetectorBackend::TinyLid(model) if samples.len() >= TINY_LID_MIN_SAMPLES => {
+                model.probabilities(samples, &self.allowed)
             }
+            _ => Vec::new(),
+        };
+        if let Some(label) = spoken_label(&self.allowed, self.previous.as_deref(), &likely, ratio) {
+            self.previous = Some(label.to_string());
         }
-        self.previous.clone()
+        crate::language_selection::recognition_code(self.previous.as_deref().unwrap_or(&self.allowed[0])).to_string()
     }
+}
+
+/// The likeliest of `allowed`, or `previous` unless another is `ratio` times as likely.
+/// `None` when `likely` names none of them.
+fn spoken_label<'a>(
+    allowed: &'a [String],
+    previous: Option<&str>,
+    likely: &[(String, f32)],
+    ratio: f32,
+) -> Option<&'a str> {
+    let p = |label: &str| likely.iter().filter(|(l, _)| l == label).map(|&(_, p)| p).fold(0.0, f32::max);
+    let best = allowed.iter().filter(|l| p(l) > 0.0).max_by(|a, b| p(a).total_cmp(&p(b)))?;
+    let kept = allowed.iter().find(|l| Some(l.as_str()) == previous);
+    Some(match kept {
+        Some(kept) if p(best) <= ratio * p(kept) => kept,
+        _ => best,
+    })
 }
 
 const CANARY_FLASH_LANGUAGE_REQUIRED: &str = "Choose a supported language for Canary 180M Flash in Speech models.";
@@ -455,7 +462,7 @@ impl Engine {
         language: Option<String>,
         allowed_languages: &[String],
         translate: bool,
-        threads: i32,
+        configured_threads: Option<i32>,
         files_dir: PathBuf,
         previous: Option<SpeechModel>,
     ) -> Result<Engine, String> {
@@ -464,6 +471,12 @@ impl Engine {
         }
         let acoustic_model = crate::granite_acoustic::ModelFile::snapshot(model_path);
         let speech_model = SpeechModel::open(model_path, acoustic_model.as_ref(), previous)?;
+        let arch = match &speech_model.weights {
+            Weights::TranscribeCpp(model) => model.arch(),
+            Weights::TinyAsr(_) => String::new(),
+        };
+        let bytes = std::fs::metadata(model_path).map_or(0, |file| file.len());
+        let threads = configured_threads.unwrap_or_else(|| automatic_threads(automatic_thread_limit(&arch, bytes)));
         let model = match &speech_model.weights {
             Weights::TranscribeCpp(model) => model,
             Weights::TinyAsr(_) => {
@@ -1552,20 +1565,25 @@ fn model_load_options() -> transcribe_cpp::ModelOptions {
     transcribe_cpp::ModelOptions { no_mmap: true, ..Default::default() }
 }
 
-/// Energy-conscious inference thread count: performance cores, capped at 2.
+/// Whisper Medium, Large and Turbo files are at least this large; Whisper Small is far smaller.
+const LARGE_WHISPER_BYTES: u64 = 400_000_000;
+
+/// Most threads used unless the user chooses a number, measured on a Pixel 6a. For most models four threads
+/// saved about 0.1 seconds on an 11-second utterance and cost 41% more CPU time than two. Large Whisper models
+/// always encode 30 seconds: for Turbo, four threads cut 37 seconds to 29 for 53% more CPU time.
+fn automatic_thread_limit(arch: &str, bytes: u64) -> usize {
+    if arch == "whisper" && bytes >= LARGE_WHISPER_BYTES { 4 } else { 2 }
+}
+
+/// Inference thread count: performance cores, up to `limit`.
 ///
 /// Phone SoCs are heterogeneous: fast cores paired with slow efficiency
 /// cores. ggml synchronizes all threads after each operation, so a thread
 /// on a slow core stalls the whole pool, and using every core is slower
 /// than using only the fast ones. Cores are classified by their maximum
 /// frequency from sysfs: within 70% of the fastest core counts as fast.
-/// The count is capped at 2 because the Pixel 6a power benchmark showed that
-/// four threads saved only about 0.1 seconds on an 11-second utterance while
-/// consuming about 41% more process CPU time than two. Users can still opt in
-/// to a higher value in the Models screen when latency matters more than
-/// battery life. If sysfs is unreadable, the same conservative cap applies.
-/// The `model_threads` config file overrides the heuristic.
-fn performance_core_count() -> i32 {
+/// If sysfs is unreadable, at most 2 are used.
+fn automatic_threads(limit: usize) -> i32 {
     let mut freqs: Vec<u64> = Vec::new();
     for i in 0..64 {
         let path = format!("/sys/devices/system/cpu/cpu{i}/cpufreq/cpuinfo_max_freq");
@@ -1580,7 +1598,7 @@ fn performance_core_count() -> i32 {
     match freqs.iter().max() {
         Some(&max) if max > 0 => {
             let fast = freqs.iter().filter(|&&f| f * 10 >= max * 7).count();
-            let threads = balanced_thread_count(fast);
+            let threads = balanced_thread_count(fast, limit);
             log::info!(
                 "cpu clusters {:?} kHz -> {} performance cores -> {} threads",
                 freqs,
@@ -1596,8 +1614,8 @@ fn performance_core_count() -> i32 {
     }
 }
 
-fn balanced_thread_count(performance_cores: usize) -> i32 {
-    performance_cores.clamp(1, 2) as i32
+fn balanced_thread_count(performance_cores: usize, limit: usize) -> i32 {
+    performance_cores.clamp(1, limit) as i32
 }
 
 /// Reads a single-value config file (trimmed); `None` if absent or empty.
@@ -1694,8 +1712,7 @@ fn do_load(
     let translate = files_dir.join(MODEL_TRANSLATE_FILE).exists();
     let threads = read_config(&files_dir.join(MODEL_THREADS_FILE))
         .and_then(|s| s.parse::<i32>().ok())
-        .filter(|&n| n > 0)
-        .unwrap_or_else(performance_core_count);
+        .filter(|&n| n > 0);
 
     if let Some(name) = read_config(&files_dir.join(ACTIVE_MODEL_FILE)) {
         let path = files_dir.join("models").join(&name);
@@ -1820,10 +1837,29 @@ fn preview_language_hint(configured: Option<&str>, supported: &[String]) -> Opti
 #[cfg(test)]
 mod tests {
     use super::{
-        balanced_thread_count, effective_run_language, preview_language_hint, resolve_translation,
-        TranscriptionJob,
+        automatic_thread_limit, balanced_thread_count, effective_run_language, preview_language_hint, resolve_translation,
+        spoken_label, TranscriptionJob,
     };
     use transcribe_cpp::Task;
+
+    #[test]
+    fn an_unsure_detector_keeps_the_previous_language() {
+        let allowed = ["sk", "en"].map(String::from);
+        let heard = |previous, sk, en| spoken_label(&allowed, previous, &[("sk".into(), sk), ("en".into(), en)], 5.0);
+        // Nothing heard before: the likeliest, however close.
+        assert_eq!(heard(None, 0.49, 0.51), Some("en"));
+        // A close call keeps the language, a clear one changes it, in both directions.
+        assert_eq!(heard(Some("sk"), 0.2, 0.8), Some("sk"));
+        assert_eq!(heard(Some("sk"), 0.1, 0.9), Some("en"));
+        assert_eq!(heard(Some("en"), 0.8, 0.2), Some("en"));
+        assert_eq!(heard(Some("en"), 0.9, 0.1), Some("sk"));
+        // Certainty changes it even when the previous language got no share at all.
+        assert_eq!(heard(Some("sk"), 0.0, 1.0), Some("en"));
+        // No usable answer, or only about other languages.
+        assert_eq!(spoken_label(&allowed, Some("en"), &[], 5.0), None);
+        assert_eq!(spoken_label(&allowed, Some("en"), &[("cs".into(), 0.9)], 5.0), None);
+        assert_eq!(heard(Some("en"), f32::NAN, f32::NAN), None);
+    }
 
     #[test]
     fn preview_language_hint_normalizes_regional_tags_to_supported_codes() {
@@ -1849,7 +1885,7 @@ mod tests {
 
         let model = PathBuf::from(std::env::var_os("OSTT_PREVIEW_TEST_MODEL").unwrap());
         let mut engine = Engine::load(
-            &model, Some("en".to_owned()), &[], false, 4,
+            &model, Some("en".to_owned()), &[], false, Some(4),
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures"), None,
         ).unwrap();
         let fixture = include_bytes!("../app/src/main/assets/bench.wav");
@@ -1979,11 +2015,19 @@ mod tests {
 
     #[test]
     fn automatic_inference_balances_latency_and_battery() {
-        assert_eq!(balanced_thread_count(0), 1);
-        assert_eq!(balanced_thread_count(1), 1);
-        assert_eq!(balanced_thread_count(2), 2);
-        assert_eq!(balanced_thread_count(4), 2);
-        assert_eq!(balanced_thread_count(8), 2);
+        assert_eq!(balanced_thread_count(0, 2), 1);
+        assert_eq!(balanced_thread_count(1, 2), 1);
+        assert_eq!(balanced_thread_count(2, 2), 2);
+        assert_eq!(balanced_thread_count(4, 2), 2);
+        assert_eq!(balanced_thread_count(8, 2), 2);
+        assert_eq!(balanced_thread_count(2, 4), 2);
+        assert_eq!(balanced_thread_count(8, 4), 4);
+        // Whisper Turbo and Medium, then Whisper Small, Cohere 2 Nano and a language pack.
+        assert_eq!(automatic_thread_limit("whisper", 536_069_728), 4);
+        assert_eq!(automatic_thread_limit("whisper", 504_025_856), 4);
+        assert_eq!(automatic_thread_limit("whisper", 171_630_656), 2);
+        assert_eq!(automatic_thread_limit("cohere_v2", 527_797_280), 2);
+        assert_eq!(automatic_thread_limit("", 31_813_763), 2);
     }
 
     #[test]

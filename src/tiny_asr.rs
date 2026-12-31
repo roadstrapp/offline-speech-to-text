@@ -124,10 +124,15 @@ impl LidModel {
         crate::language_selection::supports_all(self.model.languages(), languages)
     }
 
-    /// Picks the most likely language in `candidates` for mono 16 kHz audio.
-    pub(crate) fn detect(&self, samples: &[f32], candidates: &[String]) -> Option<String> {
-        let refs: Vec<&str> = candidates.iter().map(String::as_str).collect();
-        self.model.detect(samples, &refs).map(|(code, _prob)| code)
+    /// How likely each of the detector's languages is, if one of `candidates` is spoken in this mono 16 kHz audio.
+    /// The likelihood of a language outside them counts for a closely related candidate.
+    pub(crate) fn probabilities(&self, samples: &[f32], candidates: &[String]) -> Vec<(String, f32)> {
+        let candidates: Vec<&str> = candidates.iter().map(String::as_str).collect();
+        let all = self.model.predict_parallel(samples, tinyasr::lid::Mode::Fast);
+        self.model.languages().iter()
+            .map(|code| crate::language_selection::recognition_code(code).to_owned())
+            .zip(self.model.restrict(&all, &candidates))
+            .collect()
     }
 }
 
