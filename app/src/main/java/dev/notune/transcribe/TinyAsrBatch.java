@@ -42,12 +42,18 @@ final class TinyAsrBatch {
         final String primary;
         final List<String> languages;
         final long downloadBytes;
+        final long completedRevision;
 
         private Snapshot(Request request) {
+            this(request, 0L);
+        }
+
+        private Snapshot(Request request, long completedRevision) {
             token = request.token;
             state = request.state;
             primary = request.primary;
             languages = request.languages;
+            this.completedRevision = completedRevision;
             long bytes = 0;
             for (Pin pin : request.pins) {
                 if (pin.download) bytes += pin.size;
@@ -151,13 +157,13 @@ final class TinyAsrBatch {
         return withRecord(() -> {
             Request request = read();
             if (request == null) return null;
-            reconcileCompletion(request);
+            long completedRevision = reconcileCompletion(request);
             if (runnable(request) && (request.revision != selectionRevision.getAsLong()
                     || resolve(request) == null)) {
                 request.state = State.STALE;
                 write(request);
             }
-            return new Snapshot(request);
+            return new Snapshot(request, completedRevision);
         });
     }
 

@@ -320,7 +320,7 @@ public final class ModelDownloadBoundaryTest {
             });
             throw new AssertionError("the interrupted service attempt must stop");
         } catch (IOException expected) {
-            TinyAsrServiceTransfer.Update paused = first.finished(downloaded.get(), null, expected);
+            TinyAsrServiceTransfer.Update paused = first.finished(downloaded.get(), 0L, expected);
             assertEquals(TinyAsrServiceTransfer.State.PAUSED, paused.state, "service stop leaves a paused request");
             assertEquals((long) APPROVED.length, paused.downloaded, "the completed first pack contributes to progress");
         }
@@ -332,24 +332,34 @@ public final class ModelDownloadBoundaryTest {
         TinyAsrServiceTransfer retry = TinyAsrServiceTransfer.retry(restarted, first.request.token);
         assertFalse(retry == first, "retry is a distinct invocation of the same durable request");
         assertEquals(0, retryNetwork.openCount, "a reserved retry starts only on service admission");
-        TinyAsrBatch.Prepared prepared = retry.run((bytes, total) -> downloaded.set(bytes));
+        restarted.run(retry.request.token, retry.handle, (bytes, total) -> downloaded.set(bytes));
         assertEquals(1, retryNetwork.openCount, "retry skips the previously verified first pack");
         assertTrue(retry.cancel(), "explicit cancellation durably revokes READY before a delayed callback");
         assertEquals(TinyAsrBatch.State.CANCELLED, restarted.recover().state, "notification cancellation persists");
-        TinyAsrServiceTransfer.Update cancelled = retry.finished(downloaded.get(), prepared, null);
+        TinyAsrServiceTransfer.Update cancelled = retry.finished(downloaded.get(), 0L, null);
         assertEquals(TinyAsrServiceTransfer.State.CANCELLED, cancelled.state, "late preparation is suppressed");
-        assertEquals(null, cancelled.prepared, "cancelled bytes cannot proceed to publication");
+        assertEquals(0L, cancelled.completedRevision, "cancellation carries no committed revision");
         assertEquals(null, TinyAsrServiceTransfer.retry(restarted, first.request.token), "a revoked token cannot be retried");
 
         ScriptedConnections none = new ScriptedConnections();
-        TinyAsrServiceTransfer replacement = TinyAsrServiceTransfer.begin(fixture.coordinator(none),
-                fixture.plan(), fixture.detector, 1);
-        assertFalse(retry.cancel(), "old invocation cannot cancel a different durable batch");
-        TinyAsrServiceTransfer.Update complete = replacement.finished(0, replacement.run((bytes, total) -> {}), null);
-        assertEquals(TinyAsrServiceTransfer.State.PREPARED, complete.state, "verified batch is prepared for publication");
-        assertEquals(replacement.request.token, complete.prepared.snapshot.token, "publish receives the exact prepared token");
-        assertEquals(0, none.openCount, "a new confirmed request can reuse verified parts without traffic");
         fixture.assertPriorSelection();
+        TinyAsrBatch publisher = fixture.publicationCoordinator(none);
+        long revision = SelectionRevision.read(fixture.files.toFile()).revision;
+        TinyAsrServiceTransfer replacement = TinyAsrServiceTransfer.begin(publisher, fixture.plan(),
+                fixture.detector, revision);
+        assertFalse(retry.cancel(), "old invocation cannot cancel a different durable batch");
+        long published = replacement.run((bytes, total) -> {});
+        assertFalse(replacement.cancel(), "a late cancellation cannot revoke a committed transfer");
+        TinyAsrServiceTransfer.Update complete = replacement.finished(0, published, null);
+        assertEquals(TinyAsrServiceTransfer.State.INSTALLED, complete.state, "the terminal transfer reports installation");
+        assertEquals(revision + 1, complete.completedRevision, "the terminal transfer carries the revision it committed");
+        TinyAsrBatch.Snapshot recovered = publisher.recover();
+        assertEquals(replacement.request.token, recovered.token, "recovery finds the exact published token");
+        assertEquals(published, recovered.completedRevision, "recovery retains the committed revision");
+        assertEquals(fixture.english.fileName, recovered.primary, "publication retains the agreed primary");
+        assertEquals(java.util.Arrays.asList("en", "de"), SpokenLanguages.read(fixture.files.toFile()),
+                "the service publishes both agreed languages");
+        assertEquals(0, none.openCount, "a new confirmed request can reuse verified parts without traffic");
     }
 
     private static void durableBatchPublishesTheExactOrderedPlan() throws Exception {

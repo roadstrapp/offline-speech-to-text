@@ -179,7 +179,7 @@ public final class ModelDownloadService extends Service {
             ContextCompat.startForegroundService(app, command);
         } catch (RuntimeException error) {
             active = null;
-            publishBatchUpdate(transfer.finished(0L, null, error));
+            publishBatchUpdate(transfer.finished(0L, 0L, error));
             return false;
         }
         publishBatchUpdate(transfer.running(0L));
@@ -324,7 +324,7 @@ public final class ModelDownloadService extends Service {
             if (request.batch == null) {
                 finish(request, null, getString(R.string.models_download_background_start_failed));
             } else {
-                finishTinyAsr(request, null, error);
+                finishTinyAsr(request, 0L, error);
             }
         }
         return START_NOT_STICKY;
@@ -332,11 +332,11 @@ public final class ModelDownloadService extends Service {
 
     private void runTinyAsr(Request request) {
         try {
-            TinyAsrBatch.Prepared prepared = request.batch.run(
+            long completedRevision = request.batch.run(
                     (downloaded, total) -> reportProgress(request, downloaded, total));
-            main.post(() -> finishTinyAsr(request, prepared, null));
+            main.post(() -> finishTinyAsr(request, completedRevision, null));
         } catch (IOException | RuntimeException error) {
-            main.post(() -> finishTinyAsr(request, null, error));
+            main.post(() -> finishTinyAsr(request, 0L, error));
         }
     }
 
@@ -384,12 +384,12 @@ public final class ModelDownloadService extends Service {
                 .build();
     }
 
-    private void finishTinyAsr(Request request, TinyAsrBatch.Prepared prepared, Throwable failure) {
+    private void finishTinyAsr(Request request, long completedRevision, Throwable failure) {
         if (active != request) return;
         active = null;
         owned = null;
         finishForeground();
-        publishBatchUpdate(request.batch.finished(batchUpdate.downloaded, prepared,
+        publishBatchUpdate(request.batch.finished(batchUpdate.downloaded, completedRevision,
                 request.cancelFailure == null ? failure : request.cancelFailure));
     }
 
