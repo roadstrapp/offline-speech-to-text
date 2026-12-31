@@ -444,8 +444,9 @@ final class ModelQualificationDeviceTest {
             try { begin.invoke(models, model, "catalog"); }
             catch (Exception error) { throw new AssertionError(error); }
         });
-        check(lifecycle.snapshot().state == ModelDownloadLifecycle.State.RUNNING
-                && model.id.equals(lifecycle.snapshot().modelId), "download did not start for requested model; check network/busy UI");
+        ModelDownloadLifecycle.Snapshot startedDownload = lifecycle.snapshot();
+        check(startedDownload.state == ModelDownloadLifecycle.State.RUNNING
+                && model.id.equals(startedDownload.modelId), "download did not start for requested model; check network/busy UI");
         // Exercise a real pinned transfer without retaining the initiating Activity.
         // The instrumentation process stays alive but the target UI is gone and HOME
         // backgrounds the app, just as it would during an ordinary user download.
@@ -510,7 +511,7 @@ final class ModelQualificationDeviceTest {
             }
             SystemClock.sleep(250);
         }
-        lifecycle.cancel();
+        lifecycle.cancel(startedDownload);
         long cancelDeadline = SystemClock.elapsedRealtime() + 35000;
         while (lifecycle.isRunning() && SystemClock.elapsedRealtime() < cancelDeadline) SystemClock.sleep(100);
         check(!lifecycle.isRunning(), "download cancellation still pending; host must stop isolated process");
