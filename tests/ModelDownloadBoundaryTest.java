@@ -30,6 +30,7 @@ public final class ModelDownloadBoundaryTest {
         ignoredRangeAndMismatchedValidatorRestartFromZero();
         interruptedResponseResumesAutomatically();
         interruptedResponseWithoutValidatorRestartsInOneRequest();
+        interruptedRestartPreservesPreviousBytes();
         retryServerErrorKeepsStaging();
         truncatedAndOversizedBodiesNeverActivate();
         midStreamCancellationDiscardsStaging();
@@ -355,6 +356,26 @@ public final class ModelDownloadBoundaryTest {
                 "the retry replaces the unvalidated prefix with the verified complete body");
     }
 
+    private static void interruptedRestartPreservesPreviousBytes() throws Exception {
+        Path files = Files.createTempDirectory("ostt-retry-interrupted-test");
+        ModelDownloadTask.Handle handle = new ModelDownloadTask.Handle(new AtomicBoolean());
+        byte[] prefix = java.util.Arrays.copyOf(APPROVED, 9);
+        ScriptedConnections connections = new ScriptedConnections()
+                .add(200, prefix, headers("ETag", "\"stable-tag\""), null, true)
+                .add(200, APPROVED, headers("ETag", "\"new-tag\""));
+        connections.connections.getLast().onBodyOpen = handle::interrupt;
+        Result result = new Result();
+        ModelDownloadTask.runForTest(files.toFile(), descriptor(APPROVED), result, handle, connections);
+        assertEquals("Download interrupted. Tap Download to resume.", result.failure,
+                "an OS stop during automatic restart reports interruption");
+        assertEquals(2, connections.openCount, "an OS stop ends automatic recovery");
+        assertFileBytes(files.resolve("models/.downloads/test-model.part"), prefix,
+                "a stop during body setup preserves the previous transfer's staged bytes");
+        assertEquals("\"stable-tag\"", Files.readString(
+                        files.resolve("models/.downloads/test-model.validator")),
+                "the preserved bytes still have their original validator");
+    }
+
     private static void retryServerErrorKeepsStaging() throws Exception {
         Path files = Files.createTempDirectory("ostt-retry-server-error-test");
         byte[] prefix = "approved ".getBytes(StandardCharsets.UTF_8);
@@ -597,6 +618,7 @@ public final class ModelDownloadBoundaryTest {
         private final Map<String, String> requestHeaders = new HashMap<>();
         private final Runnable onFirstRead;
         private final boolean timeOut;
+        private Runnable onBodyOpen;
         private boolean disconnected;
         FakeConnection(URL url, int code, byte[] body, Map<String, String> headers,
                        Runnable onFirstRead, boolean timeOut) {
@@ -613,6 +635,7 @@ public final class ModelDownloadBoundaryTest {
             requestHeaders.put(name, value);
         }
         @Override public InputStream getInputStream() {
+            if (onBodyOpen != null) onBodyOpen.run();
             return new InputStream() {
                 private final ByteArrayInputStream stream = new ByteArrayInputStream(body);
                 private boolean first = true;

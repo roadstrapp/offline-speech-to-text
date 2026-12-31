@@ -244,6 +244,7 @@ final class ModelDownloadTask {
         long downloaded = offset;
         IOException readFailure = null;
         try (BufferedInputStream input = body) {
+            checkStopped(handle);
             boolean append = offset > 0;
             // A new response validator must never describe bytes from the old prefix.
             if (!append) Files.deleteIfExists(validatorFile.toPath());
