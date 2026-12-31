@@ -45,10 +45,9 @@ public final class ModelPresentation {
         return pack.architecture + " " + shown + (names.size() <= 3 ? "" : " +" + (names.size() - 2));
     }
 
-    /** The languages, for a pack whose name had to leave some out; otherwise null. */
+    /** Every language of a pack, in the device's language. */
     static String languageList(ModelDescriptor pack) {
-        java.util.List<String> names = languageNames(pack.languages);
-        return names.size() <= 3 ? null : String.join(", ", names);
+        return String.join(", ", languageNames(pack.languages));
     }
 
     static java.util.List<String> languageNames(java.util.Collection<String> tags) {

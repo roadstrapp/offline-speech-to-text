@@ -526,17 +526,14 @@ public class ModelsActivity extends AppCompatActivity {
             }
         }
         ui.section(downloadCatalog, R.string.models_other_models, false);
-        List<String> others = new ArrayList<>(Arrays.asList(ModelCatalog.GRANITE_5_FILE,
-                ModelCatalog.COHERE_2_NANO_FILE, "whisper-base-Q4_K_M.gguf",
-                DefaultModelContract.FILE_NAME, ModelCatalog.PARAKEET_V2_FILE, "canary-1b-v2-Q4_K_M.gguf"));
-        others.addAll(packsForUser());
-        for (String file : others) {
+        for (String file : Arrays.asList(ModelCatalog.GRANITE_5_FILE, ModelCatalog.COHERE_2_NANO_FILE,
+                "whisper-base-Q4_K_M.gguf",
+                DefaultModelContract.FILE_NAME, ModelCatalog.PARAKEET_V2_FILE, "canary-1b-v2-Q4_K_M.gguf")) {
             ModelDescriptor model = ModelCatalog.findByFileName(file);
             if (model == null || catalogModel(model.id) == null || isInstalled(model)
                     || (!hasInstalledModels && model == recommendedModel)) continue;
             ui.row(downloadCatalog, familyIcon(model.architecture), ModelPresentation.shortName(model),
-                    ModelGuidance.isLanguagePack(model) ? ModelPresentation.languageList(model)
-                            : getString(ModelGuidanceText.subtitle(model)), size(model), false,
+                    getString(ModelGuidanceText.subtitle(model)), size(model), false,
                     () -> showModelDetails(model)).setTag(model.id);
             ui.divider(downloadCatalog);
         }
@@ -546,21 +543,6 @@ public class ModelsActivity extends AppCompatActivity {
         ui.row(downloadCatalog, R.drawable.models_folder, getString(R.string.models_import_link),
                 null, null, false, () -> showPage(PAGE_IMPORT)).setId(R.id.btn_models_import);
         findViewById(R.id.btn_models_import).setEnabled(!transferBusy());
-    }
-
-    /** Language packs for the saved languages, or for the device's language when none is saved. */
-    private List<String> packsForUser() {
-        List<String> wanted = SpokenLanguages.read(getFilesDir());
-        String hint = SpokenLanguages.fixedHint(getFilesDir());
-        if (wanted.isEmpty()) wanted.add(hint.isEmpty() || "auto".equals(hint)
-                ? Locale.getDefault().getLanguage() : hint);
-        List<String> packs = new ArrayList<>();
-        for (ModelDescriptor model : ModelCatalog.curatedDownloads()) {
-            if (ModelGuidance.isLanguagePack(model) && wanted.stream().anyMatch(model::supportsLanguage)) {
-                packs.add(model.fileName);
-            }
-        }
-        return packs;
     }
 
     private void renderFamilies() {
@@ -582,18 +564,15 @@ public class ModelsActivity extends AppCompatActivity {
     private void renderVersions(String family) {
         List<ModelDescriptor> versions = families.get(family);
         if (versions == null) { handleBackNavigation(); return; }
+        if (ModelCatalog.TINY_ASR.equals(family)) { renderPacks(versions); return; }
         ui.note(downloadCatalog, 0, familyDescription(family, true));
         ui.section(downloadCatalog, R.string.models_versions, false);
         for (ModelDescriptor model : versions) {
-            String subtitle = ModelGuidance.isLanguagePack(model) ? ModelPresentation.languageList(model)
-                    : languageSummary(model);
+            String subtitle = languageSummary(model);
             int separator = model.displayName.lastIndexOf(" · ");
             if (separator > 0) subtitle = pair(subtitle, model.displayName.substring(separator + 3));
-            if (isInstalled(model)) {
-                String state = getString(
-                        model == activeKnownModel() ? R.string.models_in_use : R.string.models_installed);
-                subtitle = subtitle == null ? state : pair(subtitle, state);
-            }
+            if (isInstalled(model)) subtitle = pair(subtitle, getString(
+                    model == activeKnownModel() ? R.string.models_in_use : R.string.models_installed));
             View row = ui.row(downloadCatalog, 0, ModelPresentation.shortName(model),
                     subtitle, size(model), false, () -> showModelDetails(model));
             row.setId(R.id.models_version);
@@ -609,6 +588,21 @@ public class ModelsActivity extends AppCompatActivity {
             ui.action(actions, true, getString(versions.size() == 2 ? R.string.models_compare_both
                     : R.string.models_compare_versions), R.drawable.ostt_compare,
                     () -> compare(versions.get(0), versions.get(1)));
+        }
+    }
+
+    /** Packs differ only by language, so each row is just its languages. */
+    private void renderPacks(List<ModelDescriptor> packs) {
+        List<ModelDescriptor> sorted = new ArrayList<>(packs);
+        sorted.sort(Comparator.comparing(ModelPresentation::languageList, java.text.Collator.getInstance()));
+        for (ModelDescriptor pack : sorted) {
+            String state = !isInstalled(pack) ? null : getString(
+                    pack == activeKnownModel() ? R.string.models_in_use : R.string.models_installed);
+            View row = ui.row(downloadCatalog, 0, ModelPresentation.languageList(pack), state, size(pack), false,
+                    () -> showModelDetails(pack));
+            row.setId(R.id.models_version);
+            row.setTag(pack.id);
+            ui.divider(downloadCatalog);
         }
     }
 

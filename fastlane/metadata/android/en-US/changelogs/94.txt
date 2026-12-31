@@ -1,1 +1,1 @@
-Added small optional language packs (31 to 39 MB each) for 34 languages, including Persian, Turkish, Greek, Hindi and Czech. Open Models to see packs for the languages in "Languages I speak", or your phone's language. All packs are under "All families and versions".
+Added small optional language packs (31 to 39 MB each) for 34 languages, including Persian, Turkish, Greek, Hindi and Czech. Open Models, then "All families & versions", then TinyASR to see all 12 packs listed by language.
