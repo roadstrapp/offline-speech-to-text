@@ -353,6 +353,20 @@ class ReleaseConfigurationTest(unittest.TestCase):
         self.assertIn("preroll: VecDeque<f32>", subtitles)
         self.assertNotIn("let mut input = vec!", subtitles)
 
+    def test_live_subtitles_use_the_published_model_during_deferred_reload(self):
+        subtitles = (ROOT / "src/subtitle.rs").read_text()
+        models = (ROOT / "src/models.rs").read_text()
+        worker = subtitles[subtitles.index("while let Ok(job) = rx.recv()"):
+                           subtitles.index("fn Java_dev_notune_transcribe_LiveSubtitleService_cleanupNative")]
+
+        # A revision can advance before the first window. The download reload
+        # leaves the engine published while capture is active, and the worker
+        # uses it until a new engine is published or capture ends.
+        self.assertIn("with_inactive_subtitles(engine::try_reset)", models)
+        self.assertIn("else if let Some(engine_arc) = engine::get_engine()", worker)
+        self.assertIn("engine::transcribe_shared(&engine_arc, job.samples)", worker)
+        self.assertNotIn("engine::pin_current_engine", subtitles)
+
     def test_android_8_and_9_paths_guard_newer_platform_apis(self):
         activity = (ROOT / "app/src/main/java/dev/notune/transcribe/LiveSubtitleActivity.java").read_text()
         service = (ROOT / "app/src/main/java/dev/notune/transcribe/LiveSubtitleService.java").read_text()

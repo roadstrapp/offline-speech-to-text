@@ -104,8 +104,9 @@ struct LiveSubtitleState {
 
 static LIVE_STATE: Lazy<Mutex<Option<LiveSubtitleState>>> = Lazy::new(|| Mutex::new(None));
 
-/// Live subtitle decoding obtains the global engine for each window. Keep
-/// it published until the subtitle session has ended.
+/// Live subtitle decoding obtains the published engine for each window.
+/// A deferred download may advance the selection revision before the first
+/// window. Keep the existing engine published until the session ends.
 pub(crate) fn with_inactive_subtitles(action: impl FnOnce() -> bool) -> Option<bool> {
     let state = LIVE_STATE.try_lock().ok()?;
     if state.is_some() {
@@ -165,7 +166,6 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_LiveSubtitleService_ini
         // Whether the previously processed final was dropped for lag — used
         // to emit a single "…" gap marker per run of dropped finals.
         let mut gap_pending = false;
-        let mut pinned_model = None;
 
         let deliver = |env: &mut jni::JNIEnv, text: &str, is_final: bool| {
             if let Ok(jtxt) = env.new_string(text) {
@@ -228,15 +228,10 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_LiveSubtitleService_ini
                     );
                     gap_pending = true;
                 }
-            } else if let Some(engine_arc) = {
-                if pinned_model.is_none() {
-                    pinned_model = engine::pin_current_engine(&mut env, service_obj).ok();
-                }
-                pinned_model.as_ref()
-            } {
+            } else if let Some(engine_arc) = engine::get_engine() {
                 let audio_secs = job.samples.len() as f64 / SAMPLE_RATE as f64;
                 let started = std::time::Instant::now();
-                let res = engine::transcribe_shared(engine_arc, job.samples);
+                let res = engine::transcribe_shared(&engine_arc, job.samples);
                 let elapsed = started.elapsed().as_secs_f64();
                 log::info!(
                     "Subtitle {} job: {:.1}s audio in {:.2}s (lag {:.1}s)",
