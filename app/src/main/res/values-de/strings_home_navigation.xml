@@ -1,11 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="home_voice_title">Spracheingabe einrichten</string>
     <string name="home_tab">Start</string>
     <string name="dictionary_tab">Wörterbuch</string>
     <string name="home_settings_title">Einstellungen</string>
-    <string name="home_model_short">Sprachmodell</string>
-    <string name="home_model_language">Modell und Sprache</string>
     <string name="home_recording_title">Aufnahme und Pausen</string>
     <string name="home_subtitles_short">Live-Untertitel</string>
     <string name="home_privacy_title">Diagnose</string>
@@ -14,10 +11,6 @@
     <string name="home_diagnostics_info">Was wird protokolliert?</string>
     <string name="home_predecode_info">Über die frühzeitige Verarbeitung</string>
     <string name="home_back">Zurück</string>
-    <string name="home_on_device_model">%1$s · Auf dem Gerät</string>
-    <string name="home_choose_model">Wähle zuerst ein Modell</string>
-    <string name="home_model_get">Sprachmodell installieren</string>
-    <string name="home_model_change">Sprachmodell wechseln</string>
     <string name="home_model_loading">Sprachmodell wird vorbereitet…</string>
     <string name="home_model_attention">Sprachmodell prüfen</string>
     <string name="home_microphone_allowed">Mikrofonzugriff erlaubt</string>

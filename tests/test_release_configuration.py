@@ -79,9 +79,6 @@ class ReleaseConfigurationTest(unittest.TestCase):
         self.assertIn("stopForResult(false, false);", ime[ime.index("public void onAutoStop()"):])
 
     def test_default_model_is_honestly_labeled_without_delivery_detail_in_readme(self):
-        strings = ET.parse(ROOT / "app/src/main/res/values/strings.xml").getroot()
-        values = {item.attrib["name"]: "".join(item.itertext()) for item in strings.findall("string")}
-        self.assertEqual("Parakeet TDT 0.6B v3 Q4", values["models_builtin"])
         readme = (ROOT / "README.md").read_text()
         self.assertIn("Parakeet TDT 0.6B v3 Q4", readme)
         self.assertIn("25 European languages", readme)
@@ -96,10 +93,7 @@ class ReleaseConfigurationTest(unittest.TestCase):
         self.assertNotIn("standard release includes", store_description.lower())
 
     def test_delivery_mode_copy_uses_reviewed_base_strings_in_every_locale(self):
-        delivery_copy = {
-            "models_builtin_sub",
-            "model_desc_parakeet_v3_q8",
-        }
+        delivery_copy = {"models_builtin_sub"}
         for resource in sorted((ROOT / "app/src/main/res").glob("values-*/strings.xml")):
             with self.subTest(locale=resource.parent.name):
                 strings = ET.parse(resource).getroot()
@@ -167,7 +161,7 @@ class ReleaseConfigurationTest(unittest.TestCase):
                 values = ET.parse(resource).getroot()
                 copy = {item.attrib["name"]: "".join(item.itertext())
                         for item in values.findall("string")}
-                for key in ("models_language_desc", "models_threads_desc"):
+                for key in ("models_threads_desc",):
                     self.assertLessEqual(len(copy[key]), 140)
 
     def test_ime_recording_exposes_four_compact_accessible_actions(self):
@@ -438,11 +432,6 @@ class ReleaseConfigurationTest(unittest.TestCase):
         self.assertIn("MessageDigest.getInstance(\"SHA-256\")", source)
         self.assertIn("DEFAULT_MODEL_MISMATCH", source)
 
-    def test_amoled_black_has_a_safe_default_resource(self):
-        colors = ET.parse(ROOT / "app/src/main/res/values/colors.xml").getroot()
-        values = {item.attrib["name"]: "".join(item.itertext()) for item in colors.findall("color")}
-        self.assertEqual("#000000", values["amoled_black"])
-
     def test_model_selection_is_before_secondary_features(self):
         layout = (ROOT / "app/src/main/res/layout/activity_main.xml").read_text()
         model = layout.index('@+id/btn_models')
@@ -493,7 +482,6 @@ class ReleaseConfigurationTest(unittest.TestCase):
         night_colors = (ROOT / "app/src/main/res/values-night/colors.xml").read_text()
         night_styles = (ROOT / "app/src/main/res/values-night/styles.xml").read_text()
         app = (ROOT / "app/src/main/java/dev/notune/transcribe/App.java").read_text()
-        self.assertIn('<color name="amoled_black">#000000</color>', night_colors)
         self.assertIn('<item name="colorSurface">@color/colorSurface</item>', night_styles)
         self.assertIn('<color name="colorSurface">#000000</color>', night_colors)
         self.assertIn('<item name="android:colorBackground">@color/background</item>', night_styles)
@@ -543,10 +531,7 @@ class ReleaseConfigurationTest(unittest.TestCase):
     def test_home_is_dense_without_losing_any_action(self):
         layout_text = (ROOT / "app/src/main/res/layout/activity_main.xml").read_text()
         for obsolete in (
-            "@string/welcome_subtitle",
             "@string/setup_migration_explanation",
-            "@string/section_history",
-            "@string/history_not_stored",
             "@string/models_desc",
         ):
             self.assertNotIn(obsolete, layout_text)
@@ -838,16 +823,10 @@ class ReleaseConfigurationTest(unittest.TestCase):
                 self.assertGreaterEqual(self._contrast(palette[foreground], palette[background]), 4.5,
                                         f"{foreground} must contrast with {background}")
 
-    def test_privacy_and_migration_copy_is_truthful(self):
-        strings = ET.parse(ROOT / "app/src/main/res/values/strings.xml").getroot()
-        values = {item.attrib["name"]: "".join(item.itertext()) for item in strings.findall("string")}
-        self.assertNotIn("setup_migration_explanation", values)
-        self.assertIn("no transcription history is stored", values["history_not_stored"].lower())
-        self.assertIn("no analytics", values["privacy_about_body"].lower())
+    def test_manifest_declares_network_access_and_disables_backup(self):
         manifest = (ROOT / "app/src/main/AndroidManifest.xml").read_text()
         self.assertIn("android.permission.INTERNET", manifest)
         self.assertIn('android:allowBackup="false"', manifest)
-        self.assertIn("only after you choose a model download", values["privacy_about_body"].lower().replace("begins ", ""))
 
     def test_verified_download_is_explicit_offline_first_and_capability_honest(self):
         manifest = (ROOT / "app/src/main/AndroidManifest.xml").read_text()
@@ -884,9 +863,6 @@ class ReleaseConfigurationTest(unittest.TestCase):
         self.assertIn("OWNER.restoreInterrupted", service)
         self.assertIn("request.handle.cancel()", service)
         self.assertIn("owned.handle.interrupt()", service)
-        summary = activity[activity.index("private void updateActiveSummary"):
-                           activity.index("private void addModelRow")]
-        self.assertNotIn("models_integrity_verified", summary)
         self.assertIn("ModelDownloadPolicy.acceptArtifact", downloader)
         self.assertIn("ModelInstaller.installVerified", downloader)
         self.assertIn("download.lock", downloader)
@@ -974,8 +950,6 @@ class ReleaseConfigurationTest(unittest.TestCase):
         self.assertNotIn("translateSwitch.setChecked", goal_listener)
         self.assertIn("android settings", values["models_network_body"].lower())
         self.assertIn("then retry", values["models_network_body"].lower())
-        self.assertIn("cannot revoke", values["models_remove_network_body"].lower())
-        self.assertNotIn("parakeet", values["models_recommendation_installed"].lower())
         self.assertIn('.orNull?.toBooleanStrictOrNull() ?: false', gradle)
         setup = (ROOT / "app/src/main/java/dev/notune/transcribe/HomeSetup.java").read_text()
         self.assertIn("homeSetup.render(", main)
@@ -1090,7 +1064,6 @@ class ReleaseConfigurationTest(unittest.TestCase):
         copy = {item.attrib["name"]: "".join(item.itertext())
                 for item in base_strings.findall("string")}
         self.assertEqual("Installed models", copy["models_active_section"])
-        self.assertEqual("Manual options", copy["models_manual_section"])
         tree = ET.parse(ROOT / "app/src/main/res/layout/activity_models.xml")
         android = "{http://schemas.android.com/apk/res/android}"
         by_id = {view.attrib.get(android + "id"): view for view in tree.iter()}
@@ -1098,7 +1071,6 @@ class ReleaseConfigurationTest(unittest.TestCase):
                          "card_download_catalog", "card_transfer"):
             self.assertIn("@+id/" + required, by_id)
         self.assertIn("showPage", source)
-        self.assertNotIn("models_cancel_and_leave", source)
         self.assertEqual("gone", by_id["@+id/txt_model_status"].attrib[android + "visibility"])
         self.assertEqual("gone", by_id["@+id/btn_model_retry"].attrib[android + "visibility"])
         self.assertIn("private void showModelStatus", source)

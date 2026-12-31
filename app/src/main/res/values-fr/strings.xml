@@ -1,66 +1,44 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="welcome_title">Saisie vocale &amp; sous-titres</string>
-    <string name="welcome_subtitle">Entièrement hors ligne, privé et rapide.</string>
 
     <string name="section_ime">Clavier vocal</string>
-    <string name="desc_ime">Vous préférez un clavier dédié ? Activez le clavier Offline Speech to Text, puis passez-y depuis le sélecteur de clavier quand vous voulez la saisie vocale comme clavier à part entière.</string>
     <string name="btn_ime_settings">Ouvrir les paramètres du clavier</string>
 
     <string name="section_subs">Sous-titres en direct</string>
-    <string name="desc_subs">Affichez des sous-titres pour tout audio lu sur votre appareil. Après le démarrage, choisissez \'Partager tout l\'écran\' pour de meilleurs résultats.</string>
-    <string name="btn_subs_start">Démarrer les sous-titres en direct</string>
     <string name="btn_subs_advanced">Options de la demande de capture d\'écran</string>
     <string name="subs_advanced_title">Ignorer la boîte de dialogue de capture d\'écran</string>
     <string name="subs_advanced_body">Android affiche normalement une boîte de dialogue « Démarrer l\'enregistrement ou la diffusion ? » à chaque démarrage des sous-titres. Les utilisateurs avancés peuvent l\'approuver une fois pour toutes via adb ; ensuite les sous-titres démarrent instantanément :\n\n1. Activez les options pour développeurs et le débogage USB, puis connectez votre appareil à un ordinateur avec adb.\n\n2. Exécutez :\n\n%1$s\n\nC\'est tout : le réglage survit aux redémarrages, et le débogage USB peut ensuite être désactivé. L\'application ne change pas : Android accorde simplement la boîte de dialogue automatiquement.\n\nPour annuler :\n\n%2$s\n\nRemarque : ceci repose sur un comportement non documenté d\'Android (l\'app-op PROJECT_MEDIA). Sur certains appareils (p. ex. certaines versions Xiaomi/Samsung), cela peut ne pas fonctionner ou être réinitialisé par le système ; la boîte de dialogue normale reste toujours le repli.</string>
     <string name="subs_advanced_copy">Copier la commande</string>
     <string name="subs_advanced_copied">Commande copiée</string>
 
-    <string name="status_label">État :</string>
     <string name="status_checking">Vérification des données…</string>
-    <string name="status_ready">Prêt</string>
-    <string name="status_error">Erreur</string>
 
-    <string name="section_settings">Paramètres</string>
     <string name="setting_auto_record">Démarrage automatique de l\'enregistrement</string>
-    <string name="setting_auto_record_desc">Commencer automatiquement l\'enregistrement à l\'ouverture du clavier</string>
 
     <string name="setting_select_transcription">Sélectionner la transcription</string>
-    <string name="setting_select_transcription_desc">Surligner le texte transcrit pour pouvoir le supprimer d\'un seul retour arrière</string>
 
     <string name="setting_pause_audio">Mettre l\'audio en pause</string>
-    <string name="setting_pause_audio_desc">Mettre l\'audio en pause pendant l\'enregistrement</string>
 
     <string name="setting_record_background">Enregistrer en arrière-plan</string>
-    <string name="setting_record_background_desc">Continuer l\'enregistrement quand le clavier vocal est masqué ; le texte est inséré à votre retour</string>
 
     <string name="setting_auto_stop">Arrêt automatique après un silence</string>
-    <string name="setting_auto_stop_desc">Arrêter et transcrire après une pause dans le clavier vocal ou la fenêtre de saisie</string>
     <string name="setting_exact_words">Garder les hésitations</string>
     <string name="setting_exact_words_desc">Les « euh », les répétitions et les faux départs restent dans le texte si le modèle les écrit.</string>
 
     <string name="setting_subtitle_lines">Longueur des sous-titres</string>
-    <string name="setting_subtitle_lines_desc">Nombre de lignes affichées par les sous-titres en direct ; le texte plus ancien défile</string>
     <string name="subtitle_lines_2">2 lignes</string>
     <string name="subtitle_lines_4">4 lignes</string>
     <string name="subtitle_lines_all">Toutes</string>
 
     <string name="models_title">Modèles vocaux</string>
-    <string name="models_section">Modèle vocal</string>
     <string name="models_active_section">Modèles installés</string>
-    <string name="models_manual_section">Options manuelles</string>
 
 
-    <string name="model_desc_sensevoice">Anglais, chinois, cantonais, japonais, coréen ; rapide</string>
-    <string name="model_desc_whisper_small">99 langues, compact ; traduit vers l\'anglais</string>
-    <string name="model_desc_nemotron">40 langues dont chinois, japonais, coréen, arabe, hindi ; avec ponctuation</string>
 
-    <string name="model_desc_whisper_turbo">%1$s · Pour dicter plus vite, essayez Base</string>
     <string name="model_desc_browse">Parcourir tous les modèles transcribe.cpp</string>
 
     <string name="models_loading">Chargement du modèle…</string>
     <string name="models_import">Importer un fichier de modèle (.gguf)</string>
-    <string name="models_importing">Importation de %1$s…</string>
     <string name="models_import_done">%1$s importé</string>
     <string name="models_import_failed">Échec de l\'importation : le fichier n\'a pas pu être copié.</string>
     <string name="models_import_no_space">Espace de stockage insuffisant pour importer ce modèle.</string>
@@ -72,7 +50,6 @@
     <string name="models_delete">Supprimer le modèle</string>
     <string name="models_delete_confirm">Supprimer %1$s du stockage de l\'application ?</string>
     <string name="models_language_section">Langue</string>
-    <string name="models_language_desc">Choisissez « Automatique » si le modèle détecte la langue. Pour Canary, choisissez la langue parlée.</string>
     <string name="models_language_auto">Automatique</string>
     <string name="models_language_saved">Langue enregistrée</string>
     <string name="spoken_languages_title">Langues que je parle</string>
@@ -94,14 +71,10 @@
     <string name="spoken_languages_download_failed">Échec du téléchargement. %1$s</string>
     <string name="model_download_unpack_failed">Les fichiers téléchargés n’ont pas passé la vérification.</string>
     <string name="models_translate">Traduire en anglais</string>
-    <string name="models_translate_desc">Les modèles compatibles traduisent les langues prises en charge vers l’anglais, y compris dans les sous-titres en direct. Granite 4.1 2B peut traduire. Granite Speech 5 transcrit uniquement.</string>
-    <string name="btn_models">Gérer les modèles vocaux</string>
     <string name="models_threads_section">Threads CPU</string>
     <string name="models_threads_desc">« Automatique » est recommandé. Essayez une autre valeur seulement si la transcription est lente.</string>
     <string name="models_threads_auto">Automatique</string>
 
-    <string name="section_benchmark">Test de performance</string>
-    <string name="desc_benchmark">Mesure la vitesse de transcription du modèle actif sur cet appareil à l\'aide d\'un enregistrement de test en anglais intégré (11 s).</string>
     <string name="btn_benchmark">Lancer le test</string>
     <string name="bench_running">Test en cours…</string>
     <string name="bench_result">%1$s s d\'audio en %2$s s : %3$s× temps réel</string>
@@ -112,7 +85,6 @@
     <string name="theme_light">Clair</string>
     <string name="theme_dark">Sombre</string>
 
-    <string name="section_voice">Saisie vocale</string>
     <string name="voice_status_ready">Saisie vocale prête</string>
     <string name="voice_status_almost">Choisissez OSTT à l’ouverture de la saisie vocale</string>
     <string name="btn_voice_try">Essayer la saisie vocale</string>
@@ -168,7 +140,6 @@
     <string name="ime_dictation_text">L\'enregistrement continue écran éteint. Arrêtez pour insérer le texte.</string>
     <string name="ime_dictation_stop">Arrêter</string>
     <string name="setting_recognize_panel_position">Position du panneau vocal</string>
-    <string name="setting_recognize_panel_position_desc">En bas, le panneau est plus grand. Sur un côté, il recouvre moins l\'application en cours et il est plus facile à atteindre d\'une seule main.</string>
     <string-array name="recognize_panel_positions">
         <item>En bas</item>
         <item>Côté droit</item>

@@ -1,66 +1,44 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="welcome_title">Spracheingabe &amp; Untertitel</string>
-    <string name="welcome_subtitle">Vollständig offline, privat und schnell.</string>
 
     <string name="section_ime">Sprachtastatur</string>
-    <string name="desc_ime">Lieber eine eigene Tastatur? Aktiviere die Offline-Voice-Input-Tastatur und wechsle über den Tastaturumschalter zu ihr, wenn du Spracheingabe als eigene Tastatur nutzen möchtest.</string>
     <string name="btn_ime_settings">Tastatureinstellungen öffnen</string>
 
     <string name="section_subs">Live-Untertitel</string>
-    <string name="desc_subs">Untertitel für jede Audiowiedergabe auf deinem Gerät anzeigen. Wähle nach dem Start \'Gesamten Bildschirm teilen\' für beste Ergebnisse.</string>
-    <string name="btn_subs_start">Live-Untertitel starten</string>
     <string name="btn_subs_advanced">Optionen für den Bildschirmaufnahme-Dialog</string>
     <string name="subs_advanced_title">Bildschirmaufnahme-Dialog überspringen</string>
     <string name="subs_advanced_body">Android zeigt normalerweise bei jedem Start der Untertitel einen „Aufnahme oder Übertragung starten?“-Dialog. Fortgeschrittene Nutzer können ihn einmalig per adb vorab genehmigen, danach starten die Untertitel sofort:\n\n1. Aktiviere die Entwickleroptionen und USB-Debugging und verbinde dein Gerät mit einem Computer mit adb.\n\n2. Führe aus:\n\n%1$s\n\nDas war\'s: Die Einstellung übersteht Neustarts, und USB-Debugging kann danach wieder deaktiviert werden. Die App selbst ändert sich nicht: Android genehmigt den Dialog nur automatisch.\n\nRückgängig machen:\n\n%2$s\n\nHinweis: Dies beruht auf undokumentiertem Android-Verhalten (dem PROJECT_MEDIA-App-Op). Auf manchen Geräten (z. B. bestimmten Xiaomi-/Samsung-Versionen) funktioniert es evtl. nicht oder wird vom System zurückgesetzt; der normale Dialog bleibt immer der Fallback.</string>
     <string name="subs_advanced_copy">Befehl kopieren</string>
     <string name="subs_advanced_copied">Befehl kopiert</string>
 
-    <string name="status_label">Status:</string>
     <string name="status_checking">Prüfe Modelldaten...</string>
-    <string name="status_ready">Bereit</string>
-    <string name="status_error">Fehler</string>
 
-    <string name="section_settings">Einstellungen</string>
     <string name="setting_auto_record">Aufnahme automatisch starten</string>
-    <string name="setting_auto_record_desc">Aufnahme automatisch beginnen, wenn die Tastatur geöffnet wird</string>
 
     <string name="setting_select_transcription">Transkription markieren</string>
-    <string name="setting_select_transcription_desc">Transkribierten Text markieren, damit er mit einem einzigen Löschen entfernt werden kann</string>
 
     <string name="setting_pause_audio">Audio pausieren</string>
-    <string name="setting_pause_audio_desc">Audio während der Aufnahme pausieren</string>
 
     <string name="setting_record_background">Im Hintergrund aufnehmen</string>
-    <string name="setting_record_background_desc">Aufnahme fortsetzen, wenn die Sprach-Tastatur ausgeblendet ist; der Text wird bei Rückkehr eingefügt</string>
 
     <string name="setting_auto_stop">Auto-Stopp bei Stille</string>
-    <string name="setting_auto_stop_desc">Nach einer Pause die Spracheingabe der Tastatur oder des Popups beenden und transkribieren</string>
     <string name="setting_exact_words">Füllwörter behalten</string>
     <string name="setting_exact_words_desc">„Äh“, Wiederholungen und abgebrochene Sätze bleiben im Text, wenn das Modell sie schreibt.</string>
 
     <string name="setting_subtitle_lines">Untertitellänge</string>
-    <string name="setting_subtitle_lines_desc">Wie viele Zeilen die Live-Untertitel anzeigen; älterer Text scrollt weg</string>
     <string name="subtitle_lines_2">2 Zeilen</string>
     <string name="subtitle_lines_4">4 Zeilen</string>
     <string name="subtitle_lines_all">Alle</string>
 
     <string name="models_title">Sprachmodelle</string>
-    <string name="models_section">Sprachmodell</string>
     <string name="models_active_section">Installierte Modelle</string>
-    <string name="models_manual_section">Manuelle Optionen</string>
 
 
-    <string name="model_desc_sensevoice">Englisch, Chinesisch, Kantonesisch, Japanisch, Koreanisch; schnell</string>
-    <string name="model_desc_whisper_small">99 Sprachen, kompakt; übersetzt ins Englische</string>
-    <string name="model_desc_nemotron">40 Sprachen inkl. Chinesisch, Japanisch, Koreanisch, Arabisch, Hindi; mit Interpunktion</string>
 
-    <string name="model_desc_whisper_turbo">%1$s · Für schnelleres Diktieren Base ausprobieren</string>
     <string name="model_desc_browse">Alle transcribe.cpp-Modelle durchstöbern</string>
 
     <string name="models_loading">Modell wird geladen…</string>
     <string name="models_import">Modelldatei importieren (.gguf)</string>
-    <string name="models_importing">Importiere %1$s…</string>
     <string name="models_import_done">%1$s importiert</string>
     <string name="models_import_failed">Import fehlgeschlagen: Die Datei konnte nicht kopiert werden.</string>
     <string name="models_import_no_space">Nicht genug freier Speicher, um dieses Modell zu importieren.</string>
@@ -72,7 +50,6 @@
     <string name="models_delete">Modell löschen</string>
     <string name="models_delete_confirm">%1$s aus dem Speicher der App löschen?</string>
     <string name="models_language_section">Sprache</string>
-    <string name="models_language_desc">Wähle „Automatisch“ für Modelle mit automatischer Spracherkennung. Wähle bei Canary deine gesprochene Sprache.</string>
     <string name="models_language_auto">Automatisch</string>
     <string name="models_language_saved">Sprache gespeichert</string>
     <string name="spoken_languages_title">Meine Sprachen</string>
@@ -94,14 +71,10 @@
     <string name="spoken_languages_download_failed">Download fehlgeschlagen. %1$s</string>
     <string name="model_download_unpack_failed">Die heruntergeladenen Dateien haben die Prüfung nicht bestanden.</string>
     <string name="models_translate">In Englisch übersetzen</string>
-    <string name="models_translate_desc">Kompatible Modelle übersetzen unterstützte Sprachen ins Englische, auch bei Live-Untertiteln. Granite 4.1 2B kann übersetzen. Granite Speech 5 transkribiert nur.</string>
-    <string name="btn_models">Sprachmodelle verwalten</string>
     <string name="models_threads_section">CPU-Threads</string>
     <string name="models_threads_desc">„Automatisch“ wird empfohlen. Probiere nur bei langsamer Transkription einen anderen Wert.</string>
     <string name="models_threads_auto">Automatisch</string>
 
-    <string name="section_benchmark">Benchmark</string>
-    <string name="desc_benchmark">Misst, wie schnell das aktive Modell auf diesem Gerät transkribiert, anhand einer integrierten englischen Testaufnahme (11 s).</string>
     <string name="btn_benchmark">Benchmark starten</string>
     <string name="bench_running">Benchmark läuft…</string>
     <string name="bench_result">%1$s s Audio in %2$s s: %3$s× Echtzeit</string>
@@ -112,7 +85,6 @@
     <string name="theme_light">Hell</string>
     <string name="theme_dark">Dunkel</string>
 
-    <string name="section_voice">Spracheingabe</string>
     <string name="voice_status_ready">Bereit für Spracheingabe</string>
     <string name="voice_status_almost">Wähle beim Öffnen der Spracheingabe OSTT aus</string>
     <string name="btn_voice_try">Spracheingabe testen</string>
@@ -168,7 +140,6 @@
     <string name="ime_dictation_text">Die Aufnahme läuft auch bei ausgeschaltetem Bildschirm weiter. Zum Einfügen des Textes stoppen.</string>
     <string name="ime_dictation_stop">Stopp</string>
     <string name="setting_recognize_panel_position">Position des Spracheingabe-Panels</string>
-    <string name="setting_recognize_panel_position_desc">Unten ist das Panel größer. Seitlich verdeckt es weniger von der aktuellen App und ist einhändig leichter erreichbar.</string>
     <string-array name="recognize_panel_positions">
         <item>Unten</item>
         <item>Rechte Seite</item>

@@ -2,8 +2,6 @@
 <resources>
     <string name="models_preferences">Model preferences</string>
     <string name="models_back">Back</string>
-    <string name="models_import_short">Import model</string>
-    <string name="models_language_choice">Language · %1$s</string>
     <string name="models_details">Details</string>
     <string name="models_details_title">Model details</string>
     <string name="models_details_body">%1$s\nFile: %2$s\nSize: %3$s\nLanguages: %4$d\nEngine: %5$s\nLicense: %6$s\nSource: %7$s</string>
@@ -16,7 +14,6 @@
     <string name="models_download_notification_channel">Model downloads</string>
     <string name="models_download_background_start_failed">Unable to start a background download. Tap Download to retry.</string>
     <string name="models_stay">Stay</string>
-    <string name="models_cancel_and_leave">Cancel and leave</string>
     <string name="models_import_leave_body">An import is in progress. Stay here until it finishes.</string>
     <string name="models_checking_installing">Checking and installing…</string>
     <string name="models_delete_failed">Could not delete model</string>

@@ -1,11 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="home_voice_title">Configurar entrada de voz</string>
     <string name="home_tab">Início</string>
     <string name="dictionary_tab">Dicionário</string>
     <string name="home_settings_title">Ajustes</string>
-    <string name="home_model_short">Modelo de voz</string>
-    <string name="home_model_language">Modelo e idioma</string>
     <string name="home_recording_title">Gravação e pausas</string>
     <string name="home_subtitles_short">Legendas ao vivo</string>
     <string name="home_privacy_title">Diagnóstico</string>
@@ -14,10 +11,6 @@
     <string name="home_diagnostics_info">O que fica registrado?</string>
     <string name="home_predecode_info">Sobre o processamento antecipado</string>
     <string name="home_back">Voltar</string>
-    <string name="home_on_device_model">%1$s · No dispositivo</string>
-    <string name="home_choose_model">Escolha um modelo para começar</string>
-    <string name="home_model_get">Instalar modelo de voz</string>
-    <string name="home_model_change">Mudar modelo de voz</string>
     <string name="home_model_loading">Preparando o modelo de voz…</string>
     <string name="home_model_attention">Verifique o modelo de voz</string>
     <string name="home_microphone_allowed">Acesso ao microfone permitido</string>

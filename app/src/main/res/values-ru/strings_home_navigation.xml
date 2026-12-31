@@ -1,11 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="home_voice_title">Настроить голосовой ввод</string>
     <string name="home_tab">Главная</string>
     <string name="dictionary_tab">Словарь</string>
     <string name="home_settings_title">Настройки</string>
-    <string name="home_model_short">Модель речи</string>
-    <string name="home_model_language">Модель и язык</string>
     <string name="home_recording_title">Запись и паузы</string>
     <string name="home_subtitles_short">Субтитры в реальном времени</string>
     <string name="home_privacy_title">Диагностика</string>
@@ -14,10 +11,6 @@
     <string name="home_diagnostics_info">Что попадает в журнал?</string>
     <string name="home_predecode_info">О ранней обработке</string>
     <string name="home_back">Назад</string>
-    <string name="home_on_device_model">%1$s · На устройстве</string>
-    <string name="home_choose_model">Выберите модель для начала работы</string>
-    <string name="home_model_get">Установить модель речи</string>
-    <string name="home_model_change">Сменить модель речи</string>
     <string name="home_model_loading">Подготовка модели речи…</string>
     <string name="home_model_attention">Проверьте модель речи</string>
     <string name="home_microphone_allowed">Доступ к микрофону разрешён</string>

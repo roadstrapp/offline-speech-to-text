@@ -1,11 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="home_voice_title">Configurer la saisie vocale</string>
     <string name="home_tab">Accueil</string>
     <string name="dictionary_tab">Dictionnaire</string>
     <string name="home_settings_title">Réglages</string>
-    <string name="home_model_short">Modèle vocal</string>
-    <string name="home_model_language">Modèle et langue</string>
     <string name="home_recording_title">Enregistrement et pauses</string>
     <string name="home_subtitles_short">Sous-titres en direct</string>
     <string name="home_privacy_title">Diagnostic</string>
@@ -14,10 +11,6 @@
     <string name="home_diagnostics_info">Que contiennent les journaux ?</string>
     <string name="home_predecode_info">À propos du traitement anticipé</string>
     <string name="home_back">Retour</string>
-    <string name="home_on_device_model">%1$s · Sur l’appareil</string>
-    <string name="home_choose_model">Choisissez un modèle pour commencer</string>
-    <string name="home_model_get">Installer un modèle vocal</string>
-    <string name="home_model_change">Changer de modèle vocal</string>
     <string name="home_model_loading">Préparation du modèle vocal…</string>
     <string name="home_model_attention">Vérifiez le modèle vocal</string>
     <string name="home_microphone_allowed">Accès au micro autorisé</string>
