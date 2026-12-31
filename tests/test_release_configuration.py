@@ -986,7 +986,7 @@ class ReleaseConfigurationTest(unittest.TestCase):
         auto_record = ime[ime.index("private void tryStartAutomaticRecording()"):
                           ime.index("@Override\n    public void onFinishInput()")]
         pending_branch = auto_record[auto_record.index("if (hasPendingTranscriptRecovery())"):
-                                     auto_record.index("if (isPauseAudioEnabled())")]
+                                     auto_record.index("automaticStartInFlight = true;")]
         self.assertNotIn("openTranscriptRecovery()", pending_branch)
         self.assertIn("updateUiState()", pending_branch)
 
