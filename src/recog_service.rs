@@ -36,7 +36,7 @@ use crate::background_transcription::{BackgroundTranscriber, Completion};
 use crate::caller_audio_input::{self, EndReason, InputEnd, Readiness, SourceState};
 use crate::engine;
 use crate::voice_session::{
-    claim_session_owner, release_session_owner, SendStream, OWNER_RECOGNITION_SERVICE,
+    claim_session_owner, notify_metrics, release_session_owner, SendStream, OWNER_RECOGNITION_SERVICE,
 };
 
 // --- Endpointing / VAD tuning -------------------------------------------------
@@ -266,20 +266,6 @@ fn call_caller_timing(env: &mut JNIEnv, obj: &JObject, job: &CallerJob, timing: 
         "onCallerAudioTiming",
         "(JJJJJJ)V",
         &values.map(JValue::Long),
-    );
-    let _ = env.exception_clear();
-}
-
-fn call_metrics(env: &mut JNIEnv, obj: &JObject, audio_ms: u64, compute_ms: u64) {
-    let _ = env.call_method(
-        obj,
-        "onTranscriptionMetrics",
-        "(JJI)V",
-        &[
-            JValue::Long(audio_ms as i64),
-            JValue::Long(compute_ms as i64),
-            JValue::Int(engine::active_thread_count()),
-        ],
     );
     let _ = env.exception_clear();
 }
@@ -1007,7 +993,7 @@ fn decode_caller_audio(job: Arc<CallerJob>) {
             call_error(&mut env, target, ERROR_SERVER);
         }
         CallerDecode::Text { text, audio_ms, trace } => {
-            call_metrics(&mut env, target, audio_ms, timing.decode_ms.unwrap_or(0));
+            notify_metrics(&mut env, target, audio_ms, timing.decode_ms.unwrap_or(0));
             if text.trim().is_empty() {
                 call_outcome(&mut env, target, 2, audio_ms);
                 call_error(&mut env, target, ERROR_NO_MATCH);
@@ -1696,7 +1682,7 @@ fn finalize(shared: Arc<Endpoint>, stream: Arc<Mutex<Option<SendStream>>>) {
             pipeline,
         }) if !shared.cancelled.load(Ordering::SeqCst) => {
             crate::background_transcription::notify_pipeline(&mut env, target, &pipeline);
-            call_metrics(&mut env, target, audio_ms, compute_ms);
+            notify_metrics(&mut env, target, audio_ms, compute_ms);
             match text {
                 _ if shared.cancelled.load(Ordering::SeqCst) => {}
                 Ok(text) if !text.trim().is_empty() => {

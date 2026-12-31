@@ -132,7 +132,7 @@ fn notify_text(env: &mut JNIEnv, obj: &JObject, text: &str) {
     }
 }
 
-fn notify_metrics(env: &mut JNIEnv, obj: &JObject, audio_ms: u64, compute_ms: u64) {
+pub(crate) fn notify_metrics(env: &mut JNIEnv, obj: &JObject, audio_ms: u64, compute_ms: u64) {
     let _ = env.call_method(
         obj,
         "onTranscriptionMetrics",
@@ -143,6 +143,7 @@ fn notify_metrics(env: &mut JNIEnv, obj: &JObject, audio_ms: u64, compute_ms: u6
             JValue::Int(engine::active_thread_count()),
         ],
     );
+    let _ = env.exception_clear();
 }
 
 pub fn init_session(env: JNIEnv, target: JObject, owner: u8) -> VoiceSessionState {
