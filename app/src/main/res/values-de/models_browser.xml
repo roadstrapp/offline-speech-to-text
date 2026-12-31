@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="models_pack_setup_limit">Weniger Sprachen wählen</string>
+    <string name="models_pack_setup_review">Sprachen prüfen</string>
+    <string name="models_pack_setup_unavailable">Wähle %1$s ab, um TinyASR zu nutzen.</string>
     <string name="models_compare">Vergleichen</string>
     <string name="models_compare_both">Beide Versionen vergleichen</string>
     <string name="models_compare_versions">Versionen vergleichen</string>

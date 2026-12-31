@@ -110,8 +110,13 @@ final class ModelsUi {
     }
 
     void title(LinearLayout parent, String title, Runnable compare) {
+        title(parent, title, R.string.models_compare, R.id.models_compare, R.drawable.ostt_compare, true, compare);
+    }
+
+    void title(LinearLayout parent, String title, int actionLabel, int actionId, int actionIcon,
+               boolean enabled, Runnable onAction) {
         LinearLayout row = group(narrow ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
-        row.setPadding(0, dp(compare == null ? 8 : 16), 0, dp(12));
+        row.setPadding(0, dp(onAction != null && actionId == R.id.models_compare ? 16 : 8), 0, dp(12));
         TextView view = text(title, 33, TEXT, true);
         view.setLetterSpacing(-0.035f);
         view.setMinHeight(dp(48));
@@ -119,13 +124,15 @@ final class ModelsUi {
         ViewCompat.setAccessibilityHeading(view, true);
         if (narrow) row.addView(view, MATCH_PARENT, WRAP_CONTENT);
         else row.addView(view, new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
-        if (compare != null) {
-            TextView action = text(context.getString(R.string.models_compare), 16, ACCENT, true);
-            action.setId(R.id.models_compare);
+        if (onAction != null) {
+            int color = enabled ? ACCENT : MUTED;
+            TextView action = text(context.getString(actionLabel), 16, color, true);
+            action.setId(actionId);
             action.setGravity(Gravity.CENTER_VERTICAL);
             action.setMinHeight(dp(48));
-            startIcon(action, R.drawable.ostt_compare, 20, ACCENT);
-            clickable(action, compare);
+            startIcon(action, actionIcon, 20, color);
+            clickable(action, onAction);
+            action.setEnabled(enabled);
             row.addView(action, WRAP_CONTENT, WRAP_CONTENT);
         }
         parent.addView(row, MATCH_PARENT, WRAP_CONTENT);

@@ -23,6 +23,7 @@ import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.ScrollView;
 
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 
@@ -75,6 +76,7 @@ public class ModelsActivity extends AppCompatActivity {
     private static final int PAGE_IMPORT = 7;
     private static final int PAGE_IMPORTED = 8;
     private static final String STATE_ROUTES = "models.routes";
+    private static final String STATE_TINY_ASR_DRAFT = "models.tinyasr.draft";
     private static final String ARGUMENT = "argument";
     private static final String RIGHT_ID = "right";
     private static final String SCROLL_Y = "scrollY";
@@ -114,6 +116,9 @@ public class ModelsActivity extends AppCompatActivity {
     private final Map<String, List<ModelDescriptor>> families = new LinkedHashMap<>();
     private final List<String> installedNames = new ArrayList<>();
     private List<ModelDescriptor> installedPacks = new ArrayList<>();
+    private ArrayList<String> tinyAsrDraft;
+    private TinyAsrLanguageSetupDialog.Submitter tinyAsrSubmitter;
+    private AlertDialog tinyAsrPicker;
     private String activeFile = "";
     private boolean builtInAvailable;
     private boolean hasInstalledModels;
@@ -163,6 +168,7 @@ public class ModelsActivity extends AppCompatActivity {
         String modelId = getIntent().getStringExtra(EXTRA_MODEL_ID);
         if (savedInstanceState != null) {
             routes = savedInstanceState.getParcelableArrayList(STATE_ROUTES);
+            tinyAsrDraft = savedInstanceState.getStringArrayList(STATE_TINY_ASR_DRAFT);
             expanded = savedInstanceState.getBoolean(EXPANDED);
         } else {
             expanded = initial == PAGE_HOME || getIntent().hasExtra(EXTRA_DOWNLOAD);
@@ -229,6 +235,7 @@ public class ModelsActivity extends AppCompatActivity {
     protected void onSaveInstanceState(Bundle outState) {
         current().putInt(SCROLL_Y, scroll.getScrollY());
         outState.putParcelableArrayList(STATE_ROUTES, routes);
+        outState.putStringArrayList(STATE_TINY_ASR_DRAFT, tinyAsrDraft);
         outState.putBoolean(EXPANDED, expanded);
         super.onSaveInstanceState(outState);
     }
@@ -423,7 +430,12 @@ public class ModelsActivity extends AppCompatActivity {
         }
         String title = titleOf(current());
         setTitle(title);
-        ui.title(header, title, home ? this::compareDefault : null);
+        if (tinyAsrSubmitter != null && showingTinyAsr()) {
+            ui.title(header, title, R.string.spoken_languages_button, R.id.models_tinyasr_language_setup,
+                    R.drawable.ostt_globe, !busy, this::openTinyAsrLanguageSetup);
+        } else {
+            ui.title(header, title, home ? this::compareDefault : null);
+        }
         if (progress) {
             LinearLayout recovery = findViewById(R.id.models_recovery);
             recovery.removeAllViews();
@@ -568,6 +580,42 @@ public class ModelsActivity extends AppCompatActivity {
             row.setTag(pack.id);
             ui.divider(downloadCatalog);
         }
+    }
+
+    /** The service owner supplies this after registering its transfer observer. */
+    void setTinyAsrLanguageSetupSubmitter(TinyAsrLanguageSetupDialog.Submitter submitter) {
+        tinyAsrSubmitter = submitter;
+        if (showingTinyAsr()) renderPage();
+    }
+
+    /** Clear this draft only after the coordinator activates the exact submitted languages. */
+    void tinyAsrLanguageSetupCompleted(PackCoveragePlan plan) {
+        if (plan.languages.equals(tinyAsrDraft)) tinyAsrDraft = null;
+    }
+
+    private boolean showingTinyAsr() {
+        return page == PAGE_VERSIONS && ModelCatalog.TINY_ASR.equals(current().getString(ARGUMENT));
+    }
+
+    AlertDialog openTinyAsrLanguageSetup() {
+        if (tinyAsrSubmitter == null || !showingTinyAsr() || transferBusy()) return null;
+        if (tinyAsrPicker != null && tinyAsrPicker.isShowing()) return tinyAsrPicker;
+        List<ModelDescriptor> packs = families.get(ModelCatalog.TINY_ASR);
+        if (tinyAsrDraft == null) {
+            tinyAsrDraft = new ArrayList<>(SpokenLanguages.read(getFilesDir()));
+            String hint = SpokenLanguages.fixedHint(getFilesDir());
+            if (tinyAsrDraft.isEmpty() && !hint.isEmpty()) tinyAsrDraft.add(PackCoveragePlan.routeCode(hint));
+        }
+        tinyAsrPicker = TinyAsrLanguageSetupDialog.show(this, packs, tinyAsrDraft,
+                checked -> planTinyAsrLanguages(checked, packs), draft -> tinyAsrDraft = draft,
+                plan -> !transferBusy() && tinyAsrSubmitter != null && tinyAsrSubmitter.submit(plan));
+        return tinyAsrPicker;
+    }
+
+    private PackCoveragePlan planTinyAsrLanguages(List<String> checked, List<ModelDescriptor> packs) {
+        File root = getFilesDir();
+        boolean detector = SpokenLanguages.verifiedPackDetector(root, checked) != null;
+        return PackCoveragePlan.plan(checked, activeKnownModel(), ModelGuidance.installedPacks(root), packs, detector);
     }
 
     private void showModelDetails(ModelDescriptor model) {

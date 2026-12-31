@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 
@@ -97,6 +98,15 @@ final class SpokenLanguages {
         return activeModel != null && ModelGuidance.isLanguagePack(activeModel)
                 ? ModelCatalog.tinyLanguageId()
                 : ModelCatalog.languageId();
+    }
+
+    /** A verified detector for the checked TinyASR languages, in native load preference order. */
+    static ModelDescriptor verifiedPackDetector(File filesDir, List<String> checkedLanguages) {
+        ModelDescriptor compact = ModelCatalog.tinyLanguageId();
+        if (isVerifiedDetector(filesDir, compact)) return compact;
+        ModelDescriptor general = ModelCatalog.languageId();
+        return Collections.disjoint(checkedLanguages, NOT_DETECTED) && isVerifiedDetector(filesDir, general)
+                ? general : null;
     }
 
     private static boolean isVerifiedDetector(File filesDir, ModelDescriptor detector) {

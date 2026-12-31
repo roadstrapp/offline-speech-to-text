@@ -72,6 +72,17 @@ public final class SpokenLanguagesTest {
         aux.getParentFile().mkdirs();
         Files.move(staged.toPath(), aux.toPath());
         assert !SpokenLanguages.detectorInstalled(dir, null) : "size-only file must not be trusted";
+        assert SpokenLanguages.verifiedPackDetector(dir, Arrays.asList("en", "de")) == null;
+        VerifiedModelProvenance.markVerified(dir, aux, detector);
+        assert SpokenLanguages.verifiedPackDetector(dir, Arrays.asList("en", "de")) == detector;
+        assert SpokenLanguages.verifiedPackDetector(dir, Arrays.asList("en", "or")) == null;
+        File tinyAux = new File(aux.getParentFile(), tinyDetector.fileName);
+        try (java.io.RandomAccessFile bytes = new java.io.RandomAccessFile(tinyAux, "rw")) {
+            bytes.setLength(tinyDetector.byteSize);
+        }
+        VerifiedModelProvenance.markVerified(dir, tinyAux, tinyDetector);
+        assert SpokenLanguages.verifiedPackDetector(dir, Arrays.asList("en", "de")) == tinyDetector;
+        assert SpokenLanguages.verifiedPackDetector(dir, Arrays.asList("en", "or")) == tinyDetector;
         assert !new File(dir, "active_model").exists();
         byte[] payload = "synthetic auxiliary model".getBytes(java.nio.charset.StandardCharsets.UTF_8);
         StringBuilder hash = new StringBuilder();

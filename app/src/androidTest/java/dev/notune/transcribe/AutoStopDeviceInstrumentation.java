@@ -43,6 +43,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
     private String qualificationModel;
     private boolean qualificationBilingual;
     private boolean installedModelsUi;
+    private boolean tinyAsrLanguageSetupUi;
     private boolean qualifyPrepared;
     private boolean donationUi;
     private boolean redesignUi;
@@ -98,6 +99,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         seedUiUpgrade = arguments != null && "true".equals(arguments.getString("seed_ui_upgrade"));
         bluetoothMic = arguments != null && "true".equals(arguments.getString("bluetooth_mic"));
         installedModelsUi = arguments != null && "true".equals(arguments.getString("installed_models_ui"));
+        tinyAsrLanguageSetupUi = arguments != null && "true".equals(arguments.getString("tinyasr_language_setup_ui"));
         qualificationBilingual = arguments != null && "true".equals(arguments.getString("qualify_bilingual"));
         qualificationModel = arguments == null ? null : arguments.getString("qualify_model");
         fileApi = arguments != null && "true".equals(arguments.getString("file_api"));
@@ -135,6 +137,12 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
     @Override
     public void onStart() {
         if (releaseRecovery != null) { ReleaseRecoveryDeviceCheck.run(this, releaseRecovery); return; }
+        if (tinyAsrLanguageSetupUi) {
+            Bundle result = new Bundle(); int code = Activity.RESULT_OK;
+            try { TinyAsrLanguageSetupDeviceTest.run(this); result.putBoolean("tinyasr_language_setup_ui", true); }
+            catch (Throwable error) { code = Activity.RESULT_CANCELED; result.putString("failure", error.toString()); }
+            finish(code, result); return;
+        }
         if (cleanupPreview) { CleanupPreviewDeviceTest.run(this); return; }
         if (soundAlikeProbe) { SoundAlikeDeviceTest.runProbe(this); return; }
         if (preferredTermsTiming) { SoundAlikeDeviceTest.runTiming(this); return; }

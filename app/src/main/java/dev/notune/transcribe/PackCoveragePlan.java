@@ -138,7 +138,7 @@ final class PackCoveragePlan {
         return coverage;
     }
 
-    private static String routeCode(String code) {
+    static String routeCode(String code) {
         if (code == null) return "";
         String primary = code.trim().split("[-_]", 2)[0].toLowerCase(Locale.ROOT);
         if (!primary.matches("[a-z]{2,3}")) return "";

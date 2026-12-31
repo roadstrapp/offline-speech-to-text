@@ -9,6 +9,9 @@
     <string name="models_families_intro">Choose a family to see its versions, download sizes and supported features.</string>
     <string name="models_browse_by_family">Browse by family</string>
     <string name="models_versions">Versions</string>
+    <string name="models_pack_setup_limit">Choose fewer languages</string>
+    <string name="models_pack_setup_review">Review languages</string>
+    <string name="models_pack_setup_unavailable">Uncheck %1$s to use TinyASR.</string>
     <string name="models_version_changes">What changes?</string>
     <string name="models_granite_intro">Both models detect your language automatically and apply personal corrections.</string>
     <string name="models_granite_5_difference">Speech 5 checks saved phrases against audio in Auto or English. It supports Italian.</string>
