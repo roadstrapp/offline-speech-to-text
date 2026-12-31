@@ -145,12 +145,7 @@ public class TranscribeFileActivity extends AppCompatActivity {
         // Stops the decoder thread at the next block and the native side
         // before its next model run.
         cancelled = true;
-        FileTranscription running = job;
-        job = null;
-        if (running != null) running.cancel();
-        JobListener listener = jobListener;
-        jobListener = null;
-        if (listener != null) closeQuietly(listener.takeOutput());
+        endJob();
     }
 
     @SuppressWarnings("deprecation")
@@ -373,16 +368,20 @@ public class TranscribeFileActivity extends AppCompatActivity {
         return String.format(java.util.Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60);
     }
 
-    /** UI thread. Ends this screen's job; recovered partial text stays available. */
-    private void fail(FileTranscriptionContract.Failure failure, String message) {
-        if (cancelled) return;
-        failed = true;
+    private void endJob() {
         FileTranscription running = job;
         job = null;
         if (running != null) running.cancel();
         JobListener listener = jobListener;
         jobListener = null;
         if (listener != null) closeQuietly(listener.takeOutput());
+    }
+
+    /** UI thread. Ends this screen's job; recovered partial text stays available. */
+    private void fail(FileTranscriptionContract.Failure failure, String message) {
+        if (cancelled) return;
+        failed = true;
+        endJob();
         if (returnsResult()) setResult(FileTranscriptionContract.activityResult(failure));
         statusText.setText(message);
         progressBar.setVisibility(View.GONE);
