@@ -18,15 +18,26 @@ import java.security.MessageDigest;
 import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 /** Executable downloader/installer trust-boundary regression tests. */
 public final class ModelDownloadBoundaryTest {
     private static final byte[] APPROVED = "approved model bytes".getBytes(StandardCharsets.UTF_8);
 
     public static void main(String[] args) throws Exception {
+        if (args.length == 3 && "recover-batch".equals(args[0])) {
+            BatchFixture fixture = new BatchFixture(new File(args[1]).toPath());
+            ScriptedConnections none = new ScriptedConnections();
+            TinyAsrBatch.Snapshot request = fixture.coordinator(none).recover();
+            assertEquals(UUID.fromString(args[2]), request.token, "the process recovers the exact request");
+            assertEquals(TinyAsrBatch.State.PENDING, request.state, "the interrupted request is retryable");
+            assertEquals(0, none.openCount, "a new process never restarts the network by itself");
+            return;
+        }
         if (args.length == 1) {
             Path files = new File(args[0]).toPath();
             ModelDescriptor pack = pack("crash", "cs", "sk");
@@ -64,9 +75,199 @@ public final class ModelDownloadBoundaryTest {
         batchStagesPacksAndDetectorWithoutPublishing();
         batchCancellationAndIntegrityFailureStayIsolated();
         batchRetryResumesItsOwnPrefix();
+        durableBatchReopensOnlyOnExplicitRetry();
+        durableBatchCancellationReusesOnlyVerifiedCompleteParts();
+        durableBatchRejectsLaterSelectionAndCatalogChanges();
+        durableBatchVerifiesCachedInputsOffline();
+        durableBatchStopsWhenItsDetectorFails();
         aPackResumedAfterProcessDeathSavesItsLanguage();
         packsDownloadedInTurnKeepEachOthersLanguages();
         aFailedDetectorLeavesTheSavedLanguagesAlone();
+    }
+
+    private static void durableBatchReopensOnlyOnExplicitRetry() throws Exception {
+        BatchFixture fixture = new BatchFixture();
+        ScriptedConnections initial = new ScriptedConnections().add(200, APPROVED, headers())
+                .add(503, new byte[0], headers());
+        TinyAsrBatch first = fixture.coordinator(initial);
+        TinyAsrBatch.Snapshot request = first.begin(fixture.plan(), fixture.detector, 1);
+        assertEquals(java.util.Arrays.asList("en", "de"), request.languages, "the checked order persists");
+        assertEquals(2L * APPROVED.length, request.downloadBytes, "estimate excludes cached detector");
+        assertEquals(0, initial.openCount, "recording an explicit request never starts it alone");
+        fixture.assertRunFails(first, request.token, "503");
+        assertEquals(TinyAsrBatch.State.PENDING, first.recover().state, "a failed batch retains its retry state");
+        Process reopened = new ProcessBuilder(new File(System.getProperty("java.home"), "bin/java").getPath(),
+                "-cp", System.getProperty("java.class.path"), ModelDownloadBoundaryTest.class.getName(),
+                "recover-batch", fixture.files.toString(), request.token.toString()).inheritIO().start();
+        try {
+            assertTrue(reopened.waitFor(10, java.util.concurrent.TimeUnit.SECONDS), "the new process reads the journal");
+            assertEquals(0, reopened.exitValue(), "the new process passively restores the request");
+        } finally {
+            if (reopened.isAlive()) reopened.destroyForcibly();
+        }
+
+        ScriptedConnections subsequent = new ScriptedConnections().add(200, APPROVED, headers());
+        TinyAsrBatch restarted = fixture.coordinator(subsequent);
+        assertEquals(request.token, restarted.recover().token, "a new coordinator reads the exact durable token");
+        assertEquals(0, subsequent.openCount, "recovery is passive");
+        TinyAsrBatch.Prepared ready = fixture.run(restarted, request.token);
+        assertEquals(TinyAsrBatch.State.READY, ready.snapshot.state, "every prepared input verified");
+        assertEquals(3, ready.assets.size(), "two packs and the exact cached detector are prepared");
+        assertTrue(ready.assets.get(0).installed, "the verified detector stays in its existing destination");
+        assertFalse(ready.assets.get(1).installed, "the first pack remains hidden");
+        assertFalse(ready.assets.get(2).installed, "the second pack remains hidden");
+        assertEquals(1, subsequent.openCount, "only the missing second pack uses network on Retry");
+        fixture.assertPriorSelection();
+    }
+
+    private static void durableBatchCancellationReusesOnlyVerifiedCompleteParts() throws Exception {
+        BatchFixture fixture = new BatchFixture();
+        ScriptedConnections initial = new ScriptedConnections();
+        TinyAsrBatch owner = fixture.coordinator(initial);
+        TinyAsrBatch.Snapshot first = owner.begin(fixture.plan(), fixture.detector, 1);
+        initial.add(200, APPROVED, headers()).add(200, APPROVED, headers(), () -> {
+            try {
+                assertTrue(owner.cancel(first.token), "the current request can be revoked while staging");
+            } catch (IOException error) {
+                throw new AssertionError(error);
+            }
+        });
+        fixture.assertRunFails(owner, first.token, "cancelled");
+        ScriptedConnections retry = new ScriptedConnections().add(200, APPROVED, headers());
+        TinyAsrBatch restarted = fixture.coordinator(retry);
+        assertEquals(TinyAsrBatch.State.CANCELLED, restarted.recover().state, "cancellation survives restart");
+        fixture.assertRunFails(restarted, first.token, "cancelled");
+        assertEquals(0, retry.openCount, "revoked token cannot reopen network");
+
+        TinyAsrBatch.Snapshot second = restarted.begin(fixture.plan(), fixture.detector, 1);
+        assertFalse(first.token.equals(second.token), "a new tap creates a different token");
+        assertFalse(restarted.cancel(first.token), "an old notification cannot cancel the new token");
+        TinyAsrBatch.Prepared ready = fixture.run(restarted, second.token);
+        assertEquals(TinyAsrBatch.State.READY, ready.snapshot.state, "new request can complete");
+        assertEquals(1, retry.openCount, "only the cancelled leg needs traffic after the new tap");
+        assertFalse(retry.firstOpened.requestHeaders.containsKey("Range"), "cancelled prefix cannot reappear");
+        fixture.assertPriorSelection();
+    }
+
+    private static void durableBatchRejectsLaterSelectionAndCatalogChanges() throws Exception {
+        BatchFixture fixture = new BatchFixture();
+        ScriptedConnections initial = new ScriptedConnections().add(200, APPROVED, headers(), () -> {
+            fixture.revision.incrementAndGet();
+            fixture.revision.incrementAndGet();
+        });
+        TinyAsrBatch coordinator = fixture.coordinator(initial);
+        TinyAsrBatch.Snapshot request = coordinator.begin(fixture.plan(), fixture.detector, 1);
+        fixture.assertRunFails(coordinator, request.token, "setup changed");
+        assertEquals(1, initial.openCount, "a newer choice stops before the next artifact");
+        assertEquals(TinyAsrBatch.State.STALE, coordinator.recover().state, "an ABA choice invalidates the plan");
+        fixture.assertPriorSelection();
+
+        ScriptedConnections none = new ScriptedConnections();
+        TinyAsrBatch updated = fixture.coordinator(none);
+        TinyAsrBatch.Snapshot next = updated.begin(fixture.plan(), fixture.detector, 3);
+        fixture.catalog.put(fixture.german.id,
+                languageArtifact(fixture.german.id, fixture.german.fileName, false, "fr"));
+        assertEquals(TinyAsrBatch.State.STALE, updated.recover().state, "pin changes are detected without traffic");
+        fixture.assertRunFails(updated, next.token, "setup changed");
+        assertEquals(0, none.openCount, "a changed later pin prevents all network requests");
+        fixture.assertPriorSelection();
+    }
+
+    private static void durableBatchVerifiesCachedInputsOffline() throws Exception {
+        BatchFixture fixture = new BatchFixture();
+        Path models = fixture.files.resolve("models");
+        Files.createDirectories(models);
+        Files.write(models.resolve(fixture.english.fileName), APPROVED);
+        Path german = Files.write(models.resolve(fixture.german.fileName), APPROVED);
+        PackCoveragePlan plan = PackCoveragePlan.plan(java.util.Arrays.asList("en", "de"), null,
+                java.util.Arrays.asList(fixture.english, fixture.german), fixture.packs, true);
+        ScriptedConnections none = new ScriptedConnections();
+        TinyAsrBatch coordinator = fixture.coordinator(none);
+        TinyAsrBatch.Snapshot request = coordinator.begin(plan, fixture.detector, 1);
+        TinyAsrBatch.Prepared ready = fixture.run(coordinator, request.token);
+        assertTrue(ready.assets.stream().allMatch(asset -> asset.installed), "the authorized local pair verifies offline");
+        assertEquals(0L, ready.snapshot.downloadBytes, "an all-cached plan authorizes no network");
+
+        byte[] corrupt = APPROVED.clone();
+        corrupt[0] ^= 1;
+        Files.write(german, corrupt);
+        TinyAsrBatch.Snapshot recheck = coordinator.begin(plan, fixture.detector, 1);
+        fixture.assertRunFails(coordinator, recheck.token, "setup changed");
+        assertEquals(TinyAsrBatch.State.STALE, coordinator.recover().state, "same-size corruption requires re-planning");
+        assertEquals(0, none.openCount, "a cached-only plan cannot turn into a download");
+        assertFileBytes(german, corrupt, "the coordinator never overwrites an installed candidate");
+        fixture.assertPriorSelection();
+    }
+
+    private static void durableBatchStopsWhenItsDetectorFails() throws Exception {
+        BatchFixture fixture = new BatchFixture();
+        Files.delete(fixture.files.resolve("aux-models/tinylid.bin.gz"));
+        fixture.catalog.put(ModelCatalog.tinyLanguageId().id, ModelCatalog.tinyLanguageId());
+        PackCoveragePlan plan = PackCoveragePlan.plan(java.util.Arrays.asList("en", "de"), null,
+                Collections.emptyList(), fixture.packs, false);
+        ScriptedConnections failing = new ScriptedConnections().add(503, new byte[0], headers());
+        TinyAsrBatch coordinator = fixture.coordinator(failing);
+        TinyAsrBatch.Snapshot request = coordinator.begin(plan, null, 1);
+        fixture.assertRunFails(coordinator, request.token, "503");
+        assertEquals(1, failing.openCount, "failure of the planned detector prevents both pack transfers");
+        assertEquals(ModelCatalog.tinyLanguageId().downloadUrl, failing.firstRequested.toString(),
+                "the coordinator uses the compact detector pin from the plan");
+        fixture.assertPriorSelection();
+    }
+
+    private static final class BatchFixture {
+        final Path files;
+        final AtomicLong revision = new AtomicLong(1);
+        final ModelDescriptor english = pack("english", "en");
+        final ModelDescriptor german = pack("german", "de");
+        final ModelDescriptor detector = languageArtifact(ModelCatalog.tinyLanguageId().id, "tinylid.bin.gz", true);
+        final Map<String, ModelDescriptor> catalog = new HashMap<>();
+        final List<ModelDescriptor> packs = java.util.Arrays.asList(english, german);
+
+        BatchFixture() throws Exception {
+            this(withLanguage("sk"));
+            Files.writeString(files.resolve("active_model"), "original.gguf");
+            Files.createDirectories(files.resolve("aux-models"));
+            Files.write(files.resolve("aux-models/tinylid.bin.gz"), APPROVED);
+        }
+
+        BatchFixture(Path files) throws Exception {
+            this.files = files;
+            for (ModelDescriptor artifact : java.util.Arrays.asList(english, german, detector)) {
+                catalog.put(artifact.id, artifact);
+            }
+        }
+
+        PackCoveragePlan plan() {
+            return PackCoveragePlan.plan(java.util.Arrays.asList("en", "de"), null, Collections.emptyList(),
+                    packs, true);
+        }
+
+        TinyAsrBatch coordinator(ScriptedConnections connections) {
+            return new TinyAsrBatch(files.toFile(), revision::get, catalog::get,
+                    (root, stage, descriptor, listener, handle) ->
+                            ModelDownloadTask.stageForBatch(root, stage, descriptor, listener, handle, connections));
+        }
+
+        TinyAsrBatch.Prepared run(TinyAsrBatch coordinator, UUID token) throws IOException {
+            return coordinator.run(token, new ModelDownloadTask.Handle(new AtomicBoolean()), (n, total) -> {});
+        }
+
+        void assertRunFails(TinyAsrBatch coordinator, UUID token, String expected) throws Exception {
+            try {
+                run(coordinator, token);
+                throw new AssertionError("batch unexpectedly completed");
+            } catch (IOException failure) {
+                assertTrue(failure.getMessage().contains(expected), "wrong failure: " + failure.getMessage());
+            }
+        }
+
+        void assertPriorSelection() throws Exception {
+            assertEquals("original.gguf", Files.readString(files.resolve("active_model")), "active model unchanged");
+            assertEquals("sk", SpokenLanguages.fixedHint(files.toFile()), "fixed language unchanged");
+            assertTrue(SpokenLanguages.read(files.toFile()).isEmpty(), "no batch language list published");
+            assertFalse(Files.exists(files.resolve("model_provenance")), "no install receipts published");
+        }
     }
 
     private static void batchStagesPacksAndDetectorWithoutPublishing() throws Exception {
@@ -991,6 +1192,7 @@ public final class ModelDownloadBoundaryTest {
     private static final class ScriptedConnections implements ModelDownloadTask.ConnectionFactory {
         private final ArrayDeque<FakeConnection> connections = new ArrayDeque<>();
         int openCount;
+        URL firstRequested;
         FakeConnection firstOpened;
         FakeConnection lastOpened;
         ScriptedConnections add(int code, byte[] body, Map<String, String> headers) throws Exception {
@@ -1007,6 +1209,7 @@ public final class ModelDownloadBoundaryTest {
             return this;
         }
         @Override public HttpURLConnection open(URL url) throws IOException {
+            if (firstRequested == null) firstRequested = url;
             openCount++;
             FakeConnection connection = connections.poll();
             if (connection == null) throw new IOException("unexpected connection");

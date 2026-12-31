@@ -119,7 +119,7 @@ final class ModelDownloadTask {
             listener.onFailure("Private model storage is unavailable.");
             return;
         }
-        File staging = batch == null ? downloads : new File(downloads, "batch-" + batch);
+        File staging = batch == null ? downloads : batchDirectory(filesDir, batch);
         File part = new File(staging, descriptor.id + ".part");
         File validatorFile = new File(staging, descriptor.id + ".validator");
         File lockFile = new File(downloads, "download.lock");
@@ -191,6 +191,10 @@ final class ModelDownloadTask {
                     ? new IOException("Download interrupted. Tap Download to resume.") : error;
             listener.onFailure(safeReason(reported));
         }
+    }
+
+    static File batchDirectory(File filesDir, UUID batch) {
+        return new File(filesDir, "models/.downloads/batch-" + batch);
     }
 
     private static boolean canStageForBatch(ModelDescriptor descriptor) {
