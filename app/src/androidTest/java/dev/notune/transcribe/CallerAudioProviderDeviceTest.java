@@ -16,6 +16,8 @@ import java.io.File;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
+import java.security.DigestInputStream;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.regex.Matcher;
@@ -135,6 +137,44 @@ final class CallerAudioProviderDeviceTest {
         } finally {
             fixture.runOnMainSync(() -> recognizer[0].destroy());
             fixture.waitForIdleSync();
+        }
+    }
+
+    @android.annotation.TargetApi(33)
+    static void verifyTinyAsrEnglishAndGerman(Instrumentation fixture) throws Exception {
+        byte[] english = benchmarkPcm(fixture);
+        MessageDigest germanDigest = MessageDigest.getInstance("SHA-256");
+        byte[] german;
+        // FLEURS CC-BY-4.0, de_de test utterance 1738. The release overlay supplies the exact WAV.
+        try (DigestInputStream input = new DigestInputStream(
+                fixture.getContext().getAssets().open("fleurs-de.wav"), germanDigest)) {
+            german = readPcm16(input);
+        }
+        StringBuilder digest = new StringBuilder(64);
+        for (byte value : germanDigest.digest()) digest.append(String.format(java.util.Locale.ROOT, "%02x", value & 255));
+        if (!"5ced4640ec223bd9f59601722534acbb2f47087c71167529c513741a86cdae01".contentEquals(digest)) {
+            throw new AssertionError("German audio digest mismatch");
+        }
+        SpeechRecognizer[] recognizer = new SpeechRecognizer[1];
+        fixture.runOnMainSync(() -> recognizer[0] = SpeechRecognizer.createSpeechRecognizer(
+                fixture.getTargetContext(), new ComponentName(fixture.getTargetContext(), VoiceRecognitionService.class)));
+        try {
+            verifyReadiness(fixture, recognizer[0], "en-US", "ready:en-US");
+            verifyReadiness(fixture, recognizer[0], "de-DE", "ready:de-DE");
+            verifyNamedTinyAsr(fixture, recognizer[0], english, "en-US", "your country");
+            verifyNamedTinyAsr(fixture, recognizer[0], german, "de-DE", "wasser");
+        } finally {
+            fixture.runOnMainSync(() -> recognizer[0].destroy());
+            fixture.waitForIdleSync();
+        }
+    }
+
+    private static void verifyNamedTinyAsr(Instrumentation fixture, SpeechRecognizer recognizer,
+            byte[] pcm, String language, String expected) throws Exception {
+        Outcome outcome = attempt(fixture, recognizer, pcm, false, null, 0, 0, language, true);
+        if (outcome.error != 0 || outcome.feederFailed || outcome.text == null
+                || !outcome.text.toLowerCase(java.util.Locale.ROOT).contains(expected)) {
+            throw new AssertionError("Named TinyASR request " + language + " did not decode, error=" + outcome.error);
         }
     }
 
@@ -608,14 +648,19 @@ final class CallerAudioProviderDeviceTest {
     }
 
     private static byte[] benchmarkPcm(Instrumentation fixture) throws Exception {
-        byte[] wav;
         try (InputStream input = fixture.getTargetContext().getAssets().open("bench.wav")) {
-            ByteArrayOutputStream output = new ByteArrayOutputStream();
-            byte[] bytes = new byte[8192];
-            int count;
-            while ((count = input.read(bytes)) != -1) output.write(bytes, 0, count);
-            wav = output.toByteArray();
+            byte[] pcm = readPcm16(input);
+            if (pcm.length != 352000) throw new AssertionError("unexpected benchmark PCM length");
+            return pcm;
         }
+    }
+
+    private static byte[] readPcm16(InputStream input) throws Exception {
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        byte[] bytes = new byte[8192];
+        int count;
+        while ((count = input.read(bytes)) != -1) output.write(bytes, 0, count);
+        byte[] wav = output.toByteArray();
         // Existing fixed mono PCM16/16k benchmark; find its data chunk, not a guessed header size.
         if (wav.length < 44 || wav[0] != 'R' || wav[1] != 'I' || wav[2] != 'F'
                 || wav[3] != 'F' || wav[8] != 'W' || wav[9] != 'A' || wav[10] != 'V'
@@ -643,7 +688,9 @@ final class CallerAudioProviderDeviceTest {
             }
             offset += 8 + n + (n & 1);
         }
-        if (!formatChecked || data < 0 || length != 352000) throw new AssertionError("unexpected benchmark PCM");
+        if (!formatChecked || data < 0 || length == 0 || (length & 1) != 0) {
+            throw new AssertionError("invalid or empty PCM data");
+        }
         return java.util.Arrays.copyOfRange(wav, data, data + length);
     }
 

@@ -34,6 +34,10 @@ final class ReleaseRecoveryDeviceCheck {
                 case "pack-persist":
                     evidence = PackRecoveryDeviceCheck.run(test, phase);
                     break;
+                case "tinyasr-en-de":
+                case "tinyasr-en-de-restart":
+                    evidence = TinyAsrBatchDeviceCheck.run(test, phase);
+                    break;
                 case "download-arm":
                 case "download-resume":
                     evidence = ModelDownloadRecoveryDeviceCheck.run(test.getTargetContext(), phase);
