@@ -485,6 +485,9 @@ public final class ModelDownloadBoundaryTest {
         File cacheDir = cache.files.toFile();
         interruptPublication(cache, "asset:german");
         assertFalse(ModelInstaller.hasInstalledPackBytes(cacheDir, cache.german),
+                "the display cache probe reports pending files as unavailable");
+        assertTrue(TinyAsrPublication.hasPending(cacheDir), "the display cache probe leaves recovery to the worker");
+        assertFalse(ModelInstaller.hasInstalledPackBytesAfterRecovery(cacheDir, cache.german),
                 "legacy download cannot mistake a temporarily promoted file for a cache hit");
         assertFalse(TinyAsrPublication.hasPending(cacheDir), "the cache probe recovers pending rollback");
 

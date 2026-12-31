@@ -41,14 +41,34 @@ final class ModelInstaller {
         return placeAndActivate(filesDir, null, descriptor, cancelled);
     }
 
-    static boolean hasInstalledPackBytes(File filesDir, ModelDescriptor descriptor) throws IOException {
-        if (descriptor == null || descriptor.auxiliary || !descriptor.isVerifiedDownload()
-                || !ModelGuidance.isLanguagePack(descriptor) || !isSafeSpeechModelName(descriptor.fileName)) return false;
-        File file = new File(new File(filesDir, "models"), descriptor.fileName);
+    static boolean hasInstalledPackBytes(File filesDir, ModelDescriptor descriptor) {
+        File file = packCacheCandidate(filesDir, descriptor);
+        if (file == null) return false;
+        try (SelectionRevision.Gate gate = SelectionRevision.enter(filesDir)) {
+            gate.read();
+            return hasMatchingSize(file, descriptor);
+        } catch (IOException unavailable) {
+            return false;
+        }
+    }
+
+    static boolean hasInstalledPackBytesAfterRecovery(File filesDir, ModelDescriptor descriptor) throws IOException {
+        File file = packCacheCandidate(filesDir, descriptor);
+        if (file == null) return false;
         return PackActivation.withRecoveredGate(filesDir, gate -> {
             gate.read();
-            return file.isFile() && file.length() == descriptor.byteSize;
+            return hasMatchingSize(file, descriptor);
         });
+    }
+
+    private static File packCacheCandidate(File filesDir, ModelDescriptor descriptor) {
+        if (descriptor == null || descriptor.auxiliary || !descriptor.isVerifiedDownload()
+                || !ModelGuidance.isLanguagePack(descriptor) || !isSafeSpeechModelName(descriptor.fileName)) return null;
+        return new File(new File(filesDir, "models"), descriptor.fileName);
+    }
+
+    private static boolean hasMatchingSize(File file, ModelDescriptor descriptor) {
+        return file.isFile() && file.length() == descriptor.byteSize;
     }
 
     static void verifyStaged(File staged, ModelDescriptor descriptor, BooleanSupplier cancelled)

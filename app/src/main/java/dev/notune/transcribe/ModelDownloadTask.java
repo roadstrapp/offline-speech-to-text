@@ -133,7 +133,7 @@ final class ModelDownloadTask {
                 if (batch == null) sweepStaleDownloads(filesDir, System.currentTimeMillis());
                 checkStopped(handle);
                 if (batch != null) Files.createDirectories(staging.toPath());
-                if (batch == null && ModelInstaller.hasInstalledPackBytes(filesDir, descriptor)) {
+                if (batch == null && ModelInstaller.hasInstalledPackBytesAfterRecovery(filesDir, descriptor)) {
                     listener.onProgress(descriptor.byteSize, descriptor.byteSize);
                     completion.finish(null, validatorFile);
                     return;
