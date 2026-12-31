@@ -20,6 +20,10 @@ final class ImportedModelSelection {
     private ImportedModelSelection() {}
 
     static void activate(File filesDir, String modelName) throws IOException {
+        activate(filesDir, modelName, null);
+    }
+
+    static void activate(File filesDir, String modelName, PackSetup setup) throws IOException {
         if (!ModelInstaller.isSafeSpeechModelName(modelName)) {
             throw new IllegalArgumentException("modelName must be a safe model filename");
         }
@@ -29,7 +33,15 @@ final class ImportedModelSelection {
             try (RandomAccessFile lockAccess = new RandomAccessFile(lockFile, "rw");
                  FileChannel lockChannel = lockAccess.getChannel();
                  FileLock ignored = lockChannel.lock()) {
-                activateWhileLocked(filesDir, modelName);
+                if (setup == null) {
+                    activateWhileLocked(filesDir, modelName);
+                } else {
+                    File file = new File(new File(filesDir, "models"), modelName);
+                    if (!VerifiedModelProvenance.isVerified(filesDir, file, ModelCatalog.findByFileName(modelName))) {
+                        throw new IOException("The language pack is no longer installed.");
+                    }
+                    setup.activateWhileLocked(filesDir, modelName);
+                }
             }
         } finally {
             PROCESS_LOCK.unlock();

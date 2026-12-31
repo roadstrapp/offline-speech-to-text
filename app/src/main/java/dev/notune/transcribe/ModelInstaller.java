@@ -55,6 +55,7 @@ final class ModelInstaller {
             File destination = new File(modelsDir, descriptor.fileName);
             boolean same = destination.isFile() && destination.length() == descriptor.byteSize
                     && descriptor.sha256.equalsIgnoreCase(sha256(destination, cancelled));
+            checkCancelled(cancelled);
             if (same) {
                 Files.deleteIfExists(staged.toPath());
             } else {
@@ -68,16 +69,38 @@ final class ModelInstaller {
                     Files.move(staged.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING);
                 }
             }
-            VerifiedModelProvenance.markVerified(filesDir, destination, descriptor);
-            if (!descriptor.auxiliary) {
-                ImportedModelSelection.activateWhileLocked(filesDir, destination.getName());
-                if (languages != null) languages.save(filesDir);
-                PackSetup.forget(filesDir, descriptor);
+            boolean pack = !descriptor.auxiliary && ModelGuidance.isLanguagePack(descriptor);
+            try {
+                VerifiedModelProvenance.markVerified(filesDir, destination, descriptor);
+                if (!descriptor.auxiliary) {
+                    if (pack) checkCancelled(cancelled);
+                    if (languages == null) ImportedModelSelection.activateWhileLocked(filesDir, destination.getName());
+                    else languages.activateWhileLocked(filesDir, destination.getName());
+                }
+            } catch (IOException failure) {
+                if (pack && !same) restoreStagedPack(filesDir, staged, destination, failure);
+                throw failure;
+            }
+            if (pack) {
+                try {
+                    PackSetup.forget(filesDir, descriptor);
+                } catch (IOException ignoredCleanup) {
+                    // Activation already committed. Stale choices are swept with other staging files.
+                }
             }
             return destination.getName();
             }
         } finally {
             ImportedModelSelection.PROCESS_LOCK.unlock();
+        }
+    }
+
+    private static void restoreStagedPack(File filesDir, File staged, File destination, IOException failure) {
+        try {
+            Files.move(destination.toPath(), staged.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            VerifiedModelProvenance.forget(filesDir, destination.getName());
+        } catch (IOException restoreFailure) {
+            failure.addSuppressed(restoreFailure);
         }
     }
 

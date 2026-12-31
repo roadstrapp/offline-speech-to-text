@@ -17,9 +17,10 @@ final class ModelDownloadLifecycle {
         final String origin;
         final String installedName;
         final String failure;
+        final long request;
 
         Snapshot(State state, long downloaded, long total, String modelId, String origin,
-                 String installedName, String failure) {
+                 String installedName, String failure, long request) {
             this.state = state;
             this.downloaded = downloaded;
             this.total = total;
@@ -27,6 +28,7 @@ final class ModelDownloadLifecycle {
             this.origin = origin;
             this.installedName = installedName;
             this.failure = failure;
+            this.request = request;
         }
     }
 
@@ -40,9 +42,10 @@ final class ModelDownloadLifecycle {
 
     private Observer observer;
     private ModelDownloadTask.Handle handle;
+    private long generation;
     private boolean failureAnnouncementPending;
     private Snapshot snapshot = new Snapshot(State.IDLE, 0L, 0L,
-            null, null, null, null);
+            null, null, null, null, 0L);
 
     synchronized void attach(Observer nextObserver) {
         observer = nextObserver;
@@ -55,69 +58,82 @@ final class ModelDownloadLifecycle {
 
     synchronized boolean start(String modelId, String origin, Starter starter) {
         if (snapshot.state == State.RUNNING) return false;
+        long request = ++generation;
         failureAnnouncementPending = false;
-        snapshot = new Snapshot(State.RUNNING, 0L, 0L, modelId, origin, null, null);
+        snapshot = new Snapshot(State.RUNNING, 0L, 0L, modelId, origin, null, null, request);
         notifyObserver();
         try {
-            handle = starter.start(new ModelDownloadTask.Listener() {
+            ModelDownloadTask.Handle started = starter.start(new ModelDownloadTask.Listener() {
                 @Override public void onStarted(ModelDownloadTask.Handle startedHandle) {
                     synchronized (ModelDownloadLifecycle.this) {
+                        if (!owns(request)) return;
                         handle = startedHandle;
                     }
                 }
 
                 @Override public void onProgress(long downloaded, long total) {
                     synchronized (ModelDownloadLifecycle.this) {
+                        if (!owns(request)) return;
                         snapshot = new Snapshot(
-                                State.RUNNING, downloaded, total, modelId, origin, null, null);
+                                State.RUNNING, downloaded, total, modelId, origin, null, null, request);
                         notifyObserver();
                     }
                 }
 
                 @Override public void onComplete(String installedName) {
                     synchronized (ModelDownloadLifecycle.this) {
+                        if (!owns(request)) return;
                         handle = null;
                         snapshot = new Snapshot(
-                                State.COMPLETE, 0L, 0L, modelId, origin, installedName, null);
+                                State.COMPLETE, 0L, 0L, modelId, origin, installedName, null, request);
                         notifyObserver();
                     }
                 }
 
                 @Override public void onFailure(String reason) {
                     synchronized (ModelDownloadLifecycle.this) {
+                        if (!owns(request)) return;
                         handle = null;
                         failureAnnouncementPending = true;
                         snapshot = new Snapshot(
-                                State.FAILED, 0L, 0L, modelId, origin, null, reason);
+                                State.FAILED, 0L, 0L, modelId, origin, null, reason, request);
                         notifyObserver();
                     }
                 }
             });
+            if (owns(request)) handle = started;
             return true;
         } catch (RuntimeException error) {
+            if (!owns(request)) return false;
             handle = null;
             failureAnnouncementPending = true;
             snapshot = new Snapshot(
                     State.FAILED, 0L, 0L, modelId, origin, null,
-                    "Unable to start the model download.");
+                    "Unable to start the model download.", request);
             notifyObserver();
             return false;
         }
+    }
+
+    private boolean owns(long request) {
+        return request == generation && snapshot.state == State.RUNNING;
     }
 
     synchronized boolean isRunning() {
         return snapshot.state == State.RUNNING;
     }
 
-    synchronized void cancel() {
-        if (handle != null) handle.cancel();
+    synchronized boolean cancel(Snapshot shown) {
+        if (handle == null || shown.state != State.RUNNING || !owns(shown.request)) return false;
+        handle.cancel();
+        return true;
     }
 
     synchronized void clearTerminal() {
         if (snapshot.state == State.COMPLETE || snapshot.state == State.FAILED) {
             failureAnnouncementPending = false;
             snapshot = new Snapshot(State.IDLE, 0L, 0L,
-                    null, null, null, null);
+                    null, null, null, null, generation);
         }
     }
 
@@ -135,7 +151,7 @@ final class ModelDownloadLifecycle {
         if (snapshot.state != State.IDLE) return;
         failureAnnouncementPending = false;
         snapshot = new Snapshot(State.FAILED, 0L, 0L, modelId, origin, null,
-                "Download interrupted. Tap Download to resume.");
+                "Download interrupted. Tap Download to resume.", generation);
         notifyObserver();
     }
 

@@ -96,7 +96,11 @@ final class ModelDownloadTask {
                 }
                 String installed = ModelInstaller.installVerified(
                         filesDir, part, descriptor, handle::isStopped);
-                Files.deleteIfExists(validatorFile.toPath());
+                try {
+                    Files.deleteIfExists(validatorFile.toPath());
+                } catch (IOException ignoredCleanup) {
+                    // The model is already active. The stale staging sweep can remove this file.
+                }
                 listener.onComplete(installed);
             } catch (IOException | RuntimeException error) {
                 Exception reported = error;
@@ -157,7 +161,8 @@ final class ModelDownloadTask {
         File downloads = new File(new File(filesDir, "models"), ".downloads");
         File[] staged = downloads.listFiles(file -> file.isFile()
                 && (file.getName().endsWith(".part")
-                    || file.getName().endsWith(".validator")));
+                    || file.getName().endsWith(".validator")
+                    || file.getName().endsWith(".language")));
         if (staged == null) return;
         for (File file : staged) {
             long modified = file.lastModified();
@@ -239,6 +244,7 @@ final class ModelDownloadTask {
 
     private static String safeReason(Exception error) {
         String message = error.getMessage() == null ? "" : error.getMessage();
+        if (PackSetup.LANGUAGES_CHANGED.equals(message)) return message;
         for (String safePrefix : new String[] {
                 "Not enough free storage", "Download cancelled", "Download interrupted", "Another model download",
                 "Downloaded file failed integrity", "Download server returned",

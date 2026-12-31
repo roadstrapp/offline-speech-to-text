@@ -36,6 +36,7 @@ public final class BehaviorTest {
         modelGuidanceUsesConservativeSizeAndDeviceTiers();
         downloadPolicyIsStrictAboutResumeAndIntegrity();
         configurationChangesKeepDownloadOwnershipAlive();
+        callbacksFromAnOldDownloadCannotReplaceTheRetry();
         processInterruptedDownloadsRequireExplicitRetry();
         downloadTrustBoundaryRejectsUntrustedHostsAndDiscardsCancelledStaging();
         importedModelNamesStayInsidePrivateModelStorage();
@@ -604,7 +605,8 @@ public final class BehaviorTest {
                 "recreated UI keeps the exact card that owns progress");
         assertEquals("catalog", restored.origin,
                 "recreated UI keeps the surface that started the download");
-        lifecycle.cancel();
+        taskListener.get().onProgress(6, 10);
+        lifecycle.cancel(restored);
         assertEquals(true, cancelled.get(),
                 "recreated UI can cancel the retained task handle");
 
@@ -655,6 +657,31 @@ public final class BehaviorTest {
             assertEquals(false, failed.consumeFailureAnnouncement(),
                     "recreated UI does not replay the failure snackbar or modal dialog");
         });
+    }
+
+    private static void callbacksFromAnOldDownloadCannotReplaceTheRetry() {
+        ModelDownloadLifecycle lifecycle = new ModelDownloadLifecycle();
+        AtomicReference<ModelDownloadTask.Listener> first = new AtomicReference<>();
+        AtomicBoolean firstCancelled = new AtomicBoolean();
+        ModelDownloadTask.Handle firstHandle = new ModelDownloadTask.Handle(firstCancelled);
+        lifecycle.start("same-pack", "catalog", listener -> {
+            first.set(listener);
+            return firstHandle;
+        });
+        ModelDownloadLifecycle.Snapshot firstSnapshot = lifecycle.snapshot();
+        first.get().onFailure("Interrupted");
+        AtomicBoolean retryCancelled = new AtomicBoolean();
+        lifecycle.start("same-pack", "catalog", listener -> new ModelDownloadTask.Handle(retryCancelled));
+        ModelDownloadLifecycle.Snapshot retry = lifecycle.snapshot();
+        first.get().onStarted(firstHandle);
+        first.get().onProgress(100, 100);
+        first.get().onComplete("previous.tzf.gz");
+        first.get().onFailure("Obsolete error");
+        assertEquals(retry, lifecycle.snapshot(), "old callbacks cannot replace the retry's state");
+        assertEquals(false, lifecycle.cancel(firstSnapshot), "a stale Cancel button cannot cancel the retry");
+        lifecycle.cancel(retry);
+        assertEquals(true, retryCancelled.get(), "Cancel still reaches the retry");
+        assertEquals(false, firstCancelled.get(), "Cancel does not reach the obsolete worker");
     }
 
     private static void modelGuidanceUsesConservativeSizeAndDeviceTiers() {

@@ -125,6 +125,7 @@ public class ModelsActivity extends AppCompatActivity {
     private TextView transferText;
     private ProgressBar transferBar;
     private boolean observingDownloads;
+    private long modelChoice;
     private final java.util.function.Consumer<String> activationObserver = this::onStatusUpdate;
     private final ModelDownloadLifecycle.Observer downloadObserver = this::renderDownloadState;
     private final ModelImportLifecycle.Observer importObserver = this::renderImportState;
@@ -255,6 +256,7 @@ public class ModelsActivity extends AppCompatActivity {
     }
 
     private void showPage(Bundle next) {
+        modelChoice++;
         current().putInt(SCROLL_Y, scroll.getScrollY());
         routes.add(next);
         page = next.getInt(EXTRA_PAGE);
@@ -270,6 +272,7 @@ public class ModelsActivity extends AppCompatActivity {
     }
 
     private void handleBackNavigation() {
+        modelChoice++;
         if (IMPORT_LIFECYCLE.isRunning()) {
             new MaterialAlertDialogBuilder(this)
                     .setMessage(R.string.models_import_leave_body)
@@ -1094,6 +1097,7 @@ public class ModelsActivity extends AppCompatActivity {
     }
 
     private void beginDownload(ModelDescriptor model, String origin) {
+        modelChoice++;
         beginDownload(model, origin, null);
     }
 
@@ -1113,9 +1117,9 @@ public class ModelsActivity extends AppCompatActivity {
             renderPage();
             return;
         }
-        if (!pack && offersDetector(model, () -> whenVisible(() -> beginDownload(model, origin)))) return;
+        if (!pack && offersDetector(model, continueChoice(() -> beginDownload(model, origin, null)))) return;
         if (!hasUsableNetworkAccess()) {
-            showNetworkAccessDialog(model, origin, null);
+            showNetworkAccessDialog(continueChoice(() -> beginDownload(model, origin, language)));
             return;
         }
         if (pack) {
@@ -1125,7 +1129,7 @@ public class ModelsActivity extends AppCompatActivity {
             if (detector != null) {
                 // The button already showed the size of both.
                 SpokenLanguagesDialog.download(this, getFilesDir(), detector,
-                        () -> whenVisible(() -> beginDownload(model, origin, language)));
+                        continueChoice(() -> beginDownload(model, origin, language)));
                 return;
             }
             try {
@@ -1158,26 +1162,28 @@ public class ModelsActivity extends AppCompatActivity {
         }
         if (setup.step != PackSetup.Step.ASK) return false;
         String[] names = setup.choices.stream().map(SpokenLanguagesDialog::displayName).toArray(String[]::new);
+        long choice = modelChoice;
         new MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.ostt_language_options)
-                .setItems(names, (dialog, index) -> next.accept(setup.choices.get(index)))
+                .setItems(names, (dialog, index) -> {
+                    if (choice == modelChoice && !isFinishing() && !isDestroyed()) {
+                        next.accept(setup.choices.get(index));
+                    }
+                })
                 .setNegativeButton(android.R.string.cancel, null).show();
         return true;
     }
 
-    private boolean savesLanguages(PackSetup setup) {
-        try {
-            setup.save(getFilesDir());
-        } catch (IOException error) {
-            snackbar(getString(R.string.spoken_languages_save_failed));
-            return false;
-        }
-        languages.refresh();
-        return true;
+    private Runnable continueChoice(Runnable action) {
+        long choice = modelChoice;
+        return () -> whenVisible(() -> {
+            if (choice == modelChoice && !isFinishing() && !isDestroyed()) action.run();
+        });
     }
 
     /** Android refuses to start a transfer from the background, so wait until the screen is back. */
     private void whenVisible(Runnable action) {
+        if (isFinishing() || isDestroyed()) return;
         if (getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
             action.run();
             return;
@@ -1231,6 +1237,7 @@ public class ModelsActivity extends AppCompatActivity {
     }
 
     private void installed() {
+        modelChoice++;
         expanded = false;
         if (fromSetup) {
             finish();
@@ -1275,13 +1282,17 @@ public class ModelsActivity extends AppCompatActivity {
                 ui.note(recovery, 0, getString(R.string.models_transfer_reconnect));
                 ui.action(recovery, false, getString(R.string.models_open_app_settings),
                         R.drawable.ostt_gear, this::openAppSettings);
+            } else if (PackSetup.LANGUAGES_CHANGED.equals(failure)) {
+                ui.note(recovery, 0, getString(R.string.models_mismatch));
             } else if (!failure.startsWith("Download interrupted")) {
                 ui.note(recovery, 0, getString(R.string.models_download_failed, failure));
             }
             if (model != null && catalogModel(model.id) != null && !isInstalled(model)) {
                 ui.action(actions, true, getString(bytes > 0 ? R.string.models_transfer_resume
                         : R.string.models_retry_download), R.drawable.ostt_download,
-                        () -> beginDownload(model, snapshot.origin));
+                        () -> {
+                            if (snapshot == DOWNLOAD_LIFECYCLE.snapshot()) beginDownload(model, snapshot.origin);
+                        });
             }
         }
         if (!activeFile.isEmpty() || builtInAvailable) {
@@ -1296,6 +1307,7 @@ public class ModelsActivity extends AppCompatActivity {
     }
 
     private void cancelTransfer(ModelDownloadLifecycle.Snapshot displayed) {
+        modelChoice++;
         if (displayed.state == ModelDownloadLifecycle.State.FAILED) {
             if (ModelDownloadService.discardInterrupted(this, displayed)) {
                 if (fromSetup && getIntent().hasExtra(EXTRA_DOWNLOAD)) finish();
@@ -1305,10 +1317,10 @@ public class ModelsActivity extends AppCompatActivity {
             }
             return;
         }
+        if (!DOWNLOAD_LIFECYCLE.cancel(displayed)) return;
         Button cancel = findViewById(R.id.btn_cancel_transfer);
         cancel.setEnabled(false);
         cancel.setText(R.string.models_transfer_canceling);
-        DOWNLOAD_LIFECYCLE.cancel();
     }
 
     private void renderProgress(ModelDownloadLifecycle.Snapshot snapshot) {
@@ -1355,18 +1367,14 @@ public class ModelsActivity extends AppCompatActivity {
                 && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
     }
 
-    private void showNetworkAccessDialog(ModelDescriptor model, String origin, String failure) {
-        String message = getString(R.string.models_network_body);
-        if (failure != null && !failure.trim().isEmpty()) {
-            message += "\n\n" + getString(R.string.models_download_failed, failure);
-        }
+    private void showNetworkAccessDialog(Runnable retry) {
         new MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.models_network_title)
-                .setMessage(message)
+                .setMessage(R.string.models_network_body)
                 .setPositiveButton(R.string.models_open_app_settings,
                         (dialog, which) -> openAppSettings())
                 .setNegativeButton(R.string.models_retry_download,
-                        (dialog, which) -> beginDownload(model, origin))
+                        (dialog, which) -> retry.run())
                 .setNeutralButton(android.R.string.cancel, null)
                 .show();
     }
@@ -1420,6 +1428,7 @@ public class ModelsActivity extends AppCompatActivity {
     }
 
     private void selectModel(String fileNameOrNull) {
+        modelChoice++;
         selectModel(fileNameOrNull, null);
     }
 
@@ -1427,29 +1436,33 @@ public class ModelsActivity extends AppCompatActivity {
     private void selectModel(String fileNameOrNull, String language) {
         if (transferBusy()) { snackbar(getString(R.string.models_busy)); return; }
         ModelDescriptor model = ModelCatalog.findByFileName(fileNameOrNull);
-        if (installedPacks.contains(model)) {
-            PackSetup setup = packSetup(model, language);
+        PackSetup setup = null;
+        if (model != null && ModelGuidance.isLanguagePack(model)) {
+            if (!isVerified(model)) { refreshList(); return; }
+            setup = PackSetup.plan(getFilesDir(), model, activeKnownModel(), Locale.getDefault().getLanguage(), language);
             if (asksLanguage(setup, chosen -> selectModel(fileNameOrNull, chosen))
-                    || offersDetector(model, setup.languages, () -> selectModel(fileNameOrNull, language))
-                    || !savesLanguages(setup)) return;
+                    || offersDetector(model, setup.languages,
+                            continueChoice(() -> selectModel(fileNameOrNull, language)))) return;
         } else if (needsLanguageChange(model)
                 // The name alone doesn't say what an unverified import needs.
-                || offersDetector(isVerified(model) ? model : null, () -> selectModel(fileNameOrNull))) return;
+                || offersDetector(isVerified(model) ? model : null,
+                        continueChoice(() -> selectModel(fileNameOrNull, null)))) return;
         // Without a selection, the deleted model may still be writing a recording or live subtitles.
-        activate(fileNameOrNull, fileNameOrNull == null);
+        activate(fileNameOrNull, fileNameOrNull == null, setup);
     }
 
-    private void activate(String fileNameOrNull, boolean whenIdle) {
+    private void activate(String fileNameOrNull, boolean whenIdle, PackSetup setup) {
         try {
             if (fileNameOrNull == null) {
                 ImportedModelSelection.deactivate(getFilesDir());
             } else {
-                ImportedModelSelection.activate(getFilesDir(), fileNameOrNull);
+                ImportedModelSelection.activate(getFilesDir(), fileNameOrNull, setup);
             }
         } catch (IOException error) {
             snackbar(getString(R.string.models_select_failed));
             return;
         }
+        if (setup != null) languages.refresh();
         showModelStatus(getString(R.string.models_loading));
         if (whenIdle) reloadModelWhenIdle();
         else reloadModel(this);
@@ -1486,7 +1499,7 @@ public class ModelsActivity extends AppCompatActivity {
                         ModelDescriptor next = fileName.endsWith(ModelInstaller.PACK_EXTENSION)
                                 ? PackSetup.replacement(getFilesDir()) : null;
                         if (next == null) selectModel(null);
-                        else activate(next.fileName, true);
+                        else activate(next.fileName, true, null);
                     } else {
                         // The engine may have this pack loaded beside the active one. Reload when nothing uses it.
                         if (fileName.endsWith(ModelInstaller.PACK_EXTENSION)) reloadModelWhenIdle();

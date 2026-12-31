@@ -29,6 +29,7 @@ public final class PackSetupTest {
         fifthPack();
         installedPack();
         unfinishedDownload();
+        changesDuringAReadyDownloadAreRechecked();
         pageOrder();
         missingLanguages();
         afterDeletion();
@@ -144,6 +145,24 @@ public final class PackSetupTest {
         assert sorted.size() == packs.size();
         assert sorted.get(0) == HINDI && sorted.get(1) == SLOVAK : sorted.get(1).fileName;
         assert PackSetup.sorted(packs, model -> false, Arrays.asList("nb")).get(0) == NORDIC;
+    }
+
+    private static void changesDuringAReadyDownloadAreRechecked() throws Exception {
+        File root = root();
+        SpokenLanguages.write(root, Arrays.asList("sk"));
+        PackSetup setup = plan(root, SLOVAK, null, "en", null);
+        check(setup, READY, "sk");
+        setup.remember(root, SLOVAK);
+        assert PackSetup.remembered(root, SLOVAK) == null;
+        check(PackSetup.atInstall(root, SLOVAK), READY, "sk");
+        SpokenLanguages.write(root, Arrays.asList("en"));
+        try {
+            PackSetup.atInstall(root, SLOVAK);
+            throw new AssertionError("A pack must not activate after its ready plan becomes invalid");
+        } catch (java.io.IOException expected) {
+            assert PackSetup.LANGUAGES_CHANGED.equals(expected.getMessage());
+        }
+        assert SpokenLanguages.fixedHint(root).equals("en");
     }
 
     private static void missingLanguages() throws Exception {

@@ -16,6 +16,7 @@ import java.util.function.Predicate;
  * The languages of a pack already in use are kept, because packs run side by side.
  */
 final class PackSetup {
+    static final String LANGUAGES_CHANGED = "pack_languages_changed";
     /** CHANGE_LIST: only the user can decide, on the language page. */
     enum Step { READY, SAVE, ASK, CHANGE_LIST }
 
@@ -89,21 +90,48 @@ final class PackSetup {
         if (step == Step.SAVE) SpokenLanguages.write(filesDir, languages);
     }
 
+    /** The caller holds the model installation lock and has verified the pack. */
+    void activateWhileLocked(File filesDir, String packFile) throws IOException {
+        if (step != Step.SAVE) {
+            ImportedModelSelection.activateWhileLocked(filesDir, packFile);
+            return;
+        }
+        File list = new File(filesDir, SpokenLanguages.LIST_FILE);
+        File hint = new File(filesDir, SpokenLanguages.HINT_FILE);
+        byte[] previousList = list.exists() ? Files.readAllBytes(list.toPath()) : null;
+        byte[] previousHint = hint.exists() ? Files.readAllBytes(hint.toPath()) : null;
+        try {
+            save(filesDir);
+            ImportedModelSelection.activateWhileLocked(filesDir, packFile);
+        } catch (IOException failure) {
+            restore(list, previousList, failure);
+            restore(hint, previousHint, failure);
+            throw failure;
+        }
+    }
+
+    private static void restore(File file, byte[] previous, IOException failure) {
+        try {
+            if (previous == null) Files.deleteIfExists(file.toPath());
+            else Files.write(file.toPath(), previous);
+        } catch (IOException restoreFailure) {
+            failure.addSuppressed(restoreFailure);
+        }
+    }
+
     /** Keeps the chosen language with the download. The saved languages change only with {@link #atInstall}. */
     void remember(File filesDir, ModelDescriptor pack) throws IOException {
         File file = choiceFile(filesDir, pack);
-        if (step != Step.SAVE) {
-            Files.deleteIfExists(file.toPath());
-            return;
-        }
+        String choice = step == Step.SAVE ? languages.get(languages.size() - 1) : "";
         Files.createDirectories(file.getParentFile().toPath());
-        Files.write(file.toPath(), languages.get(languages.size() - 1).getBytes(StandardCharsets.UTF_8));
+        Files.write(file.toPath(), choice.getBytes(StandardCharsets.UTF_8));
     }
 
     /** The language chosen for an unfinished download, or null. */
     static String remembered(File filesDir, ModelDescriptor pack) {
         try {
-            return new String(Files.readAllBytes(choiceFile(filesDir, pack).toPath()), StandardCharsets.UTF_8);
+            String choice = new String(Files.readAllBytes(choiceFile(filesDir, pack).toPath()), StandardCharsets.UTF_8);
+            return choice.isEmpty() ? null : choice;
         } catch (IOException none) {
             return null;
         }
@@ -117,11 +145,17 @@ final class PackSetup {
      * The languages to save once {@code pack} is selected, or null. Call it before installing the pack.
      * It starts from the languages saved now, because they can change during a download.
      */
-    static PackSetup atInstall(File filesDir, ModelDescriptor pack) {
+    static PackSetup atInstall(File filesDir, ModelDescriptor pack) throws IOException {
+        if (pack.auxiliary || !ModelGuidance.isLanguagePack(pack)) return null;
+        // Downloads started by earlier versions do not have a language record.
+        if (!choiceFile(filesDir, pack).isFile()) return null;
         String choice = remembered(filesDir, pack);
-        if (choice == null) return null;
         PackSetup setup = plan(filesDir, pack, activeModel(filesDir), null, choice);
-        return setup.step == Step.SAVE && setup.languages.contains(choice) ? setup : null;
+        if ((setup.step != Step.READY && !(setup.step == Step.SAVE && setup.languages.contains(choice)))
+                || setup.missingDetector(filesDir, pack) != null) {
+            throw new IOException(LANGUAGES_CHANGED);
+        }
+        return setup;
     }
 
     private static ModelDescriptor activeModel(File filesDir) {

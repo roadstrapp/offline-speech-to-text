@@ -99,7 +99,6 @@ final class SpokenLanguagesDialog {
                 .setPositiveButton(R.string.spoken_languages_download, (dialog, which) ->
                         download(activity, filesDir, detector, onChanged))
                 .setNegativeButton(R.string.spoken_languages_later, (dialog, which) -> { })
-                .setCancelable(false)
                 .show();
     }
 
@@ -107,7 +106,7 @@ final class SpokenLanguagesDialog {
                                  Runnable onChanged) {
         ModelDownloadDialog.start(activity, filesDir, detector,
                 activity.getText(R.string.spoken_languages_downloading),
-                activity.getText(R.string.spoken_languages_detector_title), null, onChanged);
+                activity.getText(R.string.spoken_languages_detector_title), null, true, onChanged);
     }
 
     static String displayName(String code) {

@@ -35,6 +35,8 @@ public final class ModelDownloadBoundaryTest {
         staleStagingIsSweptButFreshResumeStateSurvives();
         blossomArchiveInstallsOnlyAsAuxiliaryDownload();
         unfinishedPacksLeaveTheSavedLanguagesAlone();
+        aLatePackCancellationPreservesTheCurrentModelAndLanguages();
+        aFailedPackActivationCanBeRetried();
         aPackResumedAfterProcessDeathSavesItsLanguage();
         packsDownloadedInTurnKeepEachOthersLanguages();
         aFailedDetectorLeavesTheSavedLanguagesAlone();
@@ -76,6 +78,52 @@ public final class ModelDownloadBoundaryTest {
         assertFileBytes(files.resolve("active_model"), pack.fileName.getBytes(StandardCharsets.UTF_8), "pack selected");
         assertEquals("sk", SpokenLanguages.fixedHint(files.toFile()), "the installed pack saves its language");
         assertEquals(null, PackSetup.remembered(files.toFile(), pack), "nothing is left to apply twice");
+    }
+
+    private static void aLatePackCancellationPreservesTheCurrentModelAndLanguages() throws Exception {
+        ModelDescriptor pack = pack("late", "cs", "sk");
+        Path files = withLanguage("en");
+        ImportedModelSelection.activate(files.toFile(), "original.gguf");
+        choose(files, pack, "sk");
+        Path staged = files.resolve("models/.downloads").resolve(pack.id + ".part");
+        Path destination = files.resolve("models").resolve(pack.fileName);
+        Files.write(staged, APPROVED);
+        try {
+            ModelInstaller.installVerified(files.toFile(), staged.toFile(), pack, () -> Files.exists(destination));
+            throw new AssertionError("Cancellation before activation must stop the install");
+        } catch (IOException expected) {
+            assertEquals("Download cancelled.", expected.getMessage(), "cancel is recognized after verification");
+        }
+        assertFileBytes(files.resolve("active_model"), "original.gguf".getBytes(StandardCharsets.UTF_8),
+                "the original remains active after cancel");
+        assertEquals("en", SpokenLanguages.fixedHint(files.toFile()), "cancel preserves the fixed language");
+        assertFileBytes(staged, APPROVED, "the worker can discard the restored staging file");
+        assertTrue(!Files.exists(destination), "a canceled pack is not left installed");
+    }
+
+    private static void aFailedPackActivationCanBeRetried() throws Exception {
+        ModelDescriptor pack = pack("uncommitted", "cs", "sk");
+        Path files = withLanguage("en");
+        ImportedModelSelection.activate(files.toFile(), "original.gguf");
+        SpokenLanguages.write(files.toFile(), java.util.Arrays.asList("en", "de"));
+        choose(files, pack, "sk");
+        Path blocked = Files.createDirectory(files.resolve("active_model.tmp"));
+        Result result = run(files, pack, new ScriptedConnections().add(200, APPROVED, headers("ETag", "v1")),
+                new AtomicBoolean());
+        assertTrue(result.failure != null && result.complete == null, "activation failure reaches the worker");
+        assertFileBytes(files.resolve("active_model"), "original.gguf".getBytes(StandardCharsets.UTF_8),
+                "the original remains active after failure");
+        assertEquals(java.util.Arrays.asList("en", "de"), SpokenLanguages.read(files.toFile()),
+                "activation failure restores the original list");
+        assertEquals("", SpokenLanguages.fixedHint(files.toFile()), "activation failure preserves automatic mode");
+        assertEquals("sk", PackSetup.remembered(files.toFile(), pack), "retry retains its choice");
+        assertTrue(!Files.exists(files.resolve("models").resolve(pack.fileName)), "the failed pack is still staged");
+
+        Files.delete(blocked);
+        Result retry = run(files, pack, new ScriptedConnections(), new AtomicBoolean());
+        assertEquals(pack.fileName, retry.complete, "retry verifies and installs the complete staged pack");
+        assertEquals(java.util.Arrays.asList("en", "de", "sk"), SpokenLanguages.read(files.toFile()),
+                "a successful retry saves the chosen language");
     }
 
     private static void packsDownloadedInTurnKeepEachOthersLanguages() throws Exception {

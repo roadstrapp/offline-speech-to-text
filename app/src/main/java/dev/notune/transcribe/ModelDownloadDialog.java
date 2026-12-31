@@ -29,6 +29,12 @@ final class ModelDownloadDialog {
     static void start(AppCompatActivity activity, File filesDir, ModelDescriptor descriptor,
                       CharSequence progressTitle, CharSequence failureTitle,
                       AfterInstall afterInstall, Runnable onDone) {
+        start(activity, filesDir, descriptor, progressTitle, failureTitle, afterInstall, false, onDone);
+    }
+
+    static void start(AppCompatActivity activity, File filesDir, ModelDescriptor descriptor,
+                      CharSequence progressTitle, CharSequence failureTitle,
+                      AfterInstall afterInstall, boolean backCancels, Runnable onDone) {
         ProgressBar bar = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
         bar.setIndeterminate(false);
         bar.setMax(1000);
@@ -36,23 +42,25 @@ final class ModelDownloadDialog {
         bar.setPadding(pad, pad, pad, 0);
         ModelDownloadTask.Handle[] handle = new ModelDownloadTask.Handle[1];
         AtomicBoolean cancelled = new AtomicBoolean();
+        Runnable cancel = () -> {
+            cancelled.set(true);
+            if (handle[0] != null) handle[0].cancel();
+        };
         LifecycleOwner owner = activity;
         DefaultLifecycleObserver observer = new DefaultLifecycleObserver() {
             @Override public void onDestroy(LifecycleOwner ignored) {
-                cancelled.set(true);
-                if (handle[0] != null) handle[0].cancel();
+                cancel.run();
             }
         };
         owner.getLifecycle().addObserver(observer);
         AlertDialog progress = new MaterialAlertDialogBuilder(activity)
                 .setTitle(progressTitle)
                 .setView(bar)
-                .setNegativeButton(android.R.string.cancel, (dialog, which) -> {
-                    cancelled.set(true);
-                    if (handle[0] != null) handle[0].cancel();
-                })
-                .setCancelable(false)
+                .setNegativeButton(android.R.string.cancel, (dialog, which) -> cancel.run())
+                .setCancelable(backCancels)
+                .setOnCancelListener(dialog -> cancel.run())
                 .show();
+        progress.setCanceledOnTouchOutside(false);
         ModelDownloadTask.start(filesDir, descriptor, new ModelDownloadTask.Listener() {
             @Override public void onStarted(ModelDownloadTask.Handle started) {
                 handle[0] = started;
@@ -98,7 +106,7 @@ final class ModelDownloadDialog {
                                     R.string.spoken_languages_download_failed, reason))
                             .setPositiveButton(R.string.spoken_languages_retry, (dialog, which) ->
                                     start(activity, filesDir, descriptor, progressTitle,
-                                            failureTitle, afterInstall, onDone))
+                                            failureTitle, afterInstall, backCancels, onDone))
                             .setNegativeButton(R.string.spoken_languages_later, (dialog, which) -> { })
                             .show();
                 });

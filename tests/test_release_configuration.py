@@ -889,7 +889,8 @@ class ReleaseConfigurationTest(unittest.TestCase):
         self.assertIn("ModelCatalog.curatedDownloads()", activity)
         self.assertIn("startDownload(model, origin)", activity)
         self.assertIn("hasUsableNetworkAccess()", activity)
-        self.assertIn("showNetworkAccessDialog(model, origin, null)", activity)
+        self.assertIn("showNetworkAccessDialog(continueChoice(() -> beginDownload(model, origin, language)))",
+                      activity)
         self.assertNotIn("showRemoveNetworkAccessDialog()", activity)
         self.assertIn("R.id.models_network_settings", activity)
         guidance = (ROOT / "app/src/main/java/dev/notune/transcribe/ModelGuidance.java").read_text()
