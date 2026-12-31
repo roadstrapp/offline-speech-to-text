@@ -47,6 +47,7 @@ javac -d "$OUT" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/ModelDownloadLifecycle.java" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/ModelDownloadTask.java" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/TinyAsrBatch.java" \
+  "$ROOT/app/src/main/java/dev/notune/transcribe/TinyAsrPublication.java" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/TinyAsrServiceTransfer.java" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/ModelImportTask.java" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/ModelImportLifecycle.java" \

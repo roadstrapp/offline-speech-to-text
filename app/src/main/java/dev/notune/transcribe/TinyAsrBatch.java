@@ -20,6 +20,7 @@ import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
 
@@ -33,7 +34,7 @@ final class TinyAsrBatch {
     private static final ReentrantLock WORKER_LOCK = new ReentrantLock();
     private static volatile Running active;
 
-    enum State { PENDING, READY, CANCELLED, STALE }
+    enum State { PENDING, READY, CANCELLED, STALE, COMPLETE }
 
     static final class Snapshot {
         final UUID token;
@@ -67,15 +68,17 @@ final class TinyAsrBatch {
         }
     }
 
-    /** Verified worker inputs. The future installer must fence publication and revalidate them. */
+    /** Verified worker inputs, fenced and revalidated before publication. */
     static final class Prepared {
         final Snapshot snapshot;
         final long selectionRevision;
+        final UUID stage;
         final List<Asset> assets;
 
         private Prepared(Request request, List<Asset> assets) {
             snapshot = new Snapshot(request);
             selectionRevision = request.revision;
+            stage = request.stage;
             this.assets = Collections.unmodifiableList(assets);
         }
     }
@@ -116,6 +119,7 @@ final class TinyAsrBatch {
     Snapshot begin(PackCoveragePlan plan, ModelDescriptor cachedDetector, long expectedRevision) throws IOException {
         List<Pin> pins = pinsFor(plan, cachedDetector);
         Request next = withWorker(() -> {
+            TinyAsrPublication.recover(filesDir);
             Request previous = withRecord(() -> {
                 if (selectionRevision.getAsLong() != expectedRevision) throw changed();
                 return read();
@@ -143,9 +147,11 @@ final class TinyAsrBatch {
 
     /** Recovery is passive. Only a new foreground invocation may run or retry this token. */
     Snapshot recover() throws IOException {
+        TinyAsrPublication.recover(filesDir);
         return withRecord(() -> {
             Request request = read();
             if (request == null) return null;
+            reconcileCompletion(request);
             if (runnable(request) && (request.revision != selectionRevision.getAsLong()
                     || resolve(request) == null)) {
                 request.state = State.STALE;
@@ -159,7 +165,9 @@ final class TinyAsrBatch {
     boolean cancel(UUID token) throws IOException {
         return withRecord(() -> {
             Request request = read();
-            if (request == null || !request.token.equals(token) || !runnable(request)) return false;
+            if (request == null || !request.token.equals(token)) return false;
+            reconcileCompletion(request);
+            if (!runnable(request)) return false;
             request.state = State.CANCELLED;
             write(request);
             Running worker = active;
@@ -171,6 +179,7 @@ final class TinyAsrBatch {
     /** Run on the service worker after a user action, with a handle also used for interruption. */
     Prepared run(UUID token, ModelDownloadTask.Handle handle, Progress progress) throws IOException {
         return withWorker(() -> {
+            TinyAsrPublication.recover(filesDir);
             Request request = withRecord(() -> {
                 Request current = requireCurrent(token);
                 current.state = State.PENDING;
@@ -218,6 +227,64 @@ final class TinyAsrBatch {
                 active = null;
             }
         });
+    }
+
+    /** Commit only the still-current, staged consent. A prepared result alone grants no write access. */
+    long publish(Prepared prepared, ModelDownloadTask.Handle handle) throws IOException {
+        return publish(prepared, handle, step -> {});
+    }
+
+    long publish(Prepared prepared, ModelDownloadTask.Handle handle, Consumer<String> checkpoint) throws IOException {
+        return withWorker(() -> {
+            TinyAsrPublication.recover(filesDir);
+            long previous = withRecord(() -> {
+                Request current = read();
+                if (current == null || !current.token.equals(prepared.snapshot.token)) throw changed();
+                long completed = reconcileCompletion(current);
+                if (completed != 0) return completed;
+                requirePrepared(prepared);
+                return 0L;
+            });
+            if (previous != 0) return previous;
+            Running worker = new Running(filesDir, prepared.snapshot.token, handle);
+            active = worker;
+            try {
+                List<TinyAsrPublication.VerifiedAsset> verified =
+                        TinyAsrPublication.verify(filesDir, prepared, handle::isStopped);
+                return withRecord(() -> {
+                    checkStopped(handle);
+                    Request current = requirePrepared(prepared);
+                    long committed = TinyAsrPublication.commit(filesDir, prepared, verified, handle::isStopped,
+                            checkpoint);
+                    current.state = State.COMPLETE;
+                    write(current);
+                    return committed;
+                });
+            } finally {
+                active = null;
+            }
+        });
+    }
+
+    private Request requirePrepared(Prepared prepared) throws IOException {
+        Request current = requireCurrent(prepared.snapshot.token);
+        if (current.state != State.READY || !current.stage.equals(prepared.stage)
+                || current.revision != prepared.selectionRevision || resolve(current) == null) throw changed();
+        return current;
+    }
+
+    /** The selection commit, not the request file, is the source of truth after process death. */
+    private long reconcileCompletion(Request request) throws IOException {
+        if (request.state != State.READY && request.state != State.COMPLETE) return 0;
+        SelectionRevision.State committed = SelectionRevision.read(filesDir);
+        if (!request.token.equals(committed.completedBatch) || committed.completedRevision != request.revision + 1) {
+            return 0;
+        }
+        if (request.state != State.COMPLETE) {
+            request.state = State.COMPLETE;
+            write(request);
+        }
+        return committed.completedRevision;
     }
 
     private File stage(Request request, ModelDescriptor descriptor, ModelDownloadTask.Handle handle,
@@ -279,6 +346,7 @@ final class TinyAsrBatch {
         Request request = read();
         if (request == null || !request.token.equals(token)) throw changed();
         if (request.state == State.CANCELLED) throw new IOException("Download cancelled.");
+        if (reconcileCompletion(request) != 0 || request.state == State.COMPLETE) throw changed();
         if (request.state == State.STALE || request.revision != selectionRevision.getAsLong()) {
             request.state = State.STALE;
             write(request);

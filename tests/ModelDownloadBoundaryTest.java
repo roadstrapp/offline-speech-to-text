@@ -40,6 +40,16 @@ public final class ModelDownloadBoundaryTest {
             assertEquals(0, none.openCount, "a new process never restarts the network by itself");
             return;
         }
+        if (args.length == 3 && "publish-batch".equals(args[0])) {
+            BatchFixture fixture = new BatchFixture(new File(args[1]).toPath());
+            TinyAsrBatch batch = fixture.publicationCoordinator(new ScriptedConnections()
+                    .add(200, APPROVED, headers()).add(200, APPROVED, headers()));
+            TinyAsrBatch.Prepared ready = fixture.preparePublication(batch);
+            batch.publish(ready, publicationHandle(), step -> {
+                if (step.equals(args[2])) Runtime.getRuntime().halt(73);
+            });
+            throw new AssertionError("No publication checkpoint named " + args[2]);
+        }
         if (args.length == 1) {
             Path files = new File(args[0]).toPath();
             ModelDescriptor pack = pack("crash", "cs", "sk");
@@ -85,6 +95,9 @@ public final class ModelDownloadBoundaryTest {
         legacySelectionUpgradesAndRetainsTheBatchReceipt();
         durableBatchStopsWhenItsDetectorFails();
         foregroundBatchAttemptPausesRetriesAndCancels();
+        durableBatchPublishesTheExactOrderedPlan();
+        durableBatchRejectsCancellationTamperingAndCollision();
+        durableBatchRecoversAtEachPublicationCheckpoint();
         aPackResumedAfterProcessDeathSavesItsLanguage();
         packsDownloadedInTurnKeepEachOthersLanguages();
         aFailedDetectorLeavesTheSavedLanguagesAlone();
@@ -339,6 +352,111 @@ public final class ModelDownloadBoundaryTest {
         fixture.assertPriorSelection();
     }
 
+    private static void durableBatchPublishesTheExactOrderedPlan() throws Exception {
+        BatchFixture fixture = new BatchFixture();
+        ScriptedConnections network = new ScriptedConnections()
+                .add(200, APPROVED, headers()).add(200, APPROVED, headers());
+        TinyAsrBatch batch = fixture.publicationCoordinator(network);
+        TinyAsrBatch.Prepared ready = fixture.preparePublication(batch);
+        long committed = batch.publish(ready, publicationHandle());
+        assertEquals(ready.selectionRevision + 1, committed, "the exact plan advances the revision once");
+        assertEquals(committed, batch.publish(ready, publicationHandle()), "the same commit is idempotent");
+        assertFalse(batch.cancel(ready.snapshot.token), "a published choice cannot be cancelled");
+        assertEquals(2, network.openCount, "publishing staged files is offline");
+        fixture.assertPublished(batch, committed);
+    }
+
+    private static void durableBatchRejectsCancellationTamperingAndCollision() throws Exception {
+        for (String blocker : new String[] {"cancel", "tamper", "collision", "interrupt", "selection"}) {
+            BatchFixture fixture = new BatchFixture();
+            TinyAsrBatch batch = fixture.publicationCoordinator(new ScriptedConnections()
+                    .add(200, APPROVED, headers()).add(200, APPROVED, headers()));
+            TinyAsrBatch.Prepared ready = fixture.preparePublication(batch);
+            Path collision = fixture.files.resolve("models").resolve(fixture.german.fileName);
+            if (blocker.equals("cancel")) assertTrue(batch.cancel(ready.snapshot.token), "cancel before commit wins");
+            if (blocker.equals("tamper")) Files.write(ready.assets.get(1).file.toPath(), new byte[APPROVED.length]);
+            if (blocker.equals("collision")) Files.writeString(collision, "other bytes");
+            long revision = ready.selectionRevision;
+            if (blocker.equals("selection")) {
+                try (SelectionRevision.Gate gate = SelectionRevision.enter(fixture.files.toFile())) {
+                    revision = gate.advance().revision;
+                }
+            }
+            ModelDownloadTask.Handle handle = publicationHandle();
+            try {
+                batch.publish(ready, handle, step -> {
+                    if (blocker.equals("interrupt") && step.equals("selection")) handle.interrupt();
+                });
+                throw new AssertionError("Publication should fail for " + blocker);
+            } catch (IOException expected) {
+                assertFalse(TinyAsrPublication.hasPending(fixture.files.toFile()), "no unfinished publication");
+            }
+            assertEquals(revision, SelectionRevision.read(fixture.files.toFile()).revision, "no new selection revision");
+            assertEquals("original.gguf", Files.readString(fixture.files.resolve("active_model")), "previous model");
+            assertEquals("sk", SpokenLanguages.fixedHint(fixture.files.toFile()), "previous language");
+            assertFalse(Files.exists(fixture.files.resolve(TinyAsrPublication.ACTIVE_SELECTION)), "no strict selection");
+            assertFalse(Files.exists(fixture.files.resolve("models").resolve(fixture.english.fileName)), "no companion");
+            if (blocker.equals("collision")) assertEquals("other bytes", Files.readString(collision), "no replacement");
+            else assertFalse(Files.exists(collision), "no new primary");
+        }
+    }
+
+    private static void durableBatchRecoversAtEachPublicationCheckpoint() throws Exception {
+        String[] checkpoints = {"journal", "receipt:" + ModelCatalog.tinyLanguageId().id, "asset:german",
+                "receipt:german", "asset:english", "receipt:english", "languages", "hint", "primary",
+                "selection", "commit"};
+        for (String checkpoint : checkpoints) {
+            BatchFixture fixture = new BatchFixture();
+            File filesDir = fixture.files.toFile();
+            long originalRevision = SelectionRevision.read(filesDir).revision;
+            Path strict = fixture.files.resolve(TinyAsrPublication.ACTIVE_SELECTION);
+            String priorName = "original-sk" + ModelInstaller.PACK_EXTENSION;
+            String priorStrict = "1\n" + originalRevision + "\nsk\n" + priorName + "\n\n";
+            Files.writeString(strict, priorStrict);
+            Files.writeString(fixture.files.resolve("active_model"), priorName);
+            Path priorReceipt = VerifiedModelProvenance.marker(filesDir, fixture.german.fileName).toPath();
+            Files.createDirectories(priorReceipt.getParent());
+            Files.writeString(priorReceipt, "preexisting receipt bytes\n");
+            Process child = new ProcessBuilder(new File(System.getProperty("java.home"), "bin/java").getPath(),
+                    "-cp", System.getProperty("java.class.path"), ModelDownloadBoundaryTest.class.getName(),
+                    "publish-batch", fixture.files.toString(), checkpoint).inheritIO().start();
+            try {
+                assertTrue(child.waitFor(10, java.util.concurrent.TimeUnit.SECONDS), "child ran through " + checkpoint);
+                assertEquals(73, child.exitValue(), "child died at " + checkpoint);
+            } finally {
+                if (child.isAlive()) child.destroyForcibly();
+            }
+            assertTrue(TinyAsrPublication.hasPending(filesDir), "admission is blocked after death at " + checkpoint);
+            ScriptedConnections none = new ScriptedConnections();
+            TinyAsrBatch batch = fixture.publicationCoordinator(none);
+            TinyAsrBatch.Snapshot request = batch.recover();
+            assertFalse(TinyAsrPublication.hasPending(filesDir), "recovery clears pending at " + checkpoint);
+            if (checkpoint.equals("commit")) {
+                fixture.assertPublished(batch, originalRevision + 1);
+                assertFalse(batch.cancel(request.token), "restart cannot revoke a committed result");
+            } else {
+                assertEquals(originalRevision, SelectionRevision.read(filesDir).revision, "prior revision restored");
+                assertEquals(priorName, Files.readString(fixture.files.resolve("active_model")), "prior model restored");
+                assertEquals("sk", SpokenLanguages.fixedHint(filesDir), "prior fixed language restored");
+                assertTrue(SpokenLanguages.read(filesDir).isEmpty(), "prior language list restored");
+                assertEquals(priorStrict, Files.readString(strict), "prior strict marker restored byte for byte");
+                assertEquals("preexisting receipt bytes\n", Files.readString(priorReceipt), "prior receipt restored");
+                for (ModelDescriptor pack : fixture.packs) {
+                    assertFalse(Files.exists(fixture.files.resolve("models").resolve(pack.fileName)), "hidden after rollback");
+                    Path part = ModelDownloadTask.batchDirectory(filesDir, request.token).toPath().resolve(pack.id + ".part");
+                    assertFileBytes(part, APPROVED, "exact hidden part available for explicit retry");
+                }
+                assertEquals(TinyAsrBatch.State.READY, request.state, "rollback recovers the original authorized request");
+                assertEquals(request.token, batch.recover().token, "repeat recovery is stable");
+            }
+            assertEquals(0, none.openCount, "process recovery performs no network work");
+        }
+    }
+
+    private static ModelDownloadTask.Handle publicationHandle() {
+        return new ModelDownloadTask.Handle(new AtomicBoolean());
+    }
+
     private static final class BatchFixture {
         final Path files;
         final AtomicLong revision = new AtomicLong(1);
@@ -375,6 +493,44 @@ public final class ModelDownloadBoundaryTest {
             return new TinyAsrBatch(files.toFile(), currentRevision, catalog::get,
                     (root, stage, descriptor, listener, handle) ->
                             ModelDownloadTask.stageForBatch(root, stage, descriptor, listener, handle, connections));
+        }
+
+        TinyAsrBatch publicationCoordinator(ScriptedConnections connections) {
+            return new TinyAsrBatch(files.toFile(), () -> {
+                try {
+                    return SelectionRevision.read(files.toFile()).revision;
+                } catch (IOException failure) {
+                    return -1;
+                }
+            }, catalog::get, (root, stage, descriptor, listener, handle) ->
+                    ModelDownloadTask.stageForBatch(root, stage, descriptor, listener, handle, connections));
+        }
+
+        TinyAsrBatch.Prepared preparePublication(TinyAsrBatch coordinator) throws Exception {
+            PackCoveragePlan choice = PackCoveragePlan.plan(java.util.Arrays.asList("de", "en"), null,
+                    Collections.emptyList(), packs, true);
+            long revision = SelectionRevision.read(files.toFile()).revision;
+            return run(coordinator, coordinator.begin(choice, detector, revision).token);
+        }
+
+        void assertPublished(TinyAsrBatch coordinator, long revision) throws Exception {
+            TinyAsrBatch.Snapshot complete = coordinator.recover();
+            assertEquals(TinyAsrBatch.State.COMPLETE, complete.state, "the committed receipt completes the request");
+            SelectionRevision.State state = SelectionRevision.read(files.toFile());
+            assertEquals(complete.token, state.completedBatch, "receipt identifies the exact request");
+            assertEquals(revision, state.completedRevision, "the commit receipt includes its revision");
+            assertEquals(german.fileName, Files.readString(files.resolve("active_model")), "first checked route is primary");
+            assertEquals(java.util.Arrays.asList("de", "en"), SpokenLanguages.read(files.toFile()), "selected route order");
+            assertEquals("", SpokenLanguages.fixedHint(files.toFile()), "multilingual publication removes the fixed hint");
+            String record = "1\n" + revision + "\nde,en\n" + german.fileName + "," + english.fileName
+                    + "\n" + detector.fileName + "\n";
+            assertEquals(record, Files.readString(files.resolve(TinyAsrPublication.ACTIVE_SELECTION)), "exact strict manifest");
+            for (ModelDescriptor pack : packs) {
+                File path = files.resolve("models").resolve(pack.fileName).toFile();
+                assertTrue(VerifiedModelProvenance.isVerified(files.toFile(), path, pack), "verified live model receipt");
+            }
+            File auxiliary = files.resolve(ModelInstaller.AUXILIARY_DIRECTORY).resolve(detector.fileName).toFile();
+            assertTrue(VerifiedModelProvenance.isVerified(files.toFile(), auxiliary, detector), "chosen detector receipt");
         }
 
         TinyAsrBatch.Prepared run(TinyAsrBatch coordinator, UUID token) throws IOException {

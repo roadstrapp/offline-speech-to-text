@@ -73,7 +73,7 @@ final class VerifiedModelProvenance {
                 .equals(model.getCanonicalFile().getParentFile());
     }
 
-    private static File marker(File filesDir, String fileName) {
+    static File marker(File filesDir, String fileName) {
         return new File(new File(filesDir, DIRECTORY), fileName + ".verified");
     }
 
