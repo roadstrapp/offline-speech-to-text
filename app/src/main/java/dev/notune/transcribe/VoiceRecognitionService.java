@@ -135,6 +135,8 @@ public class VoiceRecognitionService extends RecognitionService {
                         break;
                 }
             }
+        } catch (IOException unavailable) {
+            Log.d(TAG, "model selection unavailable for support check");
         } catch (RuntimeException malformed) {
             error = SpeechRecognizer.ERROR_CLIENT;
         }
@@ -146,8 +148,12 @@ public class VoiceRecognitionService extends RecognitionService {
         }
     }
 
-    private RecognitionModelReadiness modelReadiness(Intent intent, boolean requireLanguage) {
-        return modelReadiness(intent, requireLanguage, inProgressModel());
+    private RecognitionModelReadiness modelReadiness(Intent intent, boolean requireLanguage)
+            throws IOException {
+        ModelDescriptor transfer = inProgressModel();
+        try (NativeSelectionBridge.Guard ignored = NativeSelectionBridge.enter(getFilesDir())) {
+            return modelReadiness(intent, requireLanguage, transfer);
+        }
     }
 
     private static ModelDescriptor inProgressModel() {
@@ -179,18 +185,12 @@ public class VoiceRecognitionService extends RecognitionService {
         }
     }
 
-    private String pinModel(Intent intent, RecognitionModelReadiness admitted) {
-        String path = admitted.modelFile.getPath();
-        ModelDescriptor transfer = inProgressModel();
-        try (NativeSelectionBridge.Guard selection = NativeSelectionBridge.enter(getFilesDir())) {
-            String identity = snapshotModelIdentity(path);
-            if (identity == null) return null;
-            // Bind the file identity to verified readiness before handing it to a deferred job.
-            RecognitionModelReadiness checked = modelReadiness(intent, true, transfer);
-            return admitted.modelFile.equals(checked.modelFile)
-                    && admitted.languageTag.equals(checked.languageTag)
-                    ? selection.revision + "|" + identity : null;
-        } catch (IOException | UnsatisfiedLinkError unavailable) {
+    private static String pinModel(RecognitionModelReadiness readiness, long revision) {
+        if (readiness.modelFile == null) return null;
+        try {
+            String identity = snapshotModelIdentity(readiness.modelFile.getPath());
+            return identity == null ? null : revision + "|" + identity;
+        } catch (UnsatisfiedLinkError unavailable) {
             return null;
         }
     }
@@ -217,8 +217,16 @@ public class VoiceRecognitionService extends RecognitionService {
         try {
             if (recognizerIntent == null) throw new IllegalArgumentException();
             boolean requireLanguage = recognizerIntent.getBooleanExtra(EXTRA_REQUIRE_LANGUAGE, false);
-            readiness = modelReadiness(recognizerIntent, requireLanguage);
-            modelIdentity = readiness.modelFile == null ? null : pinModel(recognizerIntent, readiness);
+            ModelDescriptor transfer = inProgressModel();
+            try (NativeSelectionBridge.Guard selection = NativeSelectionBridge.enter(getFilesDir())) {
+                readiness = modelReadiness(recognizerIntent, requireLanguage, transfer);
+                modelIdentity = pinModel(readiness, selection.revision);
+            }
+        } catch (IOException unavailable) {
+            closeQuietly(callerAudio);
+            try { callback.error(SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE); }
+            catch (RemoteException ignored) {}
+            return;
         } catch (RuntimeException malformed) {
             closeQuietly(callerAudio);
             try { callback.error(SpeechRecognizer.ERROR_CLIENT); } catch (RemoteException ignored) {}
