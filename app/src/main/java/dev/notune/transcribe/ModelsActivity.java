@@ -109,8 +109,7 @@ public class ModelsActivity extends AppCompatActivity {
     private ModelDescriptor recommendedModel;
     private boolean recommendationUsesInstalledModel;
     private boolean recommendationUsesBundledModel;
-    private Spinner languageSpinner;
-    private List<String> languageTags = new ArrayList<>();
+    private ModelLanguageControls languages;
     private com.google.android.material.materialswitch.MaterialSwitch translateSwitch;
     private final Map<String, List<ModelDescriptor>> families = new LinkedHashMap<>();
     private final List<String> installedNames = new ArrayList<>();
@@ -152,7 +151,6 @@ public class ModelsActivity extends AppCompatActivity {
         downloadButton = findViewById(R.id.btn_download_recommended);
         recommendationText = findViewById(R.id.text_model_recommendation);
         goalSpinner = findViewById(R.id.spinner_model_goal);
-        languageSpinner = findViewById(R.id.spinner_language);
         translateSwitch = findViewById(R.id.switch_translate);
         transferCard = findViewById(R.id.card_transfer);
         transferText = findViewById(R.id.text_transfer);
@@ -202,8 +200,8 @@ public class ModelsActivity extends AppCompatActivity {
             showModelStatus(getString(R.string.models_loading));
             reloadModel(this);
         });
-        setupLanguageSpinner();
-        setupSpokenLanguages();
+        languages = languageControls();
+        languages.setup();
         setupThreadsSpinner();
         setupGoalSpinner();
         translateSwitch.setChecked(!readConfig("model_translate").isEmpty());
@@ -401,12 +399,10 @@ public class ModelsActivity extends AppCompatActivity {
         translateSwitch.setEnabled(!busy);
         findViewById(R.id.spinner_threads).setEnabled(!busy);
         retryButton.setEnabled(!busy && !manualReloadInFlight.get());
-        updateSpokenLanguagesUi();
+        languages.update();
         if (busy) {
             downloadButton.setEnabled(false);
-            languageSpinner.setEnabled(false);
-            findViewById(R.id.btn_spoken_languages).setEnabled(false);
-            findViewById(R.id.btn_spoken_languages_canary).setEnabled(false);
+            languages.disable();
         }
         transferCard.setVisibility(progress ? View.VISIBLE : View.GONE);
         if (full) {
@@ -779,133 +775,20 @@ public class ModelsActivity extends AppCompatActivity {
 
     // --- Language selection -------------------------------------------------
 
-    /**
-     * Locales offered in the language dropdown. The empty tag is the model's
-     * automatic mode; display names come from {@link Locale#getDisplayName()},
-     * so they follow the device language without needing translations. Tags a
-     * model doesn't support are never presented as an automatic recommendation.
-     */
-    static final String[] LANGUAGE_TAGS = {
-            "", "bg-BG", "hr-HR", "cs-CZ", "da-DK", "nl-NL", "en-US", "en-GB",
-            "et-EE", "fi-FI", "fr-FR", "de-DE", "el-GR", "hu-HU", "it-IT",
-            "lv-LV", "lt-LT", "mt-MT", "pl-PL", "pt-PT", "pt-BR", "ro-RO",
-            "ru-RU", "sk-SK", "sl-SI", "es-ES", "sv-SE", "uk-UA",
-            "ar-SA", "zh-CN", "hi-IN", "ja-JP", "ko-KR", "tr-TR", "ca", "id",
-            "vi", "he", "ms", "ta", "no", "th", "ur", "la", "mi", "ml", "cy",
-            "te", "fa", "bn", "sr", "az", "kn", "mk", "br", "eu", "is", "hy",
-            "ne", "mn", "bs", "kk", "sq", "sw", "gl", "mr", "pa", "si", "km",
-            "sn", "yo", "so", "af", "oc", "ka", "be", "tg", "sd", "gu", "am",
-            "yi", "lo", "uz", "fo", "ht", "ps", "tk", "nn", "sa", "lb", "my",
-            "bo", "tl", "mg", "as", "tt", "haw", "ln", "ha", "ba", "jw", "su",
-            "yue", "or",
-    };
-
-    private void setupLanguageSpinner() {
-        String stored = readConfig("model_language");
-        if (stored.equalsIgnoreCase("auto")) stored = "";
-        languageSpinner.setOnItemSelectedListener(null);
-
-        List<String> tags = new ArrayList<>(Arrays.asList(LANGUAGE_TAGS));
-        // A value from an older version (free-text field) stays selectable.
-        if (!stored.isEmpty() && !tags.contains(stored)) {
-            tags.add(stored);
-        }
-        languageTags = tags;
-
-        List<String> labels = new ArrayList<>(tags.size());
-        for (String tag : tags) {
-            labels.add(tag.isEmpty()
-                    ? getString(R.string.models_language_auto)
-                    : Locale.forLanguageTag(tag).getDisplayName() + " (" + tag + ")");
-        }
-
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(
-                this, R.layout.models_spinner, labels);
-        adapter.setDropDownViewResource(R.layout.models_spinner_option);
-        languageSpinner.setAdapter(adapter);
-        languageSpinner.setSelection(Math.max(0, tags.indexOf(stored)), false);
-        languageSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                String tag = tags.get(position);
-                String prior = readConfig("model_language");
-                if (tag.equals(prior) || (tag.isEmpty() && "auto".equalsIgnoreCase(prior))) return;
-                writeConfig("model_language", tag.isEmpty() ? "auto" : tag);
-                updateRecommendation();
-                ModelDescriptor activeModel = activeKnownModel();
-                snackbar(getString(!tag.isEmpty() && activeModel != null
-                        && !activeModel.supportsLanguage(tag)
-                        ? R.string.models_unsupported_language
-                        : R.string.models_language_saved));
-                reloadAfterPreferenceChange();
+    private ModelLanguageControls languageControls() {
+        return new ModelLanguageControls(this, new ModelLanguageControls.Host() {
+            @Override public ModelDescriptor activeModel() { return activeKnownModel(); }
+            @Override public boolean isVerified(ModelDescriptor model) { return ModelsActivity.this.isVerified(model); }
+            @Override public boolean busy() { return transferBusy(); }
+            @Override public String readConfig(String name) { return ModelsActivity.this.readConfig(name); }
+            @Override public void writeConfig(String name, String value) {
+                ModelsActivity.this.writeConfig(name, value);
             }
-
-            @Override
-            public void onNothingSelected(AdapterView<?> parent) {
-            }
-        });
-    }
-
-    /**
-     * "Languages I speak": with two or more the single-language spinner is superseded, because
-     * each recording picks its language from that list.
-     */
-    private void setupSpokenLanguages() {
-        findViewById(R.id.btn_spoken_languages).setOnClickListener(v -> {
-            if (transferBusy()) { snackbar(getString(R.string.models_busy)); return; }
-            ModelDescriptor active = activeKnownModel();
-            if (active != null && active.languageChoice == ModelDescriptor.Capability.UNSUPPORTED) {
-                try {
-                    SpokenLanguages.write(getFilesDir(), java.util.Collections.emptyList());
-                    setupLanguageSpinner();
-                    updateRecommendation();
-                    updateSpokenLanguagesUi();
-                    reloadAfterPreferenceChange();
-                } catch (IOException error) { snackbar(getString(R.string.spoken_languages_save_failed)); }
-                return;
-            }
-            List<String> codes = new ArrayList<>();
-            for (String tag : LANGUAGE_TAGS) {
-                if (!tag.isEmpty()) codes.add(Locale.forLanguageTag(tag).getLanguage());
-            }
-            codes.removeAll(SpokenLanguages.NOT_DETECTED);
-            SpokenLanguagesDialog.show(this, getFilesDir(), codes, active, () -> {
-                setupLanguageSpinner();
-                updateRecommendation();
-                updateSpokenLanguagesUi();
-                reloadAfterPreferenceChange();
-            });
-        });
-        updateSpokenLanguagesUi();
-    }
-
-    private void updateSpokenLanguagesUi() {
-        Button button = findViewById(R.id.btn_spoken_languages);
-        TextView unavailable = findViewById(R.id.text_spoken_languages_unavailable);
-        Button canaryAction = findViewById(R.id.btn_spoken_languages_canary);
-        ModelDescriptor active = activeKnownModel();
-        boolean ignoresChoice = active != null
-                && active.languageChoice == ModelDescriptor.Capability.UNSUPPORTED;
-        String summary = SpokenLanguagesDialog.summary(getFilesDir());
-        button.setText(summary == null
-                ? getString(R.string.spoken_languages_button)
-                : getString(R.string.spoken_languages_button_set, summary));
-        if (ignoresChoice && summary != null) button.setText(R.string.spoken_languages_clear_list);
-        button.setEnabled(!ignoresChoice || summary != null);
-        languageSpinner.setEnabled(summary == null || ignoresChoice);
-        languageSpinner.setAlpha(summary == null || ignoresChoice ? 1f : 0.5f);
-        unavailable.setVisibility(ignoresChoice ? View.VISIBLE : View.GONE);
-        canaryAction.setVisibility(ignoresChoice ? View.VISIBLE : View.GONE);
-        if (!ignoresChoice) return;
-        unavailable.setText(getString(R.string.spoken_languages_unavailable,
-                ModelPresentation.nameForFile(active.fileName)));
-        ModelDescriptor canary = ModelCatalog.findByFileName("canary-1b-v2-Q4_K_M.gguf");
-        boolean installed = isVerified(canary);
-        canaryAction.setText(installed
-                ? R.string.spoken_languages_use_canary : R.string.spoken_languages_get_canary);
-        canaryAction.setOnClickListener(v -> {
-            if (installed) selectModel(canary.fileName);
-            else if (canary != null) showModelDetails(canary);
+            @Override public void languagesChanged() { updateRecommendation(); }
+            @Override public void reload() { reloadAfterPreferenceChange(); }
+            @Override public void showMessage(int message) { snackbar(getString(message)); }
+            @Override public void open(ModelDescriptor model) { showModelDetails(model); }
+            @Override public void use(ModelDescriptor model) { selectModel(model.fileName); }
         });
     }
 
@@ -1084,9 +967,7 @@ public class ModelsActivity extends AppCompatActivity {
         recommendationUsesBundledModel = false;
         recommendationUsesInstalledModel = false;
         recommendedModel = null;
-        int position = languageSpinner.getSelectedItemPosition();
-        String languageTag = position >= 0 && position < languageTags.size()
-                ? languageTags.get(position) : "";
+        String languageTag = languages.selectedTag();
         List<String> spoken = SpokenLanguages.read(getFilesDir());
         // A fresh device locale can inform suggestions without silently locking recognition.
         if (languageTag.isEmpty() && readConfig("model_language").isEmpty()
