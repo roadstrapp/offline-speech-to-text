@@ -371,9 +371,11 @@ impl ModelSource {
     }
 
     fn matches(&self, path: &Path, file: Option<&crate::granite_acoustic::ModelFile>) -> bool {
-        self.path == path && file.is_some_and(|f| {
-            self.identity.as_ref() == Some(&f.identity) && f.identity.matches(path)
-        })
+        file.is_some_and(|file| self.matches_identity(path, &file.identity))
+    }
+
+    fn matches_identity(&self, path: &Path, identity: &crate::granite_acoustic::Identity) -> bool {
+        self.path == path && self.identity.as_ref() == Some(identity) && identity.matches(path)
     }
 }
 
@@ -389,29 +391,36 @@ enum Weights {
     TinyAsr(crate::tiny_asr::Model),
 }
 
+fn reuse_or_load<T, E>(
+    previous: Option<T>,
+    compatible: impl FnOnce(&T) -> bool,
+    load: impl FnOnce() -> Result<T, E>,
+) -> Result<T, E> {
+    // Filtering consumes mismatched weights before the new loader runs.
+    match previous.filter(compatible) {
+        Some(weights) => Ok(weights),
+        None => load(),
+    }
+}
+
 impl SpeechModel {
     fn open(
         path: &Path,
         file: Option<&crate::granite_acoustic::ModelFile>,
         previous: Option<Self>,
     ) -> Result<Self, String> {
-        // Drop mismatched weights before allocating a different model.
-        if let Some(model) = previous.filter(|old| old.source.matches(path, file)) {
-            return Ok(model);
-        }
-        let weights = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            if crate::tiny_asr::is_pack(path) {
-                crate::tiny_asr::Model::open(path).map(Weights::TinyAsr)
-            } else {
-                transcribe_cpp::Model::load_with(path, &model_load_options())
-                    .map(Weights::TranscribeCpp)
-                    .map_err(|e| e.to_string())
-            }
-        }))
-        .map_err(|_| "model loader rejected this file".to_string())??;
-        Ok(Self {
-            source: ModelSource::after_load(path, file),
-            weights,
+        reuse_or_load(previous, |old| old.source.matches(path, file), || {
+            let weights = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if crate::tiny_asr::is_pack(path) {
+                    crate::tiny_asr::Model::open(path).map(Weights::TinyAsr)
+                } else {
+                    transcribe_cpp::Model::load_with(path, &model_load_options())
+                        .map(Weights::TranscribeCpp)
+                        .map_err(|e| e.to_string())
+                }
+            }))
+            .map_err(|_| "model loader rejected this file".to_string())??;
+            Ok(Self { source: ModelSource::after_load(path, file), weights })
         })
     }
 }
@@ -1325,6 +1334,13 @@ struct LoadedEngine {
     engine: Arc<Mutex<Engine>>,
 }
 
+impl LoadedEngine {
+    fn into_reusable_model(self) -> Option<SpeechModel> {
+        // A pinned request owns the whole engine until it finishes.
+        Arc::try_unwrap(self.engine).ok()?.into_inner().ok().map(|engine| engine.speech_model)
+    }
+}
+
 /// Keep admission metadata outside the engine's inference lock.
 static GLOBAL_ENGINE: Lazy<Mutex<Option<LoadedEngine>>> = Lazy::new(|| Mutex::new(None));
 
@@ -1423,6 +1439,23 @@ pub fn is_engine_loaded() -> bool {
     GLOBAL_ENGINE.lock().unwrap().is_some()
 }
 
+fn take_global_engine_for_reload() -> Option<LoadedEngine> {
+    let mut active = GLOBAL_ENGINE.lock().unwrap();
+    ACTIVE_THREADS.store(0, Ordering::Relaxed);
+    active.take()
+}
+
+/// A pending load has the only right to replace the stale global engine.
+/// Leave it reachable while playback subtitles may still look it up.
+fn take_stale_model() -> Option<SpeechModel> {
+    let mut old = None;
+    crate::subtitle::with_inactive_subtitles(|| {
+        old = take_global_engine_for_reload();
+        true
+    });
+    old.and_then(LoadedEngine::into_reusable_model)
+}
+
 /// Drops the loaded engine and clears the load state so the next
 /// `ensure_loaded*` call reloads with the current model selection. Waits for
 /// an in-flight load to finish first, so a reload can't race a load of the
@@ -1433,14 +1466,7 @@ pub fn reset() {
     while matches!(*state, LoadState::Loading) {
         state = cvar.wait(state).unwrap();
     }
-    let old = GLOBAL_ENGINE.lock().unwrap().take();
-    // Never take a model from a pinned job or a poisoned session. An active
-    // transcription can keep using its own engine to completion.
-    let previous = old
-        .and_then(|loaded| Arc::try_unwrap(loaded.engine).ok())
-        .and_then(|engine| engine.into_inner().ok())
-        .map(|engine| engine.speech_model);
-    ACTIVE_THREADS.store(0, Ordering::Relaxed);
+    let previous = take_global_engine_for_reload().and_then(LoadedEngine::into_reusable_model);
     *state = LoadState::Idle(previous);
 }
 
@@ -1925,25 +1951,30 @@ impl TinyAsrLoadSnapshot {
     /// Returns the Ready status only after installation under the shared gate.
     /// A discarded success or error yields `None` and leaves the current engine
     /// intact. The caller can recapture when the app is ready to try again.
-    pub(crate) fn load_and_publish(
+    fn load_and_publish(
         self,
         translate: bool,
         threads: Option<i32>,
+        previous: Option<SpeechModel>,
         gate: &mut impl SelectionRevisionGate,
     ) -> Result<Option<&'static str>, String> {
         let Self { revision, files_dir, languages, inventory, inputs } = self;
         let primary = &inputs[0];
-        let candidate = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            crate::tiny_asr::Model::open(&primary.load_path())
-        }))
-        .map_err(|_| "model loader rejected this file".to_string())
-        .and_then(std::convert::identity)
-        .and_then(|weights| Engine::load_pack(
-            SpeechModel {
-                source: ModelSource { path: primary.path.clone(), identity: Some(primary.identity.clone()) },
-                weights: Weights::TinyAsr(weights),
+        let speech_model = reuse_or_load(
+            previous,
+            |model| model.source.matches_identity(&primary.path, &primary.identity),
+            || {
+                let weights = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    crate::tiny_asr::Model::open(&primary.load_path())
+                })).map_err(|_| "model loader rejected this file".to_string())??;
+                Ok::<_, String>(SpeechModel {
+                    source: ModelSource { path: primary.path.clone(), identity: Some(primary.identity.clone()) },
+                    weights: Weights::TinyAsr(weights),
+                })
             },
-            None, &languages, translate, threads.unwrap_or_else(|| automatic_threads(2)), files_dir,
+        );
+        let candidate = speech_model.and_then(|model| Engine::load_pack(
+            model, None, &languages, translate, threads.unwrap_or_else(|| automatic_threads(2)), files_dir,
             inventory,
         ));
         let installed = publish_current_pack(revision, &inputs, candidate, gate, |engine| {
@@ -2165,12 +2196,15 @@ fn do_load(
                 Ok((revision, configuration))
             },
         )?;
+        // The configuration is valid and the load reservation is held. Do
+        // not release a usable engine if the selection itself cannot be read.
+        let previous = previous.take().or_else(take_stale_model);
         let accepted = if let Some(snapshot) = configuration.exact.take() {
             notify_status(env, target, "Loading TinyASR packs...");
             let mut gate = AndroidSelectionGate { env, target, files_dir };
-            snapshot.load_and_publish(configuration.translate, configuration.threads, &mut gate)?.is_some()
+            snapshot.load_and_publish(configuration.translate, configuration.threads, previous, &mut gate)?.is_some()
         } else {
-            let candidate = configuration.load_legacy(env, target, files_dir, previous.take());
+            let candidate = configuration.load_legacy(env, target, files_dir, previous);
             let mut gate = AndroidSelectionGate { env, target, files_dir };
             publish_current_pack(revision, &[], candidate, &mut gate, |engine| {
                 install_engine(engine, revision)
@@ -2287,6 +2321,56 @@ mod tests {
 
     fn unexpected_receipt_check(_: &[&str], _: &str) -> Result<bool, String> {
         panic!("receipt check outside a carried TinyASR selection");
+    }
+
+    #[test]
+    fn reload_keeps_compatible_weights_and_drops_changed_weights_before_opening() {
+        use super::reuse_or_load;
+        use std::sync::Arc;
+
+        let original = Arc::new("original weights");
+        let observed = Arc::downgrade(&original);
+        let reused = reuse_or_load(Some(original), |_| true, || -> Result<_, ()> {
+            panic!("opened weights for an unchanged model");
+        }).unwrap();
+        assert!(Arc::ptr_eq(&observed.upgrade().unwrap(), &reused));
+
+        let replacement = reuse_or_load(Some(reused), |_| false, || {
+            assert!(observed.upgrade().is_none());
+            Ok::<_, ()>(Arc::new("replacement weights"))
+        }).unwrap();
+        assert_eq!(*replacement, "replacement weights");
+    }
+
+    #[test]
+    #[ignore = "requires a local whisper-base.en GGUF fixture"]
+    fn stale_gguf_recovers_idle_weights_and_preserves_a_pinned_request() {
+        use super::{current_engine, get_engine, install_engine, take_stale_model, Engine, RecognitionRequest};
+        use std::{os::unix::fs::symlink, sync::Arc};
+
+        let files = SelectionFiles::new();
+        let path = files.0.join("models/whisper-base.en.gguf");
+        symlink(std::env::var_os("OSTT_GGUF_TEST_MODEL").unwrap(), &path).unwrap();
+        let load = |previous| Engine::load(&path, None, &[], false, Some(2), files.0.clone(), previous).unwrap();
+
+        assert!(install_engine(load(None), 10).is_none());
+        assert!(current_engine(11).is_none());
+        let first = Arc::downgrade(&get_engine().unwrap());
+        let reusable = take_stale_model().expect("an idle stale engine should hand off its weights");
+        assert!(first.upgrade().is_none());
+        let identity = reusable.source.identity.as_ref().unwrap().request_key();
+        assert!(install_engine(load(Some(reusable)), 11).is_none());
+
+        let (pinned, _) = current_engine(11).unwrap();
+        assert!(current_engine(12).is_none());
+        assert!(take_stale_model().is_none(), "do not take weights from a request pin");
+        assert!(get_engine().is_none());
+        let request = RecognitionRequest {
+            language: Some("en".into()),
+            model_identity: Some(format!("11|{identity}")),
+            ..Default::default()
+        };
+        assert!(pinned.lock().unwrap().begin_request_transcription(&request).is_ok());
     }
 
     #[test]
@@ -2494,7 +2578,7 @@ mod tests {
             "1\n3\nen,de\nen-es-it-pt.tzf.gz,fr-de.tzf.gz\ntinylid.bin.gz\n",
             3, "en-es-it-pt.tzf.gz", &languages, &files.0, unexpected_receipt_check,
         ).unwrap().unwrap();
-        assert_eq!(capture().load_and_publish(false, Some(2), &mut gate).unwrap(), Some("Ready"));
+        assert_eq!(capture().load_and_publish(false, Some(2), None, &mut gate).unwrap(), Some("Ready"));
         let installed = get_engine().unwrap();
         {
             let engine = installed.lock().unwrap();
@@ -2513,7 +2597,7 @@ mod tests {
             assert!(engine.begin_request_transcription(&request).is_ok());
         }
         files.put("models/fr-de.tzf.gz", b"damaged");
-        assert!(capture().load_and_publish(false, Some(2), &mut gate).is_err());
+        assert!(capture().load_and_publish(false, Some(2), None, &mut gate).is_err());
         assert!(std::sync::Arc::ptr_eq(&installed, &get_engine().unwrap()));
 
         *gate.0.lock().unwrap() = 4;
@@ -2521,7 +2605,10 @@ mod tests {
         files.put(super::MODEL_LANGUAGE_FILE, b"en");
         files.put(super::ACTIVE_TINY_ASR_SELECTION, b"1\n4\nen\nen-es-it-pt.tzf.gz\n\n");
         let selection = super::LoadConfiguration::capture(&files.0, 4, unexpected_receipt_check).unwrap().exact.unwrap();
-        assert_eq!(selection.load_and_publish(false, Some(2), &mut gate).unwrap(), Some("Ready"));
+        drop(installed);
+        let reusable = super::take_stale_model().unwrap();
+        assert!(selection.inputs[0].identity.matches(&reusable.source.path));
+        assert_eq!(selection.load_and_publish(false, Some(2), Some(reusable), &mut gate).unwrap(), Some("Ready"));
         assert!(super::current_engine(3).is_none());
         let now = super::current_engine(4).unwrap().0;
         let engine = now.lock().unwrap();
