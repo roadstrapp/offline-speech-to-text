@@ -1,6 +1,5 @@
 package dev.notune.transcribe;
 
-import android.Manifest;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -21,7 +20,6 @@ import android.service.notification.StatusBarNotification;
 
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.ServiceCompat;
-import androidx.core.content.PermissionChecker;
 
 /** Sole owner for long-running microphone capture and on-device inference. */
 public final class ForegroundRecordingService extends Service {
@@ -137,18 +135,7 @@ public final class ForegroundRecordingService extends Service {
         if (TransientResultVault.global().peek() != null) return false;
         if (!ForegroundRecordingActivity.hasUsableModel(this)) return false;
         if (!ForegroundRecordingActivity.hasVisibleMicrophonePermission(this)) return false;
-        if (Build.VERSION.SDK_INT >= 33
-                && PermissionChecker.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-                != PermissionChecker.PERMISSION_GRANTED) return false;
-        NotificationManager nm = getSystemService(NotificationManager.class);
-        if (Build.VERSION.SDK_INT >= 24 && !nm.areNotificationsEnabled()) return false;
-        if (Build.VERSION.SDK_INT >= 26) {
-            NotificationChannel channel = nm.getNotificationChannel(CHANNEL_ID);
-            if (channel == null || channel.getImportance() == NotificationManager.IMPORTANCE_NONE) {
-                return false;
-            }
-        }
-        return true;
+        return ResultNotification.canPost(this);
     }
 
     private void startSession(int startId) {

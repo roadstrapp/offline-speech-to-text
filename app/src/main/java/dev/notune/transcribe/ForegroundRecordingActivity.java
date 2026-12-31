@@ -185,14 +185,12 @@ public final class ForegroundRecordingActivity extends Activity {
             return "Notification permission is required for recording controls. Allow it in notification settings.";
         }
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-        if (Build.VERSION.SDK_INT >= 24 && !nm.areNotificationsEnabled()) {
+        if (!nm.areNotificationsEnabled()) {
             return "Notifications are disabled. Enable them before recording in other apps.";
         }
-        if (Build.VERSION.SDK_INT >= 26) {
-            NotificationChannel channel = nm.getNotificationChannel(ForegroundRecordingService.CHANNEL_ID);
-            if (channel != null && channel.getImportance() == NotificationManager.IMPORTANCE_NONE) {
-                return "The Active recording notification channel is blocked. Enable it before recording.";
-            }
+        NotificationChannel channel = nm.getNotificationChannel(ForegroundRecordingService.CHANNEL_ID);
+        if (channel != null && channel.getImportance() == NotificationManager.IMPORTANCE_NONE) {
+            return "The Active recording notification channel is blocked. Enable it before recording.";
         }
         return null;
     }

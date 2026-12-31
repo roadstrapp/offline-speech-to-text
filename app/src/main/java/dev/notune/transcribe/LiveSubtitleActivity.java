@@ -119,11 +119,7 @@ public class LiveSubtitleActivity extends Activity {
             serviceIntent.putExtra("code", resultCode);
             serviceIntent.putExtra("data", data);
             
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(serviceIntent);
-            } else {
-                startService(serviceIntent);
-            }
+            startForegroundService(serviceIntent);
             finish();
         }
     }

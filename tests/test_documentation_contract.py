@@ -81,7 +81,7 @@ class DocumentationContractTest(unittest.TestCase):
         self.assertNotIn("FOREGROUND_SERVICE_MEDIA_PROCESSING", manifest)
 
         for expected in (
-                "PermissionChecker.checkSelfPermission", "FOREGROUND_SERVICE_IMMEDIATE",
+                "FOREGROUND_SERVICE_IMMEDIATE",
                 "NOTIFICATION_POLL_INTERVAL_MS = 500L", "CAPTURE_TIMEOUT_MS = 10 * 60_000L",
                 "INFERENCE_TIMEOUT_MS = 150_000L", "ServiceCompat.startForeground",
                 "ServiceCompat.stopForeground", "confirmActiveNotificationAbsentThen",
@@ -94,6 +94,13 @@ class DocumentationContractTest(unittest.TestCase):
         self.assertIn("cancelAndFinish(generation", service)
         self.assertIn("if (!discard(intent)) stopIfNoActiveSession(startId)", service)
         self.assertIn("if (!stopForTranscription(intent)) stopIfNoActiveSession(startId)", service)
+        self.assertIn("ResultNotification.canPost(this)",
+                      self._method_body(service, "boolean canStartCapture()"))
+        notification = (ROOT / "app/src/main/java/dev/notune/transcribe/ResultNotification.java").read_text()
+        can_post = self._method_body(notification, "canPost(Context context)")
+        for expected in ("PermissionChecker.checkSelfPermission", "POST_NOTIFICATIONS",
+                         "areNotificationsEnabled()", "NotificationManager.IMPORTANCE_NONE"):
+            self.assertIn(expected, can_post)
         on_start = self._method_body(service, "onStartCommand(Intent intent, int flags, int startId)")
         self.assertNotIn("stopSelfResult(startId)", on_start)
         self.assertGreaterEqual(on_start.count("stopIfNoActiveSession(startId)"), 5)
