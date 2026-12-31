@@ -1171,6 +1171,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
                     back.onBackPressed();
                 }
                 check(expected.isEmpty(), "missing curated versions " + expected);
+                verifyPackLanguageSearch((ModelsActivity) current, catalog, back);
                 back.onBackPressed();
                 check(current.findViewById(R.id.btn_models_import).performClick(), "missing manual import");
                 check(current.findViewById(R.id.btn_model_links).isShown(), "manual links missing");
@@ -1981,6 +1982,72 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
         runSafelyOnMainSync(() -> current.finish());
         waitForIdleSync();
         current = null;
+    }
+
+    private static void verifyPackLanguageSearch(ModelsActivity activity, android.view.ViewGroup catalog,
+                                                  androidx.activity.OnBackPressedDispatcher back) {
+        check(catalog.findViewWithTag(ModelCatalog.TINY_ASR).performClick(), "TinyASR catalog missing");
+        check(countPackRows(catalog) == 16, "catalog must show all 16 packs before searching");
+        View find = activity.findViewById(R.id.models_pack_find_action);
+        check(find.isShown() && find.performClick(), "find control must be visible and actionable");
+        android.widget.EditText query = activity.findViewById(R.id.models_pack_query);
+        query.setText("English");
+        check(countPackRows(catalog) == 2 && catalog.findViewWithTag("tinyasr-en-es-it-pt") != null
+                && catalog.findViewWithTag("tinyasr-en-ru-uk") != null, "English should find both packs");
+        query.setText("Español");
+        check(countPackRows(catalog) == 1, "Español should find one pack");
+        check(catalog.findViewWithTag("tinyasr-en-es-it-pt").performClick(), "Spanish pack details missing");
+        check(activity.findViewById(R.id.models_details).isShown(), "search result did not open details");
+        back.onBackPressed();
+        query = activity.findViewById(R.id.models_pack_query);
+        check(query.getText().toString().equals("Español") && countPackRows(catalog) == 1,
+                "returning from details lost the language filter");
+        query.setText("Deutsch");
+        check(countPackRows(catalog) == 1 && catalog.findViewWithTag("tinyasr-fr-de") != null,
+                "Deutsch should find the French/German pack");
+        query.setText("Afrikaans");
+        ModelDescriptor nordic = ModelCatalog.findById("tinyasr-nl-sv-no-da-is-af");
+        View pack = catalog.findViewWithTag(nordic.id);
+        check(countPackRows(catalog) == 1 && pack != null, "Afrikaans should find the six-language pack");
+        java.util.ArrayList<View> labels = new java.util.ArrayList<>();
+        pack.findViewsWithText(labels, ModelPresentation.languageList(nordic), View.FIND_VIEWS_WITH_TEXT);
+        check(pack.isFocusable() && pack.isClickable() && !labels.isEmpty(),
+                "the matching row must retain its full language list and action");
+        query.setText("Japan");
+        labels.clear();
+        catalog.findViewsWithText(labels, activity.getString(R.string.models_pack_no_matches),
+                View.FIND_VIEWS_WITH_TEXT);
+        check(countPackRows(catalog) == 0 && !labels.isEmpty(), "a missing language should show empty guidance");
+        query.setText("");
+        check(countPackRows(catalog) == 16, "clearing the field lost packs");
+        back.onBackPressed();
+        check(activity.findViewById(R.id.models_pack_query) == null && countPackRows(catalog) == 16,
+                "back should close search and keep the catalog open");
+        back.onBackPressed();
+        check(catalog.findViewWithTag(ModelCatalog.TINY_ASR) != null, "back lost the families page");
+
+        android.widget.LinearLayout header = new android.widget.LinearLayout(activity);
+        android.widget.EditText largeInput = new ModelsUi(activity).packTitle(header, ModelCatalog.TINY_ASR,
+                "Afrikaans", () -> {}, ignored -> {});
+        largeInput.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 2 * largeInput.getTextSize());
+        float density = activity.getResources().getDisplayMetrics().density;
+        int width = Math.round(density * 272);
+        header.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        header.layout(0, 0, width, header.getMeasuredHeight());
+        View close = header.findViewById(R.id.models_pack_find_action);
+        check(close.getWidth() >= Math.round(density * 48) && close.getHeight() >= Math.round(density * 48),
+                "large text reduced the search action touch target");
+        check(largeInput.getRight() <= close.getLeft() || close.getRight() <= largeInput.getLeft(),
+                "large text made the search field and action overlap");
+    }
+
+    private static int countPackRows(android.view.ViewGroup catalog) {
+        int rows = 0;
+        for (int position = 0; position < catalog.getChildCount(); position++) {
+            if (catalog.getChildAt(position).getId() == R.id.models_version) rows++;
+        }
+        return rows;
     }
 
     private static void check(boolean condition, String reason) {

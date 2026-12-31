@@ -63,6 +63,10 @@
     <string name="models_language_translate_unavailable">The active model does not translate to English. Your translation preference still applies to compatible models.</string>
     <string name="models_language_desc_short">Choose Automatic to let supported models detect the language.</string>
     <string name="models_translate_desc_short">Compatible models translate speech into English, including in live subtitles.</string>
+    <string name="models_pack_find">Find a language</string>
+    <string name="models_pack_no_matches">No matching languages</string>
+    <item name="models_pack_find_action" type="id"/>
+    <item name="models_pack_query" type="id"/>
     <item name="models_compare" type="id"/>
     <item name="models_family" type="id"/>
     <item name="models_version" type="id"/>

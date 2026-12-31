@@ -4,12 +4,18 @@ import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextWatcher;
 import android.text.format.Formatter;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
+import android.widget.EditText;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -117,25 +123,104 @@ final class ModelsUi {
                boolean enabled, Runnable onAction) {
         LinearLayout row = group(narrow ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         row.setPadding(0, dp(onAction != null && actionId == R.id.models_compare ? 16 : 8), 0, dp(12));
+        TextView view = titleText(title);
+        if (narrow) row.addView(view, MATCH_PARENT, WRAP_CONTENT);
+        else row.addView(view, new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
+        if (onAction != null) {
+            row.addView(titleAction(actionLabel, actionId, actionIcon, enabled, onAction), WRAP_CONTENT, WRAP_CONTENT);
+        }
+        parent.addView(row, MATCH_PARENT, WRAP_CONTENT);
+    }
+
+    private TextView titleAction(int label, int id, int icon, boolean enabled, Runnable onAction) {
+        int color = enabled ? ACCENT : MUTED;
+        TextView action = text(context.getString(label), 16, color, true);
+        action.setId(id);
+        action.setGravity(Gravity.CENTER_VERTICAL);
+        action.setMinHeight(dp(48));
+        startIcon(action, icon, 20, color);
+        clickable(action, onAction);
+        action.setEnabled(enabled);
+        return action;
+    }
+
+    private TextView titleText(String title) {
         TextView view = text(title, 33, TEXT, true);
         view.setLetterSpacing(-0.035f);
         view.setMinHeight(dp(48));
         view.setGravity(Gravity.CENTER_VERTICAL);
         ViewCompat.setAccessibilityHeading(view, true);
-        if (narrow) row.addView(view, MATCH_PARENT, WRAP_CONTENT);
-        else row.addView(view, new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
-        if (onAction != null) {
-            int color = enabled ? ACCENT : MUTED;
-            TextView action = text(context.getString(actionLabel), 16, color, true);
-            action.setId(actionId);
-            action.setGravity(Gravity.CENTER_VERTICAL);
-            action.setMinHeight(dp(48));
-            startIcon(action, actionIcon, 20, color);
-            clickable(action, onAction);
-            action.setEnabled(enabled);
-            row.addView(action, WRAP_CONTENT, WRAP_CONTENT);
+        return view;
+    }
+
+    EditText packTitle(LinearLayout parent, String title, String query, Runnable toggle,
+                       Consumer<String> queryChanged, boolean setupEnabled, Runnable setup) {
+        LinearLayout row = group(LinearLayout.HORIZONTAL);
+        row.setPadding(0, dp(8), 0, dp(12));
+        EditText input = null;
+        TextView heading = titleText(title);
+        TextView setupAction = setup == null ? null : titleAction(R.string.spoken_languages_button,
+                R.id.models_tinyasr_language_setup, R.drawable.ostt_globe, setupEnabled, setup);
+        boolean stackSetup = setupAction != null && packTitleNeedsStack(parent, heading, setupAction);
+        if (query == null) {
+            row.addView(heading, new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
+        } else {
+            input = new EditText(context);
+            input.setId(R.id.models_pack_query);
+            input.setMinHeight(dp(48));
+            input.setTextSize(17);
+            input.setTextColor(context.getColor(TEXT));
+            input.setHintTextColor(context.getColor(MUTED));
+            input.setHint(R.string.models_pack_find);
+            input.setSingleLine(true);
+            input.setInputType(InputType.TYPE_CLASS_TEXT);
+            input.setImeOptions(EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+            input.setText(query);
+            input.setSelection(query.length());
+            input.addTextChangedListener(new TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence value, int start, int count, int after) {}
+                @Override public void onTextChanged(CharSequence value, int start, int before, int count) {
+                    queryChanged.accept(value.toString());
+                }
+                @Override public void afterTextChanged(Editable value) {}
+            });
+            row.addView(input, new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
         }
-        parent.addView(row, MATCH_PARENT, WRAP_CONTENT);
+        if (setupAction != null && !stackSetup) row.addView(setupAction, WRAP_CONTENT, WRAP_CONTENT);
+        ImageButton action = new ImageButton(context);
+        action.setId(R.id.models_pack_find_action);
+        action.setImageResource(query == null ? R.drawable.ostt_find : R.drawable.ic_close);
+        action.setImageTintList(ColorStateList.valueOf(context.getColor(ACCENT)));
+        action.setContentDescription(context.getString(
+                query == null ? R.string.models_pack_find : android.R.string.cancel));
+        action.setPadding(dp(12), dp(12), dp(12), dp(12));
+        clickable(action, toggle);
+        row.addView(action, dp(48), dp(48));
+        if (stackSetup) {
+            LinearLayout header = group(LinearLayout.VERTICAL);
+            row.setPadding(0, dp(8), 0, 0);
+            header.setPadding(0, 0, 0, dp(12));
+            header.addView(row, MATCH_PARENT, WRAP_CONTENT);
+            header.addView(setupAction, WRAP_CONTENT, WRAP_CONTENT);
+            parent.addView(header, MATCH_PARENT, WRAP_CONTENT);
+        } else {
+            parent.addView(row, MATCH_PARENT, WRAP_CONTENT);
+        }
+        return input;
+    }
+
+    private boolean packTitleNeedsStack(LinearLayout parent, TextView heading, TextView action) {
+        if (narrow) return true;
+        int unspecified = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
+        heading.measure(unspecified, unspecified);
+        action.measure(unspecified, unspecified);
+        int width = parent.getWidth();
+        if (width == 0) {
+            View container = (View) parent.getParent();
+            width = dp(context.getResources().getConfiguration().screenWidthDp)
+                    - container.getPaddingStart() - container.getPaddingEnd();
+        }
+        return heading.getMeasuredWidth() + action.getMeasuredWidth() + dp(48) > width;
     }
 
     void section(LinearLayout parent, int label, boolean checked) {

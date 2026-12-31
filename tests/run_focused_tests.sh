@@ -21,8 +21,10 @@ javac --release 8 -d "$OUT" \
 javac -d "$OUT" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/HomeNavigation.java" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/ModelPresentation.java" \
+  "$ROOT/app/src/main/java/dev/notune/transcribe/PackLanguageSearch.java" \
   "$ROOT/tests/HomeNavigationTest.java" \
   "$ROOT/tests/ModelPresentationTest.java" \
+  "$ROOT/tests/PackLanguageSearchTest.java" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/RecognitionModelReadiness.java" \
   "$ROOT/tests/RecognitionModelReadinessTest.java" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/AutoStopDelay.java" \
@@ -92,6 +94,7 @@ javac -d "$OUT" \
   "$ROOT/tests/BluetoothMicPolicyTest.java"
 java -ea -cp "$OUT" dev.notune.transcribe.HomeNavigationTest
 java -ea -cp "$OUT" dev.notune.transcribe.ModelPresentationTest
+java -ea -cp "$OUT" dev.notune.transcribe.PackLanguageSearchTest
 java -ea -cp "$OUT" dev.notune.transcribe.RecognitionModelReadinessTest
 java -ea -cp "$OUT" dev.notune.transcribe.BehaviorTest
 java -ea -cp "$OUT" dev.notune.transcribe.ImeKeepAliveStateTest

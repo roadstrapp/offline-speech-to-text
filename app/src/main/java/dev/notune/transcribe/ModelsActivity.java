@@ -14,9 +14,12 @@ import android.provider.Settings;
 import android.text.format.Formatter;
 import android.util.Log;
 import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.Spinner;
@@ -80,6 +83,7 @@ public class ModelsActivity extends AppCompatActivity {
     private static final String ARGUMENT = "argument";
     private static final String RIGHT_ID = "right";
     private static final String SCROLL_Y = "scrollY";
+    private static final String PACK_QUERY = "packQuery";
     private static final String EXPANDED = "expanded";
 
     // Consume a setup tap once. Restoring this activity from a saved task or process
@@ -101,6 +105,7 @@ public class ModelsActivity extends AppCompatActivity {
     private LinearLayout actions;
     private LinearLayout modelList;
     private LinearLayout downloadCatalog;
+    private EditText packQueryInput;
     private TextView statusText;
     private TextView activeSummaryText;
     private Button importButton;
@@ -141,7 +146,10 @@ public class ModelsActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         ModelDownloadService.recoverInterrupted(this);
         getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
-            @Override public void handleOnBackPressed() { handleBackNavigation(); }
+            @Override public void handleOnBackPressed() {
+                if (packQueryInput != null) togglePackSearch();
+                else handleBackNavigation();
+            }
         });
         setContentView(R.layout.activity_models);
         OsttNavigation.bind(this, R.id.navigation_models);
@@ -265,6 +273,7 @@ public class ModelsActivity extends AppCompatActivity {
     private void showPage(Bundle next) {
         modelChoice++;
         current().putInt(SCROLL_Y, scroll.getScrollY());
+        hidePackKeyboard();
         routes.add(next);
         page = next.getInt(EXTRA_PAGE);
         renderPage();
@@ -280,6 +289,7 @@ public class ModelsActivity extends AppCompatActivity {
 
     private void handleBackNavigation() {
         modelChoice++;
+        hidePackKeyboard();
         if (IMPORT_LIFECYCLE.isRunning()) {
             new MaterialAlertDialogBuilder(this)
                     .setMessage(R.string.models_import_leave_body)
@@ -396,6 +406,12 @@ public class ModelsActivity extends AppCompatActivity {
         boolean full = progress && (expanded || IMPORT_LIFECYCLE.isRunning());
         boolean home = !full && page == PAGE_HOME;
         boolean preferences = !full && page == PAGE_PREFERENCES;
+        boolean packs = !full && page == PAGE_VERSIONS
+                && ModelCatalog.TINY_ASR.equals(current().getString(ARGUMENT));
+        if (!packs) hidePackKeyboard();
+        int packCursor = packQueryInput != null && packQueryInput.hasFocus()
+                ? packQueryInput.getSelectionEnd() : -1;
+        packQueryInput = null;
         header.removeAllViews();
         actions.removeAllViews();
         downloadCatalog.removeAllViews();
@@ -430,12 +446,7 @@ public class ModelsActivity extends AppCompatActivity {
         }
         String title = titleOf(current());
         setTitle(title);
-        if (tinyAsrSubmitter != null && showingTinyAsr()) {
-            ui.title(header, title, R.string.spoken_languages_button, R.id.models_tinyasr_language_setup,
-                    R.drawable.ostt_globe, !busy, this::openTinyAsrLanguageSetup);
-        } else {
-            ui.title(header, title, home ? this::compareDefault : null);
-        }
+        if (!packs) ui.title(header, title, home ? this::compareDefault : null);
         if (progress) {
             LinearLayout recovery = findViewById(R.id.models_recovery);
             recovery.removeAllViews();
@@ -457,6 +468,10 @@ public class ModelsActivity extends AppCompatActivity {
                 ui.action(actions, false, getString(R.string.models_remove_network_action),
                         R.drawable.ostt_lock, this::openAppSettings).setId(R.id.models_network_settings);
                 break;
+        }
+        if (packQueryInput != null && packCursor >= 0) {
+            packQueryInput.requestFocus();
+            packQueryInput.setSelection(Math.min(packCursor, packQueryInput.length()));
         }
     }
 
@@ -570,8 +585,31 @@ public class ModelsActivity extends AppCompatActivity {
     /** Packs differ only by language, so each row is just its languages. */
     private void renderPacks(List<ModelDescriptor> packs) {
         List<ModelDescriptor> inUse = ModelGuidance.packsInUse(getFilesDir(), activeKnownModel());
-        for (ModelDescriptor pack : PackSetup.sorted(packs, installedPacks::contains,
-                PackSetup.wanted(getFilesDir(), Locale.getDefault().getLanguage()))) {
+        Locale locale = Locale.getDefault();
+        List<ModelDescriptor> sorted = PackSetup.sorted(packs, installedPacks::contains,
+                PackSetup.wanted(getFilesDir(), locale.getLanguage()));
+        Bundle route = current();
+        packQueryInput = ui.packTitle(header, ModelCatalog.TINY_ASR, route.getString(PACK_QUERY),
+                this::togglePackSearch, query -> {
+                    route.putString(PACK_QUERY, query);
+                    renderPackMatches(PackLanguageSearch.filter(sorted, query, locale), inUse);
+                    scroll.scrollTo(0, 0);
+                }, !transferBusy(), tinyAsrSubmitter == null ? null : this::openTinyAsrLanguageSetup);
+        if (packQueryInput != null) {
+            packQueryInput.setOnEditorActionListener((view, action, event) -> {
+                if (action != EditorInfo.IME_ACTION_SEARCH) return false;
+                hidePackKeyboard();
+                return true;
+            });
+        }
+        renderPackMatches(PackLanguageSearch.filter(sorted, route.getString(PACK_QUERY, ""), locale),
+                inUse);
+    }
+
+    private void renderPackMatches(List<ModelDescriptor> packs, List<ModelDescriptor> inUse) {
+        downloadCatalog.removeAllViews();
+        if (packs.isEmpty()) ui.note(downloadCatalog, 0, getString(R.string.models_pack_no_matches));
+        for (ModelDescriptor pack : packs) {
             String state = !installedPacks.contains(pack) ? null : getString(
                     inUse.contains(pack) ? R.string.models_in_use : R.string.models_installed);
             View row = ui.row(downloadCatalog, 0, ModelPresentation.languageList(pack), state, size(pack), false,
@@ -616,6 +654,38 @@ public class ModelsActivity extends AppCompatActivity {
         File root = getFilesDir();
         boolean detector = SpokenLanguages.verifiedPackDetector(root, checked) != null;
         return PackCoveragePlan.plan(checked, activeKnownModel(), ModelGuidance.installedPacks(root), packs, detector);
+    }
+
+    private void togglePackSearch() {
+        Bundle route = current();
+        if (route.containsKey(PACK_QUERY)) {
+            hidePackKeyboard();
+            route.remove(PACK_QUERY);
+            renderPage();
+            View action = findViewById(R.id.models_pack_find_action);
+            if (action != null) action.requestFocus();
+            return;
+        }
+        route.putString(PACK_QUERY, "");
+        renderPage();
+        scroll.scrollTo(0, 0);
+        EditText input = packQueryInput;
+        if (input == null) return;
+        input.requestFocus();
+        input.post(() -> {
+            if (packQueryInput == input && input.hasFocus()) {
+                getSystemService(InputMethodManager.class).showSoftInput(input,
+                        InputMethodManager.SHOW_IMPLICIT);
+            }
+        });
+    }
+
+    private void hidePackKeyboard() {
+        if (packQueryInput != null && packQueryInput.hasFocus()) {
+            getSystemService(InputMethodManager.class).hideSoftInputFromWindow(
+                    packQueryInput.getWindowToken(), 0);
+            packQueryInput.clearFocus();
+        }
     }
 
     private void showModelDetails(ModelDescriptor model) {
