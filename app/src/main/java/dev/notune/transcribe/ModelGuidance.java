@@ -61,10 +61,13 @@ final class ModelGuidance {
 
     static List<String> installedPackLanguages(java.io.File filesDir, ModelDescriptor activePack,
                                                List<String> spoken, String hint, ModelDescriptor pendingPack) {
-        if (spoken.size() < 2) {
-            return packLanguages(activePack, spoken, hint);
-        }
-        List<ModelDescriptor> selected = selectInstalledPacks(filesDir, activePack, spoken, pendingPack);
+        return coveredPackLanguages(packsInUse(filesDir, activePack, spoken, pendingPack), spoken, hint);
+    }
+
+    /** The requested languages covered by the active pack and its chosen companions. */
+    static List<String> coveredPackLanguages(List<ModelDescriptor> selected, List<String> spoken, String hint) {
+        if (selected.isEmpty()) return java.util.Collections.emptyList();
+        if (spoken.size() < 2) return packLanguages(selected.get(0), spoken, hint);
         java.util.Set<String> chosen = new java.util.LinkedHashSet<>();
         for (String code : spoken) {
             String wantedLang = new java.util.Locale(code).getLanguage();
@@ -79,23 +82,21 @@ final class ModelGuidance {
         return new java.util.ArrayList<>(chosen);
     }
 
-    /** Whether the active pack or a companion pack loaded for {@code spoken} supports {@code tag}. */
-    static boolean installedPacksSupportLanguage(
-            java.io.File filesDir, ModelDescriptor activePack, List<String> spoken, String tag) {
-        if (activePack.supportsLanguage(tag)) return true;
-        if (spoken.size() < 2) return false;
-        for (ModelDescriptor pack : selectInstalledPacks(filesDir, activePack, spoken, null)) {
-            if (pack.supportsLanguage(tag)) return true;
-        }
-        return false;
-    }
-
     /** The packs the engine loads together: the active one and its companions. Empty for other models. */
     static List<ModelDescriptor> packsInUse(java.io.File filesDir, ModelDescriptor active) {
         if (active == null || !isLanguagePack(active)) return java.util.Collections.emptyList();
-        List<String> spoken = SpokenLanguages.read(filesDir);
+        return packsInUse(filesDir, active, SpokenLanguages.read(filesDir));
+    }
+
+    static List<ModelDescriptor> packsInUse(java.io.File filesDir, ModelDescriptor active, List<String> spoken) {
+        if (active == null || !isLanguagePack(active)) return java.util.Collections.emptyList();
+        return packsInUse(filesDir, active, spoken, null);
+    }
+
+    private static List<ModelDescriptor> packsInUse(
+            java.io.File filesDir, ModelDescriptor active, List<String> spoken, ModelDescriptor pendingPack) {
         return spoken.size() < 2 ? java.util.Collections.singletonList(active)
-                : selectInstalledPacks(filesDir, active, spoken, null);
+                : selectInstalledPacks(filesDir, active, spoken, pendingPack);
     }
 
     /** Verified packs in {@code models/}, by file name. */

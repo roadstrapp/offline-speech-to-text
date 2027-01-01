@@ -22,6 +22,7 @@ public final class RecognitionModelReadinessTest {
         check(root, null, "qaa", UNSUPPORTED);
         check(root, null, "en--US", INVALID);
         check(root, null, "", INVALID);
+        checkAdvisoryDefault(root, whisper, "qaa", PENDING);
 
         File active = select(root, whisper, true);
         RecognitionModelReadiness german = check(root, null, "DE_de", READY);
@@ -34,6 +35,8 @@ public final class RecognitionModelReadinessTest {
         SpokenLanguages.write(root, Arrays.asList("en", "de"));
         check(root, null, null, SETUP_REQUIRED);
         check(root, ModelCatalog.languageId(), "de", PENDING);
+        checkAdvisoryDefault(root, ModelCatalog.languageId(), "de", PENDING);
+        checkAdvisoryDefault(root, null, "en--US", SETUP_REQUIRED);
         Files.delete(new File(root, SpokenLanguages.LIST_FILE).toPath());
 
         try (RandomAccessFile damaged = new RandomAccessFile(active, "rw")) {
@@ -121,11 +124,18 @@ public final class RecognitionModelReadinessTest {
         check(multi, null, null, SETUP_REQUIRED);
         check(multi, ModelCatalog.tinyLanguageId(), null, PENDING);
         check(multi, ModelCatalog.languageId(), null, PENDING);
+        checkAdvisoryDefault(multi, ModelCatalog.tinyLanguageId(), "en-US", PENDING);
+        checkAdvisoryDefault(multi, null, "ru", SETUP_REQUIRED);
         installAux(multi, ModelCatalog.tinyLanguageId());
         check(multi, null, null, READY);
         check(multi, null, "sk", READY);
         check(multi, null, "en-US", READY);
         check(multi, null, "de", UNSUPPORTED);
+        RecognitionModelReadiness advisory = RecognitionModelReadiness.evaluateRequest(
+                multi, false, null, "en-US", false);
+        assert advisory.state == READY && "en-US".equals(advisory.languageTag);
+        assert advisory.modelFile.getName().equals(plCsSk.fileName);
+        checkAdvisoryDefault(multi, null, "de", READY);
 
         // Adding a third installed pack covers a third language automatically.
         installPack(multi, frDe, true);
@@ -168,6 +178,14 @@ public final class RecognitionModelReadinessTest {
                 ModelGuidance.installedPackLanguages(multi, plCsSk, Arrays.asList("sk", "en", "de"), ""));
         check(multi, null, null, READY);
         check(multi, null, "de", UNSUPPORTED);
+    }
+
+    private static void checkAdvisoryDefault(File root, ModelDescriptor transfer, String language,
+            RecognitionModelReadiness.State expected) {
+        RecognitionModelReadiness result = RecognitionModelReadiness.evaluateRequest(
+                root, false, transfer, language, false);
+        assert result.state == expected : language + ": " + result.state + " != " + expected;
+        assert result.languageTag == null && result.modelFile == null : language;
     }
 
     private static File installPack(File root, ModelDescriptor model, boolean verified) throws Exception {
@@ -214,7 +232,8 @@ public final class RecognitionModelReadinessTest {
 
     private static RecognitionModelReadiness check(File dir, ModelDescriptor transfer,
             String language, RecognitionModelReadiness.State expected) {
-        RecognitionModelReadiness result = RecognitionModelReadiness.evaluate(dir, false, transfer, language);
+        RecognitionModelReadiness result = RecognitionModelReadiness.evaluateRequest(
+                dir, false, transfer, language, true);
         assert result.state == expected : "Expected " + expected + ", got " + result.state;
         return result;
     }

@@ -23,41 +23,32 @@ final class RecognitionModelReadiness {
         this.modelFile = modelFile;
     }
 
-    static RecognitionModelReadiness evaluate(File filesDir, boolean bundled,
-            ModelDescriptor transfer, String requested) {
+    static RecognitionModelReadiness evaluateRequest(File filesDir, boolean bundled,
+            ModelDescriptor transfer, String requested, boolean requireLanguage) {
         boolean providerLanguage = requested == null || DEFAULT_LANGUAGE.equalsIgnoreCase(requested.trim());
         String tag = providerLanguage ? null : normalize(requested);
-        if (!providerLanguage && tag == null) return result(State.INVALID, null);
+        if (requireLanguage && !providerLanguage && tag == null) return result(State.INVALID, null);
+        String requiredTag = requireLanguage ? tag : null;
         File selected = SpeechModelInventory.selectedModel(filesDir);
         if (selected != null) {
             ModelDescriptor model = ModelCatalog.findByFileName(selected.getName());
             if (!hasModelHeader(selected)) {
                 if (!bundled && !SpeechModelInventory.hasRetainedBuiltInModel(filesDir)) {
-                    return withoutModel(tag, transfer);
+                    return withoutModel(requiredTag, transfer);
                 }
             } else if (VerifiedModelProvenance.isVerified(filesDir, selected, model)) {
-                return withModel(filesDir, selected, model, tag, transfer);
+                return withModel(filesDir, selected, model, tag, requiredTag, transfer);
             } else {
                 // A user import can use a catalog filename. Its capabilities are still unknown.
-                return result(State.UNKNOWN, tag);
+                return result(State.UNKNOWN, requiredTag);
             }
         }
         File retained = new File(new File(filesDir, "builtin-model"), DefaultModelContract.FILE_NAME);
         if (bundled || (SpeechModelInventory.hasRetainedBuiltInModel(filesDir)
                 && hasGgufHeader(retained))) {
-            return withModel(filesDir, retained, ModelCatalog.verifiedDefault(), tag, transfer);
+            return withModel(filesDir, retained, ModelCatalog.verifiedDefault(), tag, requiredTag, transfer);
         }
-        return withoutModel(tag, transfer);
-    }
-
-    static RecognitionModelReadiness evaluateRequest(File filesDir, boolean bundled,
-            ModelDescriptor transfer, String requested, boolean requireLanguage) {
-        RecognitionModelReadiness readiness = evaluate(filesDir, bundled, transfer, requested);
-        if (requested != null && !requireLanguage && readiness.state != State.READY) {
-            // Existing callers may supply a locale without expecting it to override the provider.
-            return evaluate(filesDir, bundled, transfer, null);
-        }
-        return readiness;
+        return withoutModel(requiredTag, transfer);
     }
 
     /** Keeps BCP 47 matching strict and permits the locale syntax used by older Android callers. */
@@ -72,46 +63,52 @@ final class RecognitionModelReadiness {
     }
 
     private static RecognitionModelReadiness withModel(File filesDir, File modelFile, ModelDescriptor model,
-            String tag, ModelDescriptor transfer) {
+            String tag, String requiredTag, ModelDescriptor transfer) {
+        if (model.languages.isEmpty()) return result(State.UNKNOWN, requiredTag);
         List<String> spoken = SpokenLanguages.read(filesDir);
-        if (tag != null) {
-            if (model.languages.isEmpty()) return result(State.UNKNOWN, tag);
-            boolean supportedByModel = canChoose(model, tag)
-                    || (ModelGuidance.isLanguagePack(model)
-                        && ModelGuidance.installedPacksSupportLanguage(filesDir, model, spoken, tag));
-            if (!supportedByModel) {
-                return result(canChoose(transfer, tag) ? State.PENDING : State.UNSUPPORTED, tag);
+        List<ModelDescriptor> packs = ModelGuidance.packsInUse(filesDir, model, spoken);
+        if (tag != null && !canChoose(model, tag) && !packsSupportLanguage(packs, tag)) {
+            if (requiredTag != null) {
+                return result(canChoose(transfer, tag) ? State.PENDING : State.UNSUPPORTED, requiredTag);
             }
+            // Existing callers may supply a locale without expecting it to override the provider.
+            tag = null;
         }
-        if (model.languages.isEmpty()) return result(State.UNKNOWN, tag);
         // Keep this aligned with language_selection::model_policy. The shared engine
         // still needs to load the user's configuration before applying a request hint.
-        if (ModelGuidance.isLanguagePack(model)) {
+        if (!packs.isEmpty()) {
             // Keep this aligned with language_selection::plan_pack_routes.
-            int languages = ModelGuidance.installedPackLanguages(
-                    filesDir, model, spoken, SpokenLanguages.fixedHint(filesDir)).size();
-            if (languages == 0) return result(State.SETUP_REQUIRED, tag);
+            int languages = ModelGuidance.coveredPackLanguages(packs, spoken,
+                    spoken.size() < 2 ? SpokenLanguages.fixedHint(filesDir) : "").size();
+            if (languages == 0) return result(State.SETUP_REQUIRED, requiredTag);
             if (languages > 1 && !SpokenLanguages.detectorInstalled(filesDir, model)) {
-                return withoutDetector(filesDir, model, tag, transfer);
+                return withoutDetector(filesDir, model, requiredTag, transfer);
             }
         } else if (SpokenLanguages.needsDetector(spoken)) {
             if (ModelGuidance.isEnglishOnly(model)) {
-                if (ModelGuidance.excludesEnglish(model, spoken)) return result(State.SETUP_REQUIRED, tag);
+                if (ModelGuidance.excludesEnglish(model, spoken)) return result(State.SETUP_REQUIRED, requiredTag);
             } else if (ModelGuidance.isAutomaticGranite(model)) {
-                if (!model.languages.containsAll(spoken)) return result(State.SETUP_REQUIRED, tag);
+                if (!model.languages.containsAll(spoken)) return result(State.SETUP_REQUIRED, requiredTag);
             } else if (!"Parakeet".equals(model.architecture)) {
                 for (String code : spoken) {
-                    if (!model.supportsLanguage(code)) return result(State.SETUP_REQUIRED, tag);
+                    if (!model.supportsLanguage(code)) return result(State.SETUP_REQUIRED, requiredTag);
                 }
                 if (!SpokenLanguages.detectorInstalled(filesDir, model)) {
-                    return withoutDetector(filesDir, model, tag, transfer);
+                    return withoutDetector(filesDir, model, requiredTag, transfer);
                 }
             }
         } else if (ModelCatalog.CANARY_FLASH_FILE.equals(model.fileName)
                 && !model.supportsLanguage(SpokenLanguages.fixedHint(filesDir))) {
-            return result(State.SETUP_REQUIRED, tag);
+            return result(State.SETUP_REQUIRED, requiredTag);
         }
         return new RecognitionModelReadiness(State.READY, tag, tag == null ? null : modelFile);
+    }
+
+    private static boolean packsSupportLanguage(List<ModelDescriptor> packs, String tag) {
+        for (ModelDescriptor pack : packs) {
+            if (pack.supportsLanguage(tag)) return true;
+        }
+        return false;
     }
 
     private static RecognitionModelReadiness withoutDetector(
