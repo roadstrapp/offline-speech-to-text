@@ -2,6 +2,7 @@ package dev.notune.transcribe;
 
 import android.app.Instrumentation;
 import android.content.ComponentName;
+import android.content.Context;
 import android.content.Intent;
 import android.media.AudioFormat;
 import android.os.Bundle;
@@ -143,18 +144,7 @@ final class CallerAudioProviderDeviceTest {
     @android.annotation.TargetApi(33)
     static void verifyTinyAsrEnglishAndGerman(Instrumentation fixture) throws Exception {
         byte[] english = benchmarkPcm(fixture);
-        MessageDigest germanDigest = MessageDigest.getInstance("SHA-256");
-        byte[] german;
-        // FLEURS CC-BY-4.0, de_de test utterance 1738. The release overlay supplies the exact WAV.
-        try (DigestInputStream input = new DigestInputStream(
-                fixture.getContext().getAssets().open("fleurs-de.wav"), germanDigest)) {
-            german = readPcm16(input);
-        }
-        StringBuilder digest = new StringBuilder(64);
-        for (byte value : germanDigest.digest()) digest.append(String.format(java.util.Locale.ROOT, "%02x", value & 255));
-        if (!"5ced4640ec223bd9f59601722534acbb2f47087c71167529c513741a86cdae01".contentEquals(digest)) {
-            throw new AssertionError("German audio digest mismatch");
-        }
+        byte[] german = germanTinyAsrPcm(fixture);
         SpeechRecognizer[] recognizer = new SpeechRecognizer[1];
         fixture.runOnMainSync(() -> recognizer[0] = SpeechRecognizer.createSpeechRecognizer(
                 fixture.getTargetContext(), new ComponentName(fixture.getTargetContext(), VoiceRecognitionService.class)));
@@ -167,6 +157,35 @@ final class CallerAudioProviderDeviceTest {
             fixture.runOnMainSync(() -> recognizer[0].destroy());
             fixture.waitForIdleSync();
         }
+    }
+
+    static byte[] germanTinyAsrPcm(Instrumentation fixture) throws Exception {
+        // FLEURS CC-BY-4.0, de_de test utterance 1738. The release overlay supplies the exact WAV.
+        return verifiedTinyAsrPcm(fixture.getContext(), "fleurs-de.wav",
+                "5ced4640ec223bd9f59601722534acbb2f47087c71167529c513741a86cdae01");
+    }
+
+    static byte[] verifiedTinyAsrPcm(Context context, String asset, String expectedSha256)
+            throws Exception {
+        MessageDigest wavDigest = MessageDigest.getInstance("SHA-256");
+        byte[] pcm;
+        try (DigestInputStream input = new DigestInputStream(context.getAssets().open(asset), wavDigest)) {
+            pcm = readPcm16(input);
+        }
+        StringBuilder digest = new StringBuilder(64);
+        for (byte value : wavDigest.digest()) digest.append(String.format(java.util.Locale.ROOT, "%02x", value & 255));
+        if (!expectedSha256.contentEquals(digest)) throw new AssertionError(asset + " audio digest mismatch");
+        return pcm;
+    }
+
+    static String recognizeTinyAsrAutomatic(Instrumentation fixture, SpeechRecognizer recognizer,
+            byte[] pcm, int timeoutSeconds) throws Exception {
+        Outcome outcome = attempt(fixture, recognizer, pcm, false, null, 0, 0, null, false, timeoutSeconds);
+        if (outcome.error != 0 || outcome.feederFailed || outcome.text == null || outcome.text.isEmpty()) {
+            throw new AssertionError("Automatic TinyASR caller PCM failed, error=" + outcome.error
+                    + ", feeder_failed=" + outcome.feederFailed);
+        }
+        return outcome.text;
     }
 
     private static void verifyNamedTinyAsr(Instrumentation fixture, SpeechRecognizer recognizer,
@@ -736,6 +755,13 @@ final class CallerAudioProviderDeviceTest {
     private static Outcome attempt(Instrumentation fixture, SpeechRecognizer recognizer,
             byte[] pcm, boolean stop, ArrayList<String> biasingWords, int leadingMs, int trailingMs,
             String language, boolean requireLanguage) throws Exception {
+        return attempt(fixture, recognizer, pcm, stop, biasingWords, leadingMs, trailingMs,
+                language, requireLanguage, 45);
+    }
+
+    private static Outcome attempt(Instrumentation fixture, SpeechRecognizer recognizer,
+            byte[] pcm, boolean stop, ArrayList<String> biasingWords, int leadingMs, int trailingMs,
+            String language, boolean requireLanguage, int timeoutSeconds) throws Exception {
         CountDownLatch terminal = new CountDownLatch(1);
         CountDownLatch ready = new CountDownLatch(1);
         java.util.concurrent.atomic.AtomicBoolean feederFailed = new java.util.concurrent.atomic.AtomicBoolean();
@@ -792,7 +818,7 @@ final class CallerAudioProviderDeviceTest {
                 }
             }, "caller-audio-device-fixture");
             feeder.start();
-            if (!terminal.await(45, TimeUnit.SECONDS)) throw new AssertionError("caller service timed out");
+            if (!terminal.await(timeoutSeconds, TimeUnit.SECONDS)) throw new AssertionError("caller service timed out");
             writer.close();
             feeder.join(5000);
             if (feeder.isAlive()) throw new AssertionError("caller feeder did not stop; provider error=" + error[0]);

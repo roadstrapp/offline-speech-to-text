@@ -66,6 +66,24 @@ final class FileApiDeviceTest {
         test.finish(code, fixture.report);
     }
 
+    static String recognizeTinyAsrAutomatic(Instrumentation test, SpeechRecognizer recognizer,
+            byte[] pcm, int timeoutSeconds) throws Exception {
+        FileApiDeviceTest fixture = new FileApiDeviceTest(test);
+        fixture.recognizer = recognizer;
+        check(fixture.directory.isDirectory() || fixture.directory.mkdirs(), "fixture directory");
+        String name = "file-api-tinyasr-automatic.wav";
+        try {
+            File audio = fixture.writeWav(name, pcm, 1);
+            Outcome outcome = fixture.recognize(fixture.request(fixture.uri(audio), null, false), timeoutSeconds);
+            check(outcome.error == 0 && outcome.results == 1 && outcome.ready && outcome.endOfSpeech,
+                    "Automatic TinyASR file failed, error=" + outcome.error + ", results=" + outcome.results
+                            + ", ready=" + outcome.ready + ", end_of_speech=" + outcome.endOfSpeech);
+            return outcome.text;
+        } finally {
+            Files.deleteIfExists(new File(fixture.directory, name).toPath());
+        }
+    }
+
     /**
      * Measures the existing caller-audio path ({@code EXTRA_AUDIO_SOURCE}) with a long saved
      * recording: {@code minutes} of the public clip streamed through a pipe, unpaced or at

@@ -52,13 +52,16 @@ final class TinyAsrBatchDeviceCheck {
                     "Missing verified receipt for " + artifact.id);
         }
 
+        JSONObject evidence = new JSONObject().put("loaded_committed_revision", request.completedRevision)
+                .put("english_pack_sha256", ENGLISH.sha256).put("german_pack_sha256", GERMAN.sha256)
+                .put("detector_sha256", DETECTOR.sha256).put("network_requests", 0);
+        if ("tinyasr-en-de-auto".equals(phase)) {
+            return evidence.put("automatic_routes", TinyAsrAutomaticRouteDeviceCheck.run(test, request.completedRevision));
+        }
         CallerAudioProviderDeviceTest.verifyTinyAsrEnglishAndGerman(test);
         require(NativeSelectionBridge.isLoaded(files, request.completedRevision),
                 "Named recognition did not load the committed revision");
-        return new JSONObject().put("loaded_committed_revision", request.completedRevision)
-                .put("english_route", true).put("german_route", true)
-                .put("english_pack_sha256", ENGLISH.sha256).put("german_pack_sha256", GERMAN.sha256)
-                .put("detector_sha256", DETECTOR.sha256).put("network_requests", 0)
+        return evidence.put("english_route", true).put("german_route", true)
                 .put("foreground_resume", foregroundResume);
     }
 
