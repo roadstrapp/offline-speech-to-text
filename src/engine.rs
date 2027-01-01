@@ -67,6 +67,8 @@ pub(crate) struct TranscriptionJob {
     corrections: Option<Vec<crate::personal_corrections::Rule>>,
     text: String,
     output_language: crate::transcript_cleanup::OutputLanguage,
+    /// Language continuity belongs to this TinyASR request and its ordered windows.
+    tiny_asr_language: Option<String>,
     /// Private hypotheses for immutable existing long-input windows. Never
     /// delivered piecemeal or joined at a silence-only boundary.
     prepared_windows: usize,
@@ -190,6 +192,7 @@ mod transcript_diagnostic_tests {
             text: String::new(),
             requested_language: None,
             output_language: crate::transcript_cleanup::OutputLanguage::Other,
+            tiny_asr_language: None,
             prepared_windows: 0,
             prepared_text: String::new(),
             window_joins: Vec::new(),
@@ -299,6 +302,13 @@ impl LanguageDetector {
 
     /// The language of this clip among the user's own, as a recognition hint.
     fn detect(&mut self, samples: &[f32]) -> String {
+        let mut previous = self.previous.take();
+        let language = self.detect_with_history(samples, &mut previous);
+        self.previous = previous;
+        language
+    }
+
+    fn detect_with_history(&mut self, samples: &[f32], previous: &mut Option<String>) -> String {
         let samples = without_added_silence(samples);
         let ratio = match &self.backend {
             DetectorBackend::TranscribeCpp { .. } => ECAPA_SWITCH_RATIO,
@@ -320,10 +330,10 @@ impl LanguageDetector {
             }
             _ => Vec::new(),
         };
-        if let Some(label) = spoken_label(&self.allowed, self.previous.as_deref(), &likely, ratio) {
-            self.previous = Some(label.to_string());
+        if let Some(label) = spoken_label(&self.allowed, previous.as_deref(), &likely, ratio) {
+            *previous = Some(label.to_string());
         }
-        crate::language_selection::recognition_code(self.previous.as_deref().unwrap_or(&self.allowed[0])).to_string()
+        crate::language_selection::recognition_code(previous.as_deref().unwrap_or(&self.allowed[0])).to_string()
     }
 }
 
@@ -845,6 +855,7 @@ impl Engine {
             run_ext: self.run_extension(prompt),
             text: String::new(),
             output_language: crate::transcript_cleanup::OutputLanguage::English,
+            tiny_asr_language: None,
             prepared_windows: 0,
             prepared_text: String::new(),
             window_joins: Vec::new(),
@@ -872,6 +883,7 @@ impl Engine {
                 job.window_joins.clear();
                 job.window_edits.clear();
                 job.output_language = crate::transcript_cleanup::OutputLanguage::English;
+                job.tiny_asr_language = None;
             }
             let prepared_windows = std::mem::take(&mut job.prepared_windows);
             let mut assembled = std::mem::take(&mut job.prepared_text);
@@ -1032,6 +1044,10 @@ impl Engine {
         } else {
             &job.vocabulary
         };
+        let mut previous = job.tiny_asr_language.clone();
+        if let Some((text, _)) = self.run_tiny_asr(audio, vocab, job.requested_language.as_deref(), &mut previous)? {
+            return Ok(text.trim().to_owned());
+        }
         let transcript = self.run(audio, &job.run_ext, job.style, vocab, job.requested_language.as_deref())?;
         Ok(transcript.text.trim().to_owned())
     }
@@ -1053,13 +1069,20 @@ impl Engine {
             audio
         };
         let terms = job.preferred_terms.as_deref().unwrap_or_default();
-        let (transcript, observed) = if (self.writes_control_markers || self.checks_terms_in_decoder) && !terms.is_empty() {
-            self.run_once_observed(audio, &job.run_ext, job.style, &job.vocabulary, terms, job.requested_language.as_deref())?
+        let (text, language, observed) = if let Some((text, language)) = self.run_tiny_asr(
+            audio, &job.vocabulary, job.requested_language.as_deref(), &mut job.tiny_asr_language,
+        )? {
+            (text, language, Default::default())
         } else {
-            (self.run(audio, &job.run_ext, job.style, &job.vocabulary, job.requested_language.as_deref())?, Default::default())
+            let (transcript, observed) = if (self.writes_control_markers || self.checks_terms_in_decoder) && !terms.is_empty() {
+                self.run_once_observed(audio, &job.run_ext, job.style, &job.vocabulary, terms, job.requested_language.as_deref())?
+            } else {
+                (self.run(audio, &job.run_ext, job.style, &job.vocabulary, job.requested_language.as_deref())?, Default::default())
+            };
+            let language = self.output_language(transcript.language.as_deref(), job.requested_language.as_deref());
+            (transcript.text, language, observed)
         };
-        let next = transcript.text.trim();
-        let language = self.output_language(transcript.language.as_deref(), job.requested_language.as_deref());
+        let next = text.trim();
         if !next.is_empty() {
             job.output_language = job.output_language.combine(language);
         }
@@ -1125,6 +1148,53 @@ impl Engine {
         else if detected.is_some() || requested.is_some() || self.language.is_some() {
             OutputLanguage::Other
         } else { OutputLanguage::Unknown }
+    }
+
+    fn run_tiny_asr(&mut self, samples: &[f32], vocabulary: &[String], requested: Option<&str>,
+                    previous: &mut Option<String>)
+        -> Result<Option<(String, crate::transcript_cleanup::OutputLanguage)>, String>
+    {
+        use crate::language_selection::{recognition_code, PACK_LANGUAGE_REQUIRED};
+        use crate::transcript_cleanup::OutputLanguage;
+        let Weights::TinyAsr(primary) = &self.speech_model.weights else { return Ok(None); };
+        let samples = &samples[crate::endpoint::speech_range(samples)];
+        let mut output_language = OutputLanguage::English;
+        if samples.is_empty() {
+            return Ok(Some((String::new(), output_language)));
+        }
+        let model_for = |language: &str| {
+            let supports = |model: &crate::tiny_asr::Model| {
+                model.languages().iter().any(|code| recognition_code(code) == language)
+            };
+            match self.pack_routes.iter().find(|(code, _)| recognition_code(code) == language) {
+                Some(&(_, index)) if index > 0 => &self.pack_companions[index - 1],
+                None if !supports(primary) => self.pack_companions.iter().find(|model| supports(model)).unwrap_or(primary),
+                _ => primary,
+            }
+        };
+
+        if let Some(detector) = self.detector.as_mut().filter(|_| requested.is_none()) {
+            let phrases: Vec<&str> = vocabulary.iter().map(String::as_str).collect();
+            let mut audio = Vec::new();
+            let mut text = String::new();
+            for piece in crate::tiny_asr::routing_pieces(samples) {
+                let language = detector.detect_with_history(piece, previous);
+                let words = model_for(language.as_str()).transcribe_piece(piece, &language, &phrases, &mut audio)?;
+                if language != "en" && !words.trim().is_empty() {
+                    output_language = OutputLanguage::Other;
+                }
+                append_piece(&mut text, &words);
+            }
+            return Ok(Some((text, output_language)));
+        }
+
+        let language = recognition_code(requested.or(self.language.as_deref()).ok_or(PACK_LANGUAGE_REQUIRED)?);
+        let samples = crate::model_output::padded_for_run(samples);
+        let text = model_for(language).transcribe(&samples, language, vocabulary)?;
+        if language != "en" {
+            output_language = OutputLanguage::Other;
+        }
+        Ok(Some((text, output_language)))
     }
 
     fn run_extension(&self, prompt: Option<String>) -> Option<transcribe_cpp::RunExtension> {
@@ -1202,36 +1272,6 @@ impl Engine {
         // a detected language may degrade the user's fixed hint on rejection.
         let mut detected = requested.map(str::to_owned)
             .or_else(|| self.detector.as_mut().map(|detector| detector.detect(samples)));
-        if let Weights::TinyAsr(pack) = &self.speech_model.weights {
-            let language = detected.or_else(|| self.language.clone())
-                .ok_or(crate::language_selection::PACK_LANGUAGE_REQUIRED)?;
-            // Android may ask for Hebrew by its older code.
-            let language = crate::language_selection::recognition_code(&language).to_owned();
-            let target_pack = self
-                .pack_routes
-                .iter()
-                .find(|(code, _)| crate::language_selection::recognition_code(code) == language)
-                .map(|&(_, idx)| idx)
-                .or_else(|| {
-                    if pack.languages().iter().any(|c| crate::language_selection::recognition_code(c) == language) {
-                        Some(0)
-                    } else {
-                        self.pack_companions
-                            .iter()
-                            .position(|p| p.languages().iter().any(|c| crate::language_selection::recognition_code(c) == language))
-                            .map(|pos| pos + 1)
-                    }
-                })
-                .unwrap_or(0);
-            let model = if target_pack == 0 {
-                pack
-            } else {
-                &self.pack_companions[target_pack - 1]
-            };
-            let text = model.transcribe(samples, &language, vocabulary)?;
-            let transcript = transcribe_cpp::Transcript { text, language: Some(language), ..Default::default() };
-            return Ok((transcript, Default::default()));
-        }
         let (task, target_language) = if requested.is_some() {
             // The Android language request is for transcription in that language.
             (transcribe_cpp::Task::Transcribe, None)
@@ -2870,6 +2910,7 @@ mod tests {
             text: "I uh think so".to_string(),
             output_language: if english_output { crate::transcript_cleanup::OutputLanguage::English }
                 else { crate::transcript_cleanup::OutputLanguage::Other },
+            tiny_asr_language: None,
             prepared_windows: 0,
             prepared_text: String::new(),
             window_joins: Vec::new(),
