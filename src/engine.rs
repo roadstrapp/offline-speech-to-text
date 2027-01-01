@@ -2698,6 +2698,109 @@ mod tests {
         assert!(without_added_silence(&[0.0; 10]).is_empty());
     }
 
+    fn tiny_asr_route_fixture(files: &SelectionFiles, allowed: &[&str]) -> super::Engine {
+        use super::{DetectorKind, Engine, PackInventory, SpeechModel};
+        let packs = PathBuf::from(std::env::var_os("OSTT_TINY_ASR_TEST_PACKS").unwrap());
+        let detector = PathBuf::from(std::env::var_os("OSTT_TINY_ASR_TEST_TINYLID").unwrap());
+        let en = (packs.join("en-es-it-pt.tzf.gz"), ["en", "es", "it", "pt"]);
+        let de = (packs.join("fr-de.tzf.gz"), ["fr", "de"]);
+        let (primary, companion) = if allowed[0] == "en" {
+            (en.0, (de.0, de.1.map(str::to_owned).to_vec()))
+        } else {
+            (de.0, (en.0, en.1.map(str::to_owned).to_vec()))
+        };
+        let inventory = PackInventory {
+            companions: if allowed.len() > 1 { vec![companion] } else { Vec::new() },
+            detectors: vec![(DetectorKind::TinyLid, detector)],
+            exact: true,
+        };
+        let languages = allowed.iter().map(|language| (*language).to_owned()).collect::<Vec<_>>();
+        Engine::load_pack(SpeechModel::open(&primary, None, None).unwrap(), None, &languages,
+            false, 2, files.0.clone(), inventory).unwrap()
+    }
+
+    fn tiny_asr_recording(name: &str) -> Vec<f32> {
+        let fixtures = PathBuf::from(std::env::var_os("OSTT_TINY_ASR_TEST_AUDIO").unwrap());
+        let wav = std::fs::read(fixtures.join(format!("{name}.wav"))).unwrap();
+        assert_eq!(&wav[..4], b"RIFF");
+        assert_eq!(&wav[8..16], b"WAVEfmt ");
+        assert_eq!(&wav[20..28], &[1, 0, 1, 0, 128, 62, 0, 0]); // 16 kHz, mono, PCM.
+        assert_eq!(&wav[34..40], b"\x10\x00data"); // 16-bit samples.
+        wav[44..].chunks_exact(2)
+            .map(|pair| f32::from(i16::from_le_bytes([pair[0], pair[1]])) / 32_768.0)
+            .collect()
+    }
+
+    #[test]
+    #[ignore = "needs real TinyASR packs, TinyLid and mono fixtures via OSTT_TINY_ASR_TEST_* variables"]
+    fn tiny_asr_requests_isolate_language_history() {
+        use crate::transcript_cleanup::OutputLanguage;
+        let files = SelectionFiles::new();
+        let en = tiny_asr_recording("english");
+        let de = tiny_asr_recording("german");
+        let en = &en[..16_000 * 5];
+        let de = &de[..16_000 * 5];
+        for allowed in [["en", "de"], ["de", "en"]] {
+            let mut engine = tiny_asr_route_fixture(&files, &allowed);
+            let english = (en, de, "en", OutputLanguage::English);
+            let german = (de, en, "de", OutputLanguage::Other);
+            let cases = if allowed[0] == "en" { [german, english] } else { [english, german] };
+            for (audio, probe, language, output) in cases {
+                let mut job = engine.begin_transcription();
+                assert!(job.tiny_asr_language.is_none());
+                engine.probe(&job, &mut probe.to_vec()).unwrap();
+                assert!(engine.detector.as_ref().unwrap().previous.is_none());
+                engine.transcribe_into(&mut job, audio, true).unwrap();
+                assert_eq!(job.tiny_asr_language.as_deref(), Some(language));
+                assert_eq!(job.output_language, output);
+                assert!(job.finish().split_whitespace().count() > 2);
+            }
+        }
+
+        let mut both = tiny_asr_route_fixture(&files, &["en", "de"]);
+        let mut fixed = tiny_asr_route_fixture(&files, &["de"]);
+        let mut request = both.begin_job(&[], Some("de"));
+        let mut sole = fixed.begin_transcription();
+        both.transcribe_into(&mut request, de, true).unwrap();
+        fixed.transcribe_into(&mut sole, de, true).unwrap();
+        assert!(request.tiny_asr_language.is_none());
+        assert_eq!(request.finish(), sole.finish());
+    }
+
+    #[test]
+    #[ignore = "needs real TinyASR packs, TinyLid and mixed fixtures via OSTT_TINY_ASR_TEST_* variables"]
+    fn tiny_asr_mixed_routes_match_prepared_and_file_windows() {
+        use crate::transcript_cleanup::OutputLanguage;
+        let files = SelectionFiles::new();
+        let samples = tiny_asr_recording("mixed-en-first");
+        let mut engine = tiny_asr_route_fixture(&files, &["en", "de"]);
+        let windows = crate::long_audio::windows(&samples, engine.file_window_limit());
+        assert!(windows.len() > 1);
+
+        let mut fresh = engine.begin_transcription();
+        engine.transcribe_into(&mut fresh, &samples, true).unwrap();
+        assert_eq!(fresh.output_language, OutputLanguage::Other);
+        let expected = fresh.finish();
+        for passage in ["no one knows for certain", "fielen die Alliierten", "dust storms"] {
+            assert!(expected.contains(passage), "dropped a passage from the mixed recording: {passage}");
+        }
+
+        let mut prepared = engine.begin_transcription();
+        let mut file = engine.begin_transcription();
+        let mut assembled = String::new();
+        for (index, window) in windows.iter().enumerate() {
+            let intermediate = index + 1 < windows.len();
+            let audio = &samples[window.clone()];
+            if intermediate {
+                engine.prepare_complete_window(&mut prepared, audio.to_vec()).unwrap();
+            }
+            engine.decode_window(&mut file, audio, intermediate, &mut assembled).unwrap();
+        }
+        engine.transcribe_into(&mut prepared, &samples, true).unwrap();
+        assert_eq!(prepared.finish(), expected);
+        assert_eq!(super::Engine::finish_file_job(file, assembled), expected);
+    }
+
     #[test]
     fn a_damaged_companion_leaves_its_languages_to_another_pack() {
         let list = |codes: &[&str]| codes.iter().map(|c| c.to_string()).collect::<Vec<_>>();
