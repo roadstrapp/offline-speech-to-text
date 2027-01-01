@@ -3130,11 +3130,17 @@ mod tests {
         let engine = Arc::new(Mutex::new(tiny_asr_route_fixture(&files, &["en", "de"])));
         let english = tiny_asr_recording("english");
         let german = tiny_asr_recording("german");
-        // The FLEURS word "Bombe" spans 490 ms here, below TinyLID's minimum.
-        let brief = &german[713_120..720_960];
+        // This 450 ms FLEURS excerpt is below TinyLID's minimum. Measure the
+        // two fallback routes with the same decoder and audio framing.
+        let brief = &german[28_000..35_200];
         let fresh = || super::transcribe_shared(&engine, brief.to_vec()).unwrap();
         let initial = fresh();
-        assert!(!initial.to_lowercase().contains("bombe"), "{initial}");
+        let german_route = {
+            let german_first = Arc::new(Mutex::new(tiny_asr_route_fixture(&files, &["de", "en"])));
+            super::transcribe_shared(&german_first, brief.to_vec()).unwrap()
+        };
+        assert!(german_route.to_lowercase().contains("grunde"), "{german_route}");
+        assert_ne!(initial, german_route);
 
         let mut captions = super::subtitle_transcriber();
         captions(&engine, german[..16_000 * 5].to_vec(), true).unwrap();
@@ -3142,7 +3148,7 @@ mod tests {
         assert!(partial.to_lowercase().contains("knows for certain"), "{partial}");
         assert!(captions(&engine, vec![0.0; 8_000], true).unwrap().is_empty());
         let short_final = captions(&engine, brief.to_vec(), true).unwrap();
-        assert!(short_final.to_lowercase().contains("bombe"), "{short_final}");
+        assert_eq!(short_final, german_route);
 
         assert_eq!(super::subtitle_transcriber()(&engine, brief.to_vec(), false).unwrap(), initial);
         assert_eq!(fresh(), initial);
