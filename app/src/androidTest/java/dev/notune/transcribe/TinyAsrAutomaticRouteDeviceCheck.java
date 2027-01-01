@@ -18,7 +18,7 @@ import java.util.regex.Pattern;
 
 /** Exercises public recognition requests with the retained EN/DE activation and no language override. */
 final class TinyAsrAutomaticRouteDeviceCheck {
-    private static final String ENGLISH_SHA256 = "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e";
+    static final String ENGLISH_SHA256 = "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e";
     private static final int PCM_BYTES_PER_SECOND = 32000;
     private static final byte[] GAP = new byte[PCM_BYTES_PER_SECOND * 600 / 1000];
     private static final Pattern ANCHOR = Pattern.compile("\\b(for your country|wasser)\\b");

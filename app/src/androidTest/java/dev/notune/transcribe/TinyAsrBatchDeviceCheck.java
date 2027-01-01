@@ -58,6 +58,9 @@ final class TinyAsrBatchDeviceCheck {
         if ("tinyasr-en-de-auto".equals(phase)) {
             return evidence.put("automatic_routes", TinyAsrAutomaticRouteDeviceCheck.run(test, request.completedRevision));
         }
+        if ("tinyasr-en-de-acoustic".equals(phase)) {
+            return evidence.put("acoustic_capture", TinyAsrAcousticDeviceCheck.run(test, request.completedRevision));
+        }
         CallerAudioProviderDeviceTest.verifyTinyAsrEnglishAndGerman(test);
         require(NativeSelectionBridge.isLoaded(files, request.completedRevision),
                 "Named recognition did not load the committed revision");
