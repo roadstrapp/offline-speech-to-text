@@ -10,7 +10,7 @@ import java.util.Locale;
 
 /** Evaluates the active model for one Android recognition request, without loading it. */
 final class RecognitionModelReadiness {
-    enum State { READY, PENDING, SETUP_REQUIRED, UNSUPPORTED, UNKNOWN, INVALID }
+    enum State { READY, PENDING, SETUP_REQUIRED, COMMITTED_FILE_MISSING, UNSUPPORTED, UNKNOWN, INVALID }
 
     static final String DEFAULT_LANGUAGE = "und";
 
@@ -38,6 +38,7 @@ final class RecognitionModelReadiness {
         String requiredTag = requireLanguage ? tag : null;
         String[] exact = activeRoutes.read();
         if (exact != null) {
+            if (exact.length == 0) return result(State.COMMITTED_FILE_MISSING, requiredTag);
             List<ModelDescriptor> packs = exactPacks(exact);
             ModelDescriptor primary = packs.get(0);
             File file = new File(new File(filesDir, "models"), primary.fileName);

@@ -60,7 +60,7 @@ final class TinyAsrBatchDeviceCheck {
                     "The readiness check changed the committed selection");
             return new JSONObject().put("selection_revision", selection.revision)
                     .put("missing_companion", GERMAN.fileName)
-                    .put("default_support_rejected", true)
+                    .put("default_support_requires_setup", true)
                     .put("default_caller_audio_rejected", true)
                     .put("default_microphone_rejected", true)
                     .put("restored_support_ready", true);

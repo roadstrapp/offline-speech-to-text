@@ -122,6 +122,7 @@ public class VoiceRecognitionService extends RecognitionService {
                                 .setPendingOnDeviceLanguages(languages).build();
                         break;
                     case SETUP_REQUIRED:
+                    case COMMITTED_FILE_MISSING:
                         support = new RecognitionSupport.Builder()
                                 .setSupportedOnDeviceLanguages(languages).build();
                         break;
@@ -233,7 +234,15 @@ public class VoiceRecognitionService extends RecognitionService {
             try { callback.error(SpeechRecognizer.ERROR_CLIENT); } catch (RemoteException ignored) {}
             return;
         }
-        FailureReasonProvider.clear(callingUid(callback));
+        int requesterUid = callingUid(callback);
+        FailureReasonProvider.clear(requesterUid);
+        if (readiness.state == RecognitionModelReadiness.State.COMMITTED_FILE_MISSING) {
+            closeQuietly(callerAudio);
+            FailureReasonProvider.record(requesterUid, RecognitionFailure.Reason.NO_MODEL);
+            try { callback.error(SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE); }
+            catch (RemoteException ignored) {}
+            return;
+        }
         // The caller's own words for this request; handed to its native job and nowhere else.
         String biasingWords = biasingWords(recognizerIntent);
         if (hasExtra(recognizerIntent, RecognizerIntent.EXTRA_AUDIO_SOURCE) && callerAudio == null) {

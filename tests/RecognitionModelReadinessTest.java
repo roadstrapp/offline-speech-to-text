@@ -209,7 +209,16 @@ public final class RecognitionModelReadinessTest {
                 root, false, null, "es", false, committed);
         assert advisory.state == READY && advisory.languageTag == null && advisory.modelFile == null;
 
-        // Native rejects a missing current selection file before allocating an audio slot.
+        // A missing file in a valid selection needs setup even with an alternative cached.
+        RecognitionModelReadiness.TinyAsrRoutes missingFile = () -> new String[0];
+        RecognitionModelReadiness missing = RecognitionModelReadiness.evaluateRequest(
+                root, true, null, null, true, missingFile);
+        assert missing.state == COMMITTED_FILE_MISSING && missing.modelFile == null;
+        RecognitionModelReadiness downloading = RecognitionModelReadiness.evaluateRequest(
+                root, true, alternative, null, true, missingFile);
+        assert downloading.state == COMMITTED_FILE_MISSING && downloading.modelFile == null;
+
+        // An unreadable selection still fails without substituting a cached cohort.
         RecognitionModelReadiness.TinyAsrRoutes unavailable = () -> {
             throw new IOException("Selected companion is unavailable");
         };

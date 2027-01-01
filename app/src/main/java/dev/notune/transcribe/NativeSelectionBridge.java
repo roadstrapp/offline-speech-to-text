@@ -51,7 +51,7 @@ final class NativeSelectionBridge {
             this.revision = revision;
         }
 
-        /** The exact committed pack names, followed by the detector name or an empty slot. */
+        /** Committed pack names followed by the detector slot, empty when files are missing, null for legacy. */
         String[] tinyAsrRoutes() throws IOException {
             File record = new File(filesDir, TinyAsrPublication.ACTIVE_SELECTION);
             if (Files.notExists(record.toPath(), LinkOption.NOFOLLOW_LINKS)) return null;

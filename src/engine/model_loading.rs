@@ -282,21 +282,21 @@ impl TinyAsrSelection {
 
     /// Ordered committed basenames for provider readiness. Only the installed
     /// paths are checked here; the runtime opens and validates the model data.
-    fn installed_names(self, files_dir: &Path) -> Result<Vec<String>, String> {
+    fn installed_names(self, files_dir: &Path) -> Option<Vec<String>> {
         let mut names = Vec::with_capacity(self.packs.len() + 1);
         for pack in self.packs {
             if !pack.installed_path(files_dir).is_file() {
-                return Err(unavailable_input());
+                return None;
             }
             names.push(pack.name);
         }
         let detector = match self.detector {
             Some(kind) if kind.installed_path(files_dir).is_file() => kind.file_name(),
-            Some(_) => return Err(unavailable_input()),
+            Some(_) => return None,
             None => "",
         };
         names.push(detector.to_string());
-        Ok(names)
+        Some(names)
     }
 }
 
@@ -556,10 +556,11 @@ fn installed_tiny_asr_routes(
     revision: u64,
     verify_carried: impl FnOnce(&[&str], &str) -> Result<bool, String>,
 ) -> Result<Option<Vec<String>>, String> {
-    LoadConfiguration::capture(files_dir, revision, verify_carried)?
+    // Missing files in a valid selection are an actionable setup state. An
+    // absent selection still allows legacy discovery, and invalid records fail.
+    Ok(LoadConfiguration::capture(files_dir, revision, verify_carried)?
         .exact
-        .map(|selection| selection.installed_names(files_dir))
-        .transpose()
+        .map(|selection| selection.installed_names(files_dir).unwrap_or_default()))
 }
 
 /// The caller already owns this Java guard. Do not enter the gate again.
@@ -713,7 +714,7 @@ mod tests {
         }).unwrap().is_none());
         assert!(installed_tiny_asr_routes(&files.0, 5, unexpected_receipt_check).is_err());
         // Receipt acceptance alone still cannot open a missing file.
-        assert!(installed_tiny_asr_routes(&files.0, 7, verify).is_err());
+        assert!(installed_tiny_asr_routes(&files.0, 7, verify).unwrap().unwrap().is_empty());
         let missing = LoadConfiguration::capture(&files.0, 7, verify).unwrap().exact.unwrap();
         assert!(missing.pin(&files.0, 7).is_err());
         files.put(&format!("models/{companion}"), b"Unreceipted replacement");
@@ -749,7 +750,7 @@ mod tests {
         for missing in [installed_primary, installed_companion, installed_detector] {
             let removed = files.0.join("removed");
             std::fs::rename(&missing, &removed).unwrap();
-            assert!(matches!(routes(), Err(message) if message == unavailable_input()));
+            assert!(routes().unwrap().unwrap().is_empty());
             let selection = LoadConfiguration::capture(&files.0, 5, unexpected_receipt_check)
                 .unwrap().exact.unwrap();
             assert!(matches!(selection.pin(&files.0, 5), Err(message) if message == unavailable_input()));
