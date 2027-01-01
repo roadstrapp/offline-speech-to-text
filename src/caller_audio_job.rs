@@ -48,27 +48,25 @@ pub(crate) const STOP_DRAIN_EXTRA: usize = 30 * 16_000;
 // selects whether these pause cuts carry acoustic overlap. Without such a pause nothing
 // is cut early, and the model's overlapping window bound applies as before.
 
-/// Shortest early window, overlap included. Each window after the first repeats three
-/// seconds, so a shorter window spends a larger share of the model's time on repeated
-/// audio (a third at twelve seconds) and gives the model less context; twelve seconds is
-/// still longer than most single dictations to the keyboard. The undecoded rest at the
-/// end is then usually between 3 and 20 seconds of audio.
+/// Shortest early window, including any overlap. A shorter window gives the model less
+/// context and, where overlap is used, spends more of its time on repeated audio.
+/// Twelve seconds is still longer than most single dictations to the keyboard.
 pub(crate) const LIVE_MIN_WINDOW: usize = 12 * 16_000;
 /// 20 ms, as in `endpoint.rs`.
 const LIVE_FRAME: usize = 320;
 /// A pause is at least this long (500 ms). Stop consonants and short hesitations inside
 /// a phrase stay below 200 ms; half a second is a breath or the end of a phrase.
 const LIVE_PAUSE_FRAMES: usize = 25;
-/// The cut lies this far into the pause (200 ms), so the last word has ended and nearly
-/// all of the repeated three seconds before it is speech the two texts can be aligned on.
+/// The cut lies this far into the pause (200 ms), so the last word has ended. Where
+/// overlap is used, most of the three seconds before the cut can contain shared words.
 const LIVE_CUT_INTO_PAUSE: usize = 3_200;
 /// A pause frame is within this of the quietest tenth of the window...
 const LIVE_QUIET_ABOVE_FLOOR_DB: f32 = 8.0;
 /// ...and this far below its loudest frames. Where speech does not stand out this clearly
 /// from the background, no pause is trusted and nothing is cut early.
 const LIVE_QUIET_BELOW_SPEECH_DB: f32 = 15.0;
-/// Of the repeated audio before the cut, this much must be speech (1.5 of 3 s): the
-/// reconciliation needs shared words, otherwise the texts would only be joined.
+/// The three seconds before the cut must contain at least 1.5 s of speech. This avoids
+/// cutting after an empty passage and supplies shared words where overlap is used.
 const LIVE_OVERLAP_SPEECH_FRAMES: usize = 75;
 /// A stream counts as live while its audio is at most 1.25 times the time it took to
 /// arrive, plus two seconds for the first buffers. A saved recording written at once is
