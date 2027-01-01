@@ -68,7 +68,7 @@ pub(crate) struct TranscriptionJob {
     text: String,
     output_language: crate::transcript_cleanup::OutputLanguage,
     /// Language continuity belongs to this TinyASR request and its ordered windows.
-    tiny_asr_language: Option<String>,
+    tiny_asr_language: TinyAsrLanguageHistory,
     /// Private hypotheses for immutable existing long-input windows. Never
     /// delivered piecemeal or joined at a silence-only boundary.
     prepared_windows: usize,
@@ -192,7 +192,7 @@ mod transcript_diagnostic_tests {
             text: String::new(),
             requested_language: None,
             output_language: crate::transcript_cleanup::OutputLanguage::Other,
-            tiny_asr_language: None,
+            tiny_asr_language: TinyAsrLanguageHistory::default(),
             prepared_windows: 0,
             prepared_text: String::new(),
             window_joins: Vec::new(),
@@ -230,17 +230,52 @@ mod transcript_diagnostic_tests {
     }
 }
 
-/// Shorter clips keep the previous language: tinylid is wrong more often on them than speakers switch.
+/// TinyLID does not score a piece with fewer than half a second of samples.
 const TINY_LID_MIN_SAMPLES: usize = 8_000;
-/// Short fragments require positive evidence of speech in the candidate language,
-/// as a large relative lead on two tiny probabilities can just be a quiet boundary.
-const TINY_ASR_SHORT_PIECE_SAMPLES: usize = 4 * crate::long_audio::SAMPLE_RATE;
-const TINY_ASR_SHORT_SWITCH_PROBABILITY: f32 = 0.45;
+const TINY_ASR_SUSTAINED_PIECE_SAMPLES: usize = 4 * crate::long_audio::SAMPLE_RATE;
+/// Two low scores can have a large ratio even when neither identifies speech.
+const TINY_ASR_LANGUAGE_CONFIDENCE: f32 = 0.45;
 /// How many times as likely another language must be than the previous one before it replaces it. On short
 /// clips a detector often errs by a small margin, and most people keep speaking the same language. ECAPA
 /// overstates its certainty, so it needs the wider margin.
 const TINY_LID_SWITCH_RATIO: f32 = 5.0;
 const ECAPA_SWITCH_RATIO: f32 = 15.0;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum TinyAsrLanguageEvidence {
+    #[default]
+    Guess,
+    Brief,
+    Sustained,
+}
+
+#[derive(Clone, Default)]
+struct TinyAsrLanguageHistory {
+    label: Option<String>,
+    evidence: TinyAsrLanguageEvidence,
+}
+
+impl TinyAsrLanguageHistory {
+    fn observe(&mut self, allowed: &[String], likely: &[(String, f32)], ratio: f32, samples: usize) {
+        use TinyAsrLanguageEvidence::{Brief, Guess, Sustained};
+        let sustained = samples >= TINY_ASR_SUSTAINED_PIECE_SAMPLES;
+        // A brief opening may identify the language of a short tail. A later
+        // sustained piece still gets to correct that opening independently.
+        let prior = match self.evidence {
+            Sustained => self.label.as_deref(),
+            Brief if !sustained => self.label.as_deref(),
+            _ => None,
+        };
+        let Some(label) = spoken_label(allowed, prior, likely, ratio) else { return; };
+        if likely.iter().any(|(code, probability)| code == label && *probability >= TINY_ASR_LANGUAGE_CONFIDENCE) {
+            self.label = Some(label.to_owned());
+            self.evidence = if sustained || self.evidence == Sustained { Sustained } else { Brief };
+        } else if self.label.is_none() {
+            self.label = Some(label.to_owned());
+            self.evidence = Guess;
+        }
+    }
+}
 
 enum DetectorBackend {
     TranscribeCpp {
@@ -306,20 +341,22 @@ impl LanguageDetector {
 
     /// The language of this clip among the user's own, as a recognition hint.
     fn detect(&mut self, samples: &[f32]) -> String {
-        let mut previous = self.previous.take();
-        let language = self.detect_with_history(samples, &mut previous, 0.0);
-        self.previous = previous;
-        language
+        let likely = self.probabilities(without_added_silence(samples));
+        if let Some(label) = spoken_label(&self.allowed, self.previous.as_deref(), &likely, self.switch_ratio()) {
+            self.previous = Some(label.to_owned());
+        }
+        crate::language_selection::recognition_code(self.previous.as_deref().unwrap_or(&self.allowed[0])).to_owned()
     }
 
-    fn detect_with_history(&mut self, samples: &[f32], previous: &mut Option<String>,
-                           min_change_probability: f32) -> String {
-        let samples = without_added_silence(samples);
-        let ratio = match &self.backend {
+    fn switch_ratio(&self) -> f32 {
+        match &self.backend {
             DetectorBackend::TranscribeCpp { .. } => ECAPA_SWITCH_RATIO,
             DetectorBackend::TinyLid(_) => TINY_LID_SWITCH_RATIO,
-        };
-        let likely = match &mut self.backend {
+        }
+    }
+
+    fn probabilities(&mut self, samples: &[f32]) -> Vec<(String, f32)> {
+        match &mut self.backend {
             DetectorBackend::TranscribeCpp { session, min_samples } if samples.len() >= *min_samples => {
                 let options = transcribe_cpp::LangIdOptions { allowed: Some(self.allowed.clone()) };
                 match session.run(samples, &options) {
@@ -334,26 +371,24 @@ impl LanguageDetector {
                 model.probabilities(samples, &self.allowed)
             }
             _ => Vec::new(),
-        };
-        let candidate = spoken_label(&self.allowed, previous.as_deref(), &likely, ratio);
-        if let Some(label) = candidate.filter(|&label| {
-            min_change_probability == 0.0
-                || likely.iter().any(|(code, p)| code == label && *p >= min_change_probability)
-        }) {
-            *previous = Some(label.to_string());
         }
-        crate::language_selection::recognition_code(previous.as_deref().unwrap_or(&self.allowed[0])).to_string()
     }
 
-    fn detect_routing_piece(&mut self, samples: &[f32], previous: &mut Option<String>) -> String {
-        let short = without_added_silence(samples).len() < TINY_ASR_SHORT_PIECE_SAMPLES;
-        if short && previous.is_none() {
-            // A standalone short utterance can still pick a language. Its
-            // guess does not influence subsequent pieces with more speech.
-            return self.detect_with_history(samples, &mut None, 0.0);
+    fn routing_languages(&mut self, pieces: &[&[f32]], history: &mut TinyAsrLanguageHistory) -> Vec<String> {
+        use crate::language_selection::recognition_code;
+        let mut languages = Vec::with_capacity(pieces.len());
+        for (index, piece) in pieces.iter().enumerate() {
+            let samples = without_added_silence(piece);
+            let likely = self.probabilities(samples);
+            history.observe(&self.allowed, &likely, self.switch_ratio(), samples.len());
+            if let Some(label) = history.label.as_deref() {
+                let language = recognition_code(label);
+                // Include any leading pieces too brief to identify on their own.
+                languages.resize(index + 1, language.to_owned());
+            }
         }
-        let required = if short { TINY_ASR_SHORT_SWITCH_PROBABILITY } else { 0.0 };
-        self.detect_with_history(samples, previous, required)
+        languages.resize(pieces.len(), recognition_code(&self.allowed[0]).to_owned());
+        languages
     }
 }
 
@@ -875,7 +910,7 @@ impl Engine {
             run_ext: self.run_extension(prompt),
             text: String::new(),
             output_language: crate::transcript_cleanup::OutputLanguage::English,
-            tiny_asr_language: None,
+            tiny_asr_language: TinyAsrLanguageHistory::default(),
             prepared_windows: 0,
             prepared_text: String::new(),
             window_joins: Vec::new(),
@@ -903,7 +938,7 @@ impl Engine {
                 job.window_joins.clear();
                 job.window_edits.clear();
                 job.output_language = crate::transcript_cleanup::OutputLanguage::English;
-                job.tiny_asr_language = None;
+                job.tiny_asr_language = TinyAsrLanguageHistory::default();
             }
             let prepared_windows = std::mem::take(&mut job.prepared_windows);
             let mut assembled = std::mem::take(&mut job.prepared_text);
@@ -1171,7 +1206,7 @@ impl Engine {
     }
 
     fn run_tiny_asr(&mut self, samples: &[f32], vocabulary: &[String], requested: Option<&str>,
-                    previous: &mut Option<String>)
+                    previous: &mut TinyAsrLanguageHistory)
         -> Result<Option<(String, crate::transcript_cleanup::OutputLanguage)>, String>
     {
         use crate::language_selection::{recognition_code, PACK_LANGUAGE_REQUIRED};
@@ -1197,9 +1232,10 @@ impl Engine {
             let phrases: Vec<&str> = vocabulary.iter().map(String::as_str).collect();
             let mut audio = Vec::new();
             let mut text = String::new();
-            for piece in crate::tiny_asr::routing_pieces(samples) {
-                let language = detector.detect_routing_piece(piece, previous);
-                let words = model_for(language.as_str()).transcribe_piece(piece, &language, &phrases, &mut audio)?;
+            let pieces = crate::tiny_asr::routing_pieces(samples);
+            let languages = detector.routing_languages(&pieces, previous);
+            for (piece, language) in pieces.into_iter().zip(languages) {
+                let words = model_for(&language).transcribe_piece(piece, &language, &phrases, &mut audio)?;
                 if language != "en" && !words.trim().is_empty() {
                     output_language = OutputLanguage::Other;
                 }
@@ -2348,7 +2384,8 @@ fn preview_language_hint(configured: Option<&str>, supported: &[String]) -> Opti
 mod tests {
     use super::{
         automatic_thread_limit, balanced_thread_count, effective_run_language, open_companions, preview_language_hint,
-        resolve_translation, spoken_label, without_added_silence, TranscriptionJob, TINY_LID_MIN_SAMPLES,
+        resolve_translation, spoken_label, without_added_silence, TinyAsrLanguageHistory, TranscriptionJob,
+        TINY_LID_MIN_SAMPLES,
     };
     use transcribe_cpp::Task;
     use std::path::PathBuf;
@@ -2738,6 +2775,30 @@ mod tests {
     }
 
     #[test]
+    fn tiny_asr_language_history_keeps_brief_speech_and_rejects_weak_switches() {
+        let allowed = ["en".to_owned(), "de".to_owned()];
+        let mut history = TinyAsrLanguageHistory::default();
+        let observe = |history: &mut TinyAsrLanguageHistory, en, de, seconds: usize| {
+            history.observe(&allowed, &[("en".into(), en), ("de".into(), de)], 5.0, seconds * 16_000);
+        };
+
+        observe(&mut history, 0.02, 0.94, 3);
+        history.observe(&allowed, &[], 5.0, 5_000);
+        assert_eq!(history.label.as_deref(), Some("de"));
+        observe(&mut history, 0.55, 0.14, 2);
+        assert_eq!(history.label.as_deref(), Some("de"));
+
+        // Sustained, credible evidence can correct the brief opening even
+        // when the new language leads by less than the usual 5x margin.
+        observe(&mut history, 0.61, 0.32, 5);
+        assert_eq!(history.label.as_deref(), Some("en"));
+        observe(&mut history, 0.01, 0.30, 5);
+        assert_eq!(history.label.as_deref(), Some("en"));
+        observe(&mut history, 0.02, 0.80, 2);
+        assert_eq!(history.label.as_deref(), Some("de"));
+    }
+
+    #[test]
     #[ignore = "needs real TinyASR packs, TinyLid and mono fixtures via OSTT_TINY_ASR_TEST_* variables"]
     fn tiny_asr_requests_isolate_language_history() {
         use crate::transcript_cleanup::OutputLanguage;
@@ -2753,38 +2814,44 @@ mod tests {
             let cases = if allowed[0] == "en" { [german, english] } else { [english, german] };
             for (audio, probe, language, output) in cases {
                 let mut job = engine.begin_transcription();
-                assert!(job.tiny_asr_language.is_none());
+                assert!(job.tiny_asr_language.label.is_none());
                 engine.probe(&job, &mut probe.to_vec()).unwrap();
                 assert!(engine.detector.as_ref().unwrap().previous.is_none());
                 engine.transcribe_into(&mut job, audio, true).unwrap();
-                assert_eq!(job.tiny_asr_language.as_deref(), Some(language));
+                assert_eq!(job.tiny_asr_language.label.as_deref(), Some(language));
                 assert_eq!(job.output_language, output);
                 assert!(job.finish().split_whitespace().count() > 2);
             }
+            let (second, language) = if allowed[0] == "en" { (de, "de") } else { (en, "en") };
+            let word = &second[12_000..18_000];
+            let phrase = &second[..48_000];
+            let detector = engine.detector.as_mut().unwrap();
+            let mut short_history = TinyAsrLanguageHistory::default();
+            let routes = detector.routing_languages(&[word, phrase, word], &mut short_history);
+            assert_eq!(routes, [language; 3]);
             if allowed[0] == "de" {
                 // An English fragment after a German request can beat the
-                // first configured language without becoming persistent history.
+                // first configured language in its own new request.
                 let mut brief = engine.begin_transcription();
                 engine.transcribe_into(&mut brief, &en[..16_000 * 3], true).unwrap();
                 assert_eq!(brief.output_language, OutputLanguage::English);
-                assert!(brief.tiny_asr_language.is_none());
+                assert_eq!(brief.tiny_asr_language.label.as_deref(), Some("en"));
                 assert!(!brief.finish().is_empty());
             }
         }
 
         let mut both = tiny_asr_route_fixture(&files, &["en", "de"]);
         let detector = both.detector.as_mut().unwrap();
-        let mut history = Some(String::from("de"));
-        assert_eq!(detector.detect_routing_piece(&vec![0.0; 32_000], &mut history), "de");
-        assert_eq!(detector.detect_routing_piece(&en[9_920..41_920], &mut history), "en");
-        assert_eq!(history.as_deref(), Some("en"));
+        let mut history = TinyAsrLanguageHistory::default();
+        let quiet = vec![0.0; 32_000];
+        assert_eq!(detector.routing_languages(&[de, &quiet, &en[9_920..41_920]], &mut history), ["de", "de", "en"]);
 
         let mut fixed = tiny_asr_route_fixture(&files, &["de"]);
         let mut request = both.begin_job(&[], Some("de"));
         let mut sole = fixed.begin_transcription();
         both.transcribe_into(&mut request, de, true).unwrap();
         fixed.transcribe_into(&mut sole, de, true).unwrap();
-        assert!(request.tiny_asr_language.is_none());
+        assert!(request.tiny_asr_language.label.is_none());
         assert_eq!(request.finish(), sole.finish());
     }
 
@@ -3048,7 +3115,7 @@ mod tests {
             text: "I uh think so".to_string(),
             output_language: if english_output { crate::transcript_cleanup::OutputLanguage::English }
                 else { crate::transcript_cleanup::OutputLanguage::Other },
-            tiny_asr_language: None,
+            tiny_asr_language: TinyAsrLanguageHistory::default(),
             prepared_windows: 0,
             prepared_text: String::new(),
             window_joins: Vec::new(),
