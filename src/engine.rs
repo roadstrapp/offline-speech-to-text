@@ -268,8 +268,9 @@ impl TinyAsrLanguageHistory {
         };
         let Some(label) = spoken_label(allowed, prior, likely, ratio) else { return; };
         if likely.iter().any(|(code, probability)| code == label && *probability >= TINY_ASR_LANGUAGE_CONFIDENCE) {
+            let keeps_sustained = self.evidence == Sustained && self.label.as_deref() == Some(label);
             self.label = Some(label.to_owned());
-            self.evidence = if sustained || self.evidence == Sustained { Sustained } else { Brief };
+            self.evidence = if sustained || keeps_sustained { Sustained } else { Brief };
         } else if self.label.is_none() {
             self.label = Some(label.to_owned());
             self.evidence = Guess;
@@ -2796,6 +2797,8 @@ mod tests {
         assert_eq!(history.label.as_deref(), Some("en"));
         observe(&mut history, 0.02, 0.80, 2);
         assert_eq!(history.label.as_deref(), Some("de"));
+        observe(&mut history, 0.61, 0.32, 5);
+        assert_eq!(history.label.as_deref(), Some("en"));
     }
 
     #[test]
