@@ -23,11 +23,6 @@ const MODEL_LANGUAGE_FILE: &str = "model_language";
 /// language-ID model installed, each recognition run detects among exactly those languages and
 /// uses the winner as its hint. Otherwise only `model_language` applies.
 const MODEL_LANGUAGES_FILE: &str = "model_languages";
-/// Where the downloaded language-ID model lives, relative to filesDir. Kept out of `models/`
-/// so it can never be selected as the speech model.
-const LANGUAGE_ID_MODEL_PATH: &str = "aux-models/lang-id-voxlingua107-ecapa-Q8_0.gguf";
-/// TinyASR's compact language-ID model (`tinylid.bin.gz`), stored alongside the GGUF detector.
-const TINY_LID_MODEL_PATH: &str = "aux-models/tinylid.bin.gz";
 /// Marker file in filesDir: when present, models that support translation
 /// (e.g. Whisper) translate speech to English instead of transcribing it.
 /// Ignored by models without translation support.
@@ -115,8 +110,40 @@ struct TinyAsrLoadSnapshot {
     revision: u64,
     files_dir: PathBuf,
     languages: Vec<String>,
-    inventory: PackInventory,
-    inputs: Vec<PinnedPackInput>,
+    pins: PinnedPackSelection,
+}
+
+struct PinnedPackSelection {
+    primary: PinnedPackInput,
+    companions: Vec<PinnedCompanion>,
+    detector: Option<(DetectorKind, PinnedPackInput)>,
+}
+
+struct PinnedCompanion {
+    input: PinnedPackInput,
+    languages: Vec<String>,
+}
+
+impl PinnedPackSelection {
+    /// Loader paths are derived from descriptors owned by this selection.
+    fn inventory(&self) -> PackInventory {
+        PackInventory {
+            companions: self.companions.iter()
+                .map(|pack| (pack.input.load_path(), pack.languages.clone()))
+                .collect(),
+            detectors: self.detector.iter()
+                .map(|(kind, input)| (*kind, input.load_path()))
+                .collect(),
+            exact: true,
+        }
+    }
+
+    fn still_current(&self) -> bool {
+        std::iter::once(&self.primary)
+            .chain(self.companions.iter().map(|pack| &pack.input))
+            .chain(self.detector.iter().map(|(_, input)| input))
+            .all(|input| input.identity.matches(&input.path))
+    }
 }
 
 struct PinnedPackInput {
@@ -126,14 +153,14 @@ struct PinnedPackInput {
 }
 
 impl PinnedPackInput {
-    fn open(path: PathBuf) -> Option<Self> {
-        let file = std::fs::File::open(&path).ok()?;
-        let metadata = file.metadata().ok()?;
+    fn open(path: PathBuf) -> std::io::Result<Self> {
+        let file = std::fs::File::open(&path)?;
+        let metadata = file.metadata()?;
         if !metadata.is_file() {
-            return None;
+            return Err(std::io::ErrorKind::InvalidInput.into());
         }
         let identity = crate::granite_acoustic::Identity::new(metadata);
-        Some(Self { path, file, identity })
+        Ok(Self { path, file, identity })
     }
 
     // Both native loaders accept paths. This path remains bound to the file
@@ -194,14 +221,13 @@ impl TinyAsrLoadSnapshot {
             }
             packs.push((files_dir.join("models").join(name), codes));
         }
-        let detectors = match (detector, languages.len()) {
-            ("", 1) => Vec::new(),
-            ("tinylid.bin.gz", n) if n >= 2 => {
-                vec![(DetectorKind::TinyLid, files_dir.join(TINY_LID_MODEL_PATH))]
-            }
-            ("lang-id-voxlingua107-ecapa-Q8_0.gguf", n) if n >= 2 => {
-                vec![(DetectorKind::Gguf, files_dir.join(LANGUAGE_ID_MODEL_PATH))]
-            }
+        let detector_kind = match (detector, languages.len()) {
+            ("", 1) => None,
+            (name, n) if n >= 2 => Some(
+                DetectorKind::PREFERENCE.into_iter()
+                    .find(|kind| kind.file_name() == name)
+                    .ok_or_else(invalid)?,
+            ),
             _ => return Err(invalid()),
         };
         if pack_names[0] != active || languages != allowed {
@@ -214,31 +240,23 @@ impl TinyAsrLoadSnapshot {
         if parsed_revision < committed_revision && !verify_carried(&pack_names, detector)? {
             return Ok(None);
         }
-        let mut inputs = Vec::with_capacity(packs.len() + detectors.len());
-        let mut bind = |path| -> Result<PathBuf, String> {
-            let input = PinnedPackInput::open(path)
-                .ok_or_else(|| "A selected TinyASR file is unavailable".to_string())?;
-            let load_path = input.load_path();
-            inputs.push(input);
-            Ok(load_path)
-        };
         let mut packs = packs.into_iter();
         let (primary, _) = packs.next().ok_or_else(invalid)?;
-        bind(primary)?;
+        let open = |path| PinnedPackInput::open(path)
+            .map_err(|_| "A selected TinyASR file is unavailable".to_string());
+        let primary = open(primary)?;
         let mut companions = Vec::new();
-        for (path, codes) in packs {
-            companions.push((bind(path)?, codes));
+        for (path, languages) in packs {
+            companions.push(PinnedCompanion { input: open(path)?, languages });
         }
-        let mut detector_inputs = Vec::new();
-        for (kind, path) in detectors {
-            detector_inputs.push((kind, bind(path)?));
-        }
+        let detector = detector_kind
+            .map(|kind| open(kind.installed_path(files_dir)).map(|input| (kind, input)))
+            .transpose()?;
         Ok(Some(Self {
             revision: committed_revision,
             files_dir: files_dir.to_path_buf(),
             languages,
-            inventory: PackInventory { companions, detectors: detector_inputs, exact: true },
-            inputs,
+            pins: PinnedPackSelection { primary, companions, detector },
         }))
     }
 
@@ -252,8 +270,8 @@ impl TinyAsrLoadSnapshot {
         previous: Option<SpeechModel>,
         gate: &mut impl SelectionRevisionGate,
     ) -> Result<Option<&'static str>, String> {
-        let Self { revision, files_dir, languages, inventory, inputs } = self;
-        let primary = &inputs[0];
+        let Self { revision, files_dir, languages, pins } = self;
+        let primary = &pins.primary;
         let speech_model = reuse_or_load(
             previous,
             |model| model.source.matches_identity(&primary.path, &primary.identity),
@@ -269,9 +287,9 @@ impl TinyAsrLoadSnapshot {
         );
         let candidate = speech_model.and_then(|model| Engine::load_pack(
             model, None, &languages, translate, threads.unwrap_or_else(|| automatic_threads(2)), files_dir,
-            inventory,
+            pins.inventory(),
         ));
-        let installed = publish_current_pack(revision, &inputs, candidate, gate, |engine| {
+        let installed = publish_if_current(revision, || pins.still_current(), candidate, gate, |engine| {
             (engine.ready_status, install_engine(engine, revision))
         })?;
         // Dropping the previous engine may free large weights. Do it after the gate is released.
@@ -281,16 +299,16 @@ impl TinyAsrLoadSnapshot {
 
 /// The uninstalled candidate stays outside the lock if the revision or any
 /// captured file identity changed, including a companion under the same name.
-fn publish_current_pack<T, U>(
+fn publish_if_current<T, U>(
     revision: u64,
-    inputs: &[PinnedPackInput],
+    inputs_current: impl FnOnce() -> bool,
     candidate: Result<T, String>,
     gate: &mut impl SelectionRevisionGate,
     install: impl FnOnce(T) -> U,
 ) -> Result<Option<U>, String> {
     let mut candidate = Some(candidate);
     let outcome = gate.with_current(revision, || {
-        if !inputs.iter().all(|input| input.identity.matches(&input.path)) {
+        if !inputs_current() {
             return Ok(None);
         }
         candidate.take().expect("one publication attempt").map(|model| Some(install(model)))
@@ -336,13 +354,24 @@ pub(super) fn open_companions<M>(
 #[derive(Clone, Copy)]
 pub(super) enum DetectorKind { TinyLid, Gguf }
 
-pub(super) fn detector_candidates(files_dir: &Path, language_pack: bool) -> Vec<(DetectorKind, PathBuf)> {
-    let mut candidates = Vec::new();
-    if language_pack {
-        candidates.push((DetectorKind::TinyLid, files_dir.join(TINY_LID_MODEL_PATH)));
+impl DetectorKind {
+    const PREFERENCE: [Self; 2] = [Self::TinyLid, Self::Gguf];
+
+    fn file_name(self) -> &'static str {
+        match self {
+            Self::TinyLid => "tinylid.bin.gz",
+            Self::Gguf => "lang-id-voxlingua107-ecapa-Q8_0.gguf",
+        }
     }
-    candidates.push((DetectorKind::Gguf, files_dir.join(LANGUAGE_ID_MODEL_PATH)));
-    candidates
+
+    fn installed_path(self, files_dir: &Path) -> PathBuf {
+        files_dir.join("aux-models").join(self.file_name())
+    }
+}
+
+pub(super) fn detector_candidates(files_dir: &Path, language_pack: bool) -> Vec<(DetectorKind, PathBuf)> {
+    let kinds = if language_pack { &DetectorKind::PREFERENCE[..] } else { &[DetectorKind::Gguf] };
+    kinds.iter().map(|kind| (*kind, kind.installed_path(files_dir))).collect()
 }
 
 pub(super) fn open_detector(
@@ -501,7 +530,7 @@ pub(super) fn do_load(
         } else {
             let candidate = configuration.load_legacy(env, target, files_dir, previous, report_status);
             let mut gate = AndroidSelectionGate { env, target, files_dir };
-            publish_current_pack(revision, &[], candidate, &mut gate, |engine| {
+            publish_if_current(revision, || true, candidate, &mut gate, |engine| {
                 install_engine(engine, revision)
             })?.is_some()
         };
@@ -516,6 +545,8 @@ pub(super) fn do_load(
 mod tests {
     use super::*;
     use super::super::tests::SelectionFiles;
+
+    const TINY_LID_MODEL_PATH: &str = "aux-models/tinylid.bin.gz";
 
     #[derive(Clone, Default)]
     struct TestSelectionGate(std::sync::Arc<std::sync::Mutex<u64>>);
@@ -537,8 +568,6 @@ mod tests {
 
     #[test]
     fn unrelated_revision_keeps_only_the_receipted_tiny_asr_routes() {
-        use super::{LoadConfiguration, ACTIVE_MODEL_FILE, ACTIVE_TINY_ASR_SELECTION,
-            MODEL_LANGUAGES_FILE, TINY_LID_MODEL_PATH};
         let files = SelectionFiles::new();
         let primary = "fr-de.tzf.gz";
         let companion = "en-ru-uk.tzf.gz";
@@ -562,8 +591,8 @@ mod tests {
         let exact = LoadConfiguration::capture(&files.0, 6, verify).unwrap().exact.unwrap();
         assert_eq!(exact.revision, 6);
         assert_eq!(exact.languages, ["de", "en"]);
-        assert_eq!(exact.inputs[1].path, selected);
-        assert_eq!(exact.inputs[2].path, files.0.join(TINY_LID_MODEL_PATH));
+        assert_eq!(exact.pins.companions[0].input.path, selected);
+        assert_eq!(exact.pins.detector.as_ref().unwrap().1.path, files.0.join(TINY_LID_MODEL_PATH));
 
         std::fs::remove_file(&selected).unwrap();
         let removed = LoadConfiguration::capture(&files.0, 7, |packs, detector| {
@@ -588,7 +617,6 @@ mod tests {
 
     #[test]
     fn a_single_pack_publication_captures_the_fixed_language_without_a_list() {
-        use super::{LoadConfiguration, ACTIVE_MODEL_FILE, ACTIVE_TINY_ASR_SELECTION, MODEL_LANGUAGE_FILE};
         let files = SelectionFiles::new();
         let primary = "en-es-it-pt.tzf.gz";
         files.put(ACTIVE_MODEL_FILE, primary.as_bytes());
@@ -601,12 +629,11 @@ mod tests {
         assert_eq!(configuration.hint.as_deref(), Some("en"));
         let exact = configuration.exact.unwrap();
         assert_eq!(exact.languages, ["en"]);
-        assert!(exact.inventory.detectors.is_empty());
+        assert!(exact.pins.detector.is_none());
     }
 
     #[test]
     fn exact_pack_snapshot_requires_matching_markers_and_pins_only_named_files() {
-        use super::{TinyAsrLoadSnapshot, TINY_LID_MODEL_PATH};
         let files = SelectionFiles::new();
         let en = "en-es-it-pt.tzf.gz";
         let fr_de = "fr-de.tzf.gz";
@@ -622,14 +649,18 @@ mod tests {
         files.put("models/de.tzf.gz", b"unrelated pack");
         let snapshot = TinyAsrLoadSnapshot::capture(&record, 5, en, &languages, &files.0, unexpected_receipt_check).unwrap().unwrap();
         assert_eq!(snapshot.languages, languages);
-        assert_eq!(snapshot.inventory.companions.len(), 1);
-        assert_eq!(snapshot.inputs[0].path, primary);
-        assert_eq!(snapshot.inputs[1].path, companion);
-        assert_eq!(snapshot.inputs[2].path, detector);
-        assert_eq!(snapshot.inventory.companions[0].0, snapshot.inputs[1].load_path());
-        assert_eq!(snapshot.inventory.detectors[0].1, snapshot.inputs[2].load_path());
-        assert!(snapshot.inventory.exact);
-        assert_eq!(snapshot.inputs.len(), 3);
+        let pins = &snapshot.pins;
+        assert_eq!(pins.primary.path, primary);
+        assert_eq!(pins.companions.len(), 1);
+        let pinned_companion = &pins.companions[0].input;
+        assert_eq!(pinned_companion.path, companion);
+        let (kind, pinned_detector) = pins.detector.as_ref().unwrap();
+        assert!(matches!(kind, DetectorKind::TinyLid));
+        assert_eq!(pinned_detector.path, detector);
+        let inventory = pins.inventory();
+        assert_eq!(inventory.companions[0].0, pinned_companion.load_path());
+        assert_eq!(inventory.detectors[0].1, pinned_detector.load_path());
+        assert!(inventory.exact);
 
         for malformed in [
             record.trim_end_matches('\n').to_string(),
@@ -645,12 +676,11 @@ mod tests {
         }
         let one = format!("1\n5\nen\n{en}\n\n");
         assert!(TinyAsrLoadSnapshot::capture(&one, 5, en, &languages[..1], &files.0, unexpected_receipt_check)
-            .unwrap().unwrap().inventory.detectors.is_empty());
+            .unwrap().unwrap().pins.detector.is_none());
     }
 
     #[test]
     fn a_same_primary_pack_change_during_load_cannot_publish() {
-        use super::{publish_current_pack, TinyAsrLoadSnapshot, TINY_LID_MODEL_PATH};
         use crate::granite_acoustic::ModelFile;
         use std::{fs, sync::mpsc, thread, time::Duration};
 
@@ -661,7 +691,7 @@ mod tests {
         let record = |revision| format!("1\n{revision}\nen,de\n{en},{fr_de}\ntinylid.bin.gz\n");
         let primary = files.put(&format!("models/{en}"), b"primary");
         let companion = files.put(&format!("models/{fr_de}"), b"old pack");
-        files.put(TINY_LID_MODEL_PATH, b"detector");
+        let detector = files.put(TINY_LID_MODEL_PATH, b"detector");
         let replacement = files.put("replacement", b"new pack");
         let primary_unchanged = ModelFile::snapshot(&primary).unwrap().identity;
         let mut gate = TestSelectionGate::default();
@@ -676,20 +706,20 @@ mod tests {
         let (resume, after_write) = mpsc::sync_channel(0);
         let worker = thread::spawn(move || {
             // The decoder has read the old companion and is paused before the engine swap.
-            let companion = &snapshot.inputs[1];
+            let companion = &snapshot.pins.companions[0].input;
             let decoded = fs::read(companion.load_path()).unwrap();
             assert_eq!(decoded, b"old pack");
             loaded.send(()).unwrap();
             after_write.recv_timeout(Duration::from_secs(5)).unwrap();
             assert_eq!(fs::read(&companion.path).unwrap(), b"new pack");
             assert_eq!(fs::read(companion.load_path()).unwrap(), b"old pack");
-            let discarded = publish_current_pack(
-                snapshot.revision, &snapshot.inputs, Ok(decoded), &mut worker_gate,
+            let discarded = publish_if_current(
+                snapshot.revision, || snapshot.pins.still_current(), Ok(decoded), &mut worker_gate,
                 |_| panic!("installed an engine for an obsolete companion"),
             ).unwrap();
             assert_eq!(discarded, None::<()>);
-            assert_eq!(publish_current_pack(
-                snapshot.revision, &snapshot.inputs, Err::<(), _>("obsolete model error".into()),
+            assert_eq!(publish_if_current(
+                snapshot.revision, || snapshot.pins.still_current(), Err::<(), _>("obsolete model error".into()),
                 &mut worker_gate, |_| panic!("installed an obsolete failure"),
             ).unwrap(), None::<()>);
         });
@@ -709,15 +739,22 @@ mod tests {
                 .unwrap().unwrap()
         };
         let fresh = fs::read(&companion).unwrap();
-        assert_eq!(publish_current_pack(current.revision, &current.inputs, Ok(fresh), &mut gate,
+        assert_eq!(publish_if_current(current.revision, || current.pins.still_current(), Ok(fresh), &mut gate,
             |weights| weights).unwrap().unwrap(), b"new pack");
 
-        let replaced_again = files.put("replacement-again", b"bad pack");
-        fs::rename(replaced_again, &companion).unwrap();
-        assert_eq!(publish_current_pack(
-            current.revision, &current.inputs, Ok(()), &mut gate,
-            |_| panic!("installed an engine after an uncoordinated file replacement"),
-        ).unwrap(), None::<()>);
+        for path in [companion, detector] {
+            let snapshot = {
+                let held = gate.0.lock().unwrap();
+                TinyAsrLoadSnapshot::capture(&record(*held), *held, en, &languages, &files.0, unexpected_receipt_check)
+                    .unwrap().unwrap()
+            };
+            let replacement = files.put("replacement-again", b"replaced");
+            fs::rename(replacement, &path).unwrap();
+            assert_eq!(publish_if_current(
+                snapshot.revision, || snapshot.pins.still_current(), Ok(()), &mut gate,
+                |_| panic!("installed an engine after replacing {}", path.display()),
+            ).unwrap(), None::<()>);
+        }
     }
 
     #[test]
@@ -769,7 +806,7 @@ mod tests {
         let selection = super::LoadConfiguration::capture(&files.0, 4, unexpected_receipt_check).unwrap().exact.unwrap();
         drop(installed);
         let reusable = super::super::take_stale_model().unwrap();
-        assert!(selection.inputs[0].identity.matches(&reusable.source.path));
+        assert!(selection.pins.primary.identity.matches(&reusable.source.path));
         assert_eq!(selection.load_and_publish(false, Some(2), Some(reusable), &mut gate).unwrap(), Some("Ready"));
         assert!(super::super::current_engine(3).is_none());
         let now = super::super::current_engine(4).unwrap().0;
