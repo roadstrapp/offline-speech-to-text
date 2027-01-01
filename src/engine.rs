@@ -1490,14 +1490,48 @@ fn install_engine(mut engine: Engine, revision: u64) -> Option<LoadedEngine> {
 /// normal error, and a lock poisoned by an earlier panic is recovered instead
 /// of propagating the poison forever.
 pub fn transcribe_shared(engine: &Arc<Mutex<Engine>>, samples: Vec<f32>) -> Result<String, String> {
+    with_shared_transcription(engine, samples.len(), |engine| engine.transcribe(samples))
+}
+
+/// Each live caption worker starts with its own TinyASR language history. A
+/// partial uses the last final segment's history without committing changes.
+pub(crate) fn subtitle_transcriber() -> impl FnMut(&Arc<Mutex<Engine>>, Vec<f32>, bool) -> Result<String, String> {
+    let mut previous = None;
+    move |engine, samples, is_final| {
+        with_shared_transcription(engine, samples.len(), |engine| {
+            let mut job = engine.begin_transcription();
+            if let Some((generation, history)) = &previous {
+                if *generation == engine.generation {
+                    job.tiny_asr_language.clone_from(history);
+                } else {
+                    // A replaced engine may have a different language selection.
+                    previous = None;
+                }
+            }
+            engine.transcribe_into(&mut job, &samples, false)?;
+            let history = std::mem::take(&mut job.tiny_asr_language);
+            let text = job.finish();
+            if is_final && !text.trim().is_empty() {
+                previous = Some((engine.generation, history));
+            }
+            Ok(text)
+        })
+    }
+}
+
+fn with_shared_transcription(
+    engine: &Arc<Mutex<Engine>>,
+    samples: usize,
+    transcribe: impl FnOnce(&mut Engine) -> Result<String, String>,
+) -> Result<String, String> {
     let _permit = INFERENCE_GATE.acquire(false);
-    let audio_secs = samples.len() as f64 / 16_000.0;
+    let audio_secs = samples as f64 / 16_000.0;
     let started = std::time::Instant::now();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut guard = engine
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        guard.transcribe(samples)
+        transcribe(&mut guard)
     }))
     .unwrap_or_else(|_| {
         log::error!("transcription panicked; reporting as error");
@@ -3085,6 +3119,39 @@ mod tests {
         let non_en = targets(&["de", "fr"]);
         assert_eq!(resolve_translation(true, true, true, &non_en), (Task::Transcribe, None));
         assert_eq!(resolve_translation(false, false, true, &canary_targets), (Task::Transcribe, None));
+    }
+
+    #[test]
+    #[ignore = "needs real TinyASR packs, TinyLid and mono fixtures via OSTT_TINY_ASR_TEST_* variables"]
+    fn tiny_asr_subtitle_history_follows_finals_and_resets_with_the_engine() {
+        use std::sync::{Arc, Mutex};
+
+        let files = SelectionFiles::new();
+        let engine = Arc::new(Mutex::new(tiny_asr_route_fixture(&files, &["en", "de"])));
+        let english = tiny_asr_recording("english");
+        let german = tiny_asr_recording("german");
+        // The FLEURS word "Bombe" spans 490 ms here, below TinyLID's minimum.
+        let brief = &german[713_120..720_960];
+        let fresh = || super::transcribe_shared(&engine, brief.to_vec()).unwrap();
+        let initial = fresh();
+        assert!(!initial.to_lowercase().contains("bombe"), "{initial}");
+
+        let mut captions = super::subtitle_transcriber();
+        captions(&engine, german[..16_000 * 5].to_vec(), true).unwrap();
+        let partial = captions(&engine, english[..16_000 * 5].to_vec(), false).unwrap();
+        assert!(partial.to_lowercase().contains("knows for certain"), "{partial}");
+        assert!(captions(&engine, vec![0.0; 8_000], true).unwrap().is_empty());
+        let short_final = captions(&engine, brief.to_vec(), true).unwrap();
+        assert!(short_final.to_lowercase().contains("bombe"), "{short_final}");
+
+        assert_eq!(super::subtitle_transcriber()(&engine, brief.to_vec(), false).unwrap(), initial);
+        assert_eq!(fresh(), initial);
+
+        // Reinstalling the same selection also produces a new engine generation.
+        let mut replacement = tiny_asr_route_fixture(&files, &["en", "de"]);
+        replacement.generation = 1;
+        let replacement = Arc::new(Mutex::new(replacement));
+        assert_eq!(captions(&replacement, brief.to_vec(), false).unwrap(), initial);
     }
 
     #[test]
