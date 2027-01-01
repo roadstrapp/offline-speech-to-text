@@ -18,6 +18,8 @@ import java.io.File;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.util.ArrayList;
@@ -157,6 +159,78 @@ final class CallerAudioProviderDeviceTest {
         } finally {
             fixture.runOnMainSync(() -> recognizer[0].destroy());
             fixture.waitForIdleSync();
+        }
+    }
+
+    @android.annotation.TargetApi(33)
+    static void verifyMissingTinyAsrCompanion(Instrumentation fixture, File companion) throws Exception {
+        Context context = fixture.getTargetContext();
+        if (!"app.offlinespeechtotext.validation".equals(context.getPackageName())
+                || context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                        != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            throw new AssertionError("The isolated validation app needs record audio permission");
+        }
+        SpeechRecognizer[] recognizer = new SpeechRecognizer[1];
+        fixture.runOnMainSync(() -> recognizer[0] = SpeechRecognizer.createSpeechRecognizer(
+                context, new ComponentName(context, VoiceRecognitionService.class)));
+        try {
+            verifyReadiness(fixture, recognizer[0], null, "ready:und");
+            // Simulate a lost file at the persisted revision. An ordinary uninstall advances it.
+            Path original = companion.toPath();
+            Path saved = Files.createTempDirectory(original.getParent(), ".readiness-");
+            Path hidden = saved.resolve(companion.getName());
+            try {
+                Files.move(original, hidden, StandardCopyOption.ATOMIC_MOVE);
+                try {
+                    verifyReadiness(fixture, recognizer[0], null,
+                            "error:" + SpeechRecognizer.ERROR_CANNOT_CHECK_SUPPORT);
+                    Outcome caller = attempt(fixture, recognizer[0], new byte[320], false);
+                    if (caller.error != SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE || caller.startToReadyMs >= 0) {
+                        throw new AssertionError("Default caller PCM entered capture: error=" + caller.error);
+                    }
+                    verifyDefaultMicrophoneRejected(fixture, recognizer[0]);
+                } finally {
+                    Files.move(hidden, original, StandardCopyOption.ATOMIC_MOVE);
+                }
+            } finally {
+                if (!Files.exists(hidden)) Files.delete(saved);
+            }
+            verifyReadiness(fixture, recognizer[0], null, "ready:und");
+        } finally {
+            fixture.runOnMainSync(() -> recognizer[0].destroy());
+            fixture.waitForIdleSync();
+        }
+    }
+
+    private static void verifyDefaultMicrophoneRejected(Instrumentation fixture, SpeechRecognizer recognizer)
+            throws InterruptedException {
+        CountDownLatch terminal = new CountDownLatch(1);
+        int[] lastError = new int[1];
+        int[] captureCallbacks = new int[1];
+        fixture.runOnMainSync(() -> {
+            recognizer.setRecognitionListener(new RecognitionListener() {
+                @Override public void onReadyForSpeech(Bundle params) { captureCallbacks[0]++; }
+                @Override public void onBeginningOfSpeech() { captureCallbacks[0]++; }
+                @Override public void onRmsChanged(float rms) {}
+                @Override public void onBufferReceived(byte[] bytes) {}
+                @Override public void onEndOfSpeech() {}
+                @Override public void onPartialResults(Bundle partial) {}
+                @Override public void onEvent(int kind, Bundle event) {}
+                @Override public void onResults(Bundle result) { terminal.countDown(); }
+                @Override public void onError(int error) {
+                    lastError[0] = error;
+                    terminal.countDown();
+                }
+            });
+            recognizer.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true));
+        });
+        if (!terminal.await(10, TimeUnit.SECONDS)) throw new AssertionError("Missing microphone rejection");
+        fixture.waitForIdleSync();
+        if (lastError[0] != SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE || captureCallbacks[0] != 0) {
+            throw new AssertionError("Default microphone entered capture: error=" + lastError[0]
+                    + ", capture callbacks=" + captureCallbacks[0]);
         }
     }
 

@@ -37,6 +37,7 @@ final class ReleaseRecoveryDeviceCheck {
                 case "tinyasr-en-de":
                 case "tinyasr-en-de-resume":
                 case "tinyasr-en-de-restart":
+                case "tinyasr-en-de-readiness":
                 case "tinyasr-en-de-auto":
                 case "tinyasr-en-de-acoustic":
                     evidence = TinyAsrBatchDeviceCheck.run(test, phase);

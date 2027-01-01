@@ -52,6 +52,20 @@ final class TinyAsrBatchDeviceCheck {
                     "Missing verified receipt for " + artifact.id);
         }
 
+        if ("tinyasr-en-de-readiness".equals(phase)) {
+            File companion = new File(new File(files, "models"), GERMAN.fileName);
+            CallerAudioProviderDeviceTest.verifyMissingTinyAsrCompanion(test, companion);
+            require(SelectionRevision.read(files).revision == selection.revision
+                    && VerifiedModelProvenance.isVerified(files, companion, GERMAN),
+                    "The readiness check changed the committed selection");
+            return new JSONObject().put("selection_revision", selection.revision)
+                    .put("missing_companion", GERMAN.fileName)
+                    .put("default_support_rejected", true)
+                    .put("default_caller_audio_rejected", true)
+                    .put("default_microphone_rejected", true)
+                    .put("restored_support_ready", true);
+        }
+
         JSONObject evidence = new JSONObject().put("loaded_committed_revision", request.completedRevision)
                 .put("english_pack_sha256", ENGLISH.sha256).put("german_pack_sha256", GERMAN.sha256)
                 .put("detector_sha256", DETECTOR.sha256).put("network_requests", 0);
