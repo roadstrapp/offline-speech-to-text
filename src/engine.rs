@@ -278,6 +278,12 @@ impl TinyAsrLanguageHistory {
     }
 }
 
+struct TinyAsrTranscript {
+    text: String,
+    output_language: crate::transcript_cleanup::OutputLanguage,
+    history: TinyAsrLanguageHistory,
+}
+
 enum DetectorBackend {
     TranscribeCpp {
         session: transcribe_cpp::LangIdSession,
@@ -1100,9 +1106,10 @@ impl Engine {
         } else {
             &job.vocabulary
         };
-        let mut previous = job.tiny_asr_language.clone();
-        if let Some((text, _)) = self.run_tiny_asr(audio, vocab, job.requested_language.as_deref(), &mut previous)? {
-            return Ok(text.trim().to_owned());
+        if let Some(transcript) =
+            self.run_tiny_asr(audio, vocab, job.requested_language.as_deref(), &job.tiny_asr_language)?
+        {
+            return Ok(transcript.text.trim().to_owned());
         }
         let transcript = self.run(audio, &job.run_ext, job.style, vocab, job.requested_language.as_deref())?;
         Ok(transcript.text.trim().to_owned())
@@ -1125,10 +1132,11 @@ impl Engine {
             audio
         };
         let terms = job.preferred_terms.as_deref().unwrap_or_default();
-        let (text, language, observed) = if let Some((text, language)) = self.run_tiny_asr(
-            audio, &job.vocabulary, job.requested_language.as_deref(), &mut job.tiny_asr_language,
+        let (text, language, observed) = if let Some(transcript) = self.run_tiny_asr(
+            audio, &job.vocabulary, job.requested_language.as_deref(), &job.tiny_asr_language,
         )? {
-            (text, language, Default::default())
+            job.tiny_asr_language = transcript.history;
+            (transcript.text, transcript.output_language, Default::default())
         } else {
             let (transcript, observed) = if (self.writes_control_markers || self.checks_terms_in_decoder) && !terms.is_empty() {
                 self.run_once_observed(audio, &job.run_ext, job.style, &job.vocabulary, terms, job.requested_language.as_deref())?
@@ -1206,17 +1214,26 @@ impl Engine {
         } else { OutputLanguage::Unknown }
     }
 
-    fn run_tiny_asr(&mut self, samples: &[f32], vocabulary: &[String], requested: Option<&str>,
-                    previous: &mut TinyAsrLanguageHistory)
-        -> Result<Option<(String, crate::transcript_cleanup::OutputLanguage)>, String>
-    {
+    /// Plans from the last successful window. Only completed decodes return
+    /// updated route history, so a failed prepared window can be retried.
+    fn run_tiny_asr(
+        &mut self,
+        samples: &[f32],
+        vocabulary: &[String],
+        requested: Option<&str>,
+        previous: &TinyAsrLanguageHistory,
+    ) -> Result<Option<TinyAsrTranscript>, String> {
         use crate::language_selection::{recognition_code, PACK_LANGUAGE_REQUIRED};
         use crate::transcript_cleanup::OutputLanguage;
         let Weights::TinyAsr(primary) = &self.speech_model.weights else { return Ok(None); };
         let samples = &samples[crate::endpoint::speech_range(samples)];
-        let mut output_language = OutputLanguage::English;
+        let mut transcript = TinyAsrTranscript {
+            text: String::new(),
+            output_language: OutputLanguage::English,
+            history: previous.clone(),
+        };
         if samples.is_empty() {
-            return Ok(Some((String::new(), output_language)));
+            return Ok(Some(transcript));
         }
         let model_for = |language: &str| {
             let supports = |model: &crate::tiny_asr::Model| {
@@ -1232,26 +1249,24 @@ impl Engine {
         if let Some(detector) = self.detector.as_mut().filter(|_| requested.is_none()) {
             let phrases: Vec<&str> = vocabulary.iter().map(String::as_str).collect();
             let mut audio = Vec::new();
-            let mut text = String::new();
             let pieces = crate::tiny_asr::routing_pieces(samples);
-            let languages = detector.routing_languages(&pieces, previous);
+            let languages = detector.routing_languages(&pieces, &mut transcript.history);
             for (piece, language) in pieces.into_iter().zip(languages) {
                 let words = model_for(&language).transcribe_piece(piece, &language, &phrases, &mut audio)?;
                 if language != "en" && !words.trim().is_empty() {
-                    output_language = OutputLanguage::Other;
+                    transcript.output_language = OutputLanguage::Other;
                 }
-                append_piece(&mut text, &words);
+                append_piece(&mut transcript.text, &words);
             }
-            return Ok(Some((text, output_language)));
+        } else {
+            let language = recognition_code(requested.or(self.language.as_deref()).ok_or(PACK_LANGUAGE_REQUIRED)?);
+            let samples = crate::model_output::padded_for_run(samples);
+            transcript.text = model_for(language).transcribe(&samples, language, vocabulary)?;
+            if language != "en" {
+                transcript.output_language = OutputLanguage::Other;
+            }
         }
-
-        let language = recognition_code(requested.or(self.language.as_deref()).ok_or(PACK_LANGUAGE_REQUIRED)?);
-        let samples = crate::model_output::padded_for_run(samples);
-        let text = model_for(language).transcribe(&samples, language, vocabulary)?;
-        if language != "en" {
-            output_language = OutputLanguage::Other;
-        }
-        Ok(Some((text, output_language)))
+        Ok(Some(transcript))
     }
 
     fn run_extension(&self, prompt: Option<String>) -> Option<transcribe_cpp::RunExtension> {
@@ -2890,6 +2905,39 @@ mod tests {
         fixed.transcribe_into(&mut sole, de, true).unwrap();
         assert!(request.tiny_asr_language.label.is_none());
         assert_eq!(request.finish(), sole.finish());
+    }
+
+    #[test]
+    #[ignore = "needs real TinyASR packs, TinyLid and mono fixtures via OSTT_TINY_ASR_TEST_* variables"]
+    fn tiny_asr_failed_preparation_keeps_the_last_successful_window() {
+        let files = SelectionFiles::new();
+        let mut engine = tiny_asr_route_fixture(&files, &["en", "de"]);
+        let english = tiny_asr_recording("english");
+        let german = tiny_asr_recording("german");
+        let english = &english[..80_000];
+        let german = &german[..80_000];
+        let mut job = engine.begin_transcription();
+        engine.prepare_complete_window(&mut job, english.to_vec()).unwrap();
+        assert_eq!(job.tiny_asr_language.label.as_deref(), Some("en"));
+        let prepared = job.prepared_text.clone();
+        assert!(prepared.contains("knows for certain"), "{prepared}");
+
+        // Remove the German route after admission. The real decoder reaches
+        // the English primary and rejects the detector's German selection.
+        let routes = std::mem::take(&mut engine.pack_routes);
+        let companions = std::mem::take(&mut engine.pack_companions);
+        let error = engine.prepare_complete_window(&mut job, german.to_vec()).unwrap_err();
+        assert!(error.contains("de"), "{error}");
+        assert_eq!(job.prepared_windows, 1);
+        assert_eq!(job.prepared_text, prepared);
+        assert_eq!(job.tiny_asr_language.label.as_deref(), Some("en"));
+
+        engine.pack_routes = routes;
+        engine.pack_companions = companions;
+        engine.prepare_complete_window(&mut job, german.to_vec()).unwrap();
+        assert_eq!(job.prepared_windows, 2);
+        assert!(job.prepared_text.contains("Legierungen"), "{}", job.prepared_text);
+        assert_eq!(job.tiny_asr_language.label.as_deref(), Some("de"));
     }
 
     #[test]
