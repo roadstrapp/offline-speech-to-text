@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.media.AudioFormat;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
+import android.os.SystemClock;
 import android.speech.RecognitionListener;
 import android.speech.RecognitionSupport;
 import android.speech.RecognitionSupportCallback;
@@ -178,14 +179,18 @@ final class CallerAudioProviderDeviceTest {
         return pcm;
     }
 
-    static String recognizeTinyAsrAutomatic(Instrumentation fixture, SpeechRecognizer recognizer,
-            byte[] pcm, int timeoutSeconds) throws Exception {
-        Outcome outcome = attempt(fixture, recognizer, pcm, false, null, 0, 0, null, false, timeoutSeconds);
+    static Outcome recognizeTinyAsrAutomatic(Instrumentation fixture, SpeechRecognizer recognizer,
+            byte[] pcm, boolean realTime, int timeoutSeconds) throws Exception {
+        Outcome outcome = attempt(fixture, recognizer, pcm, false, null, 0, 0, null, false,
+                timeoutSeconds, realTime);
         if (outcome.error != 0 || outcome.feederFailed || outcome.text == null || outcome.text.isEmpty()) {
             throw new AssertionError("Automatic TinyASR caller PCM failed, error=" + outcome.error
                     + ", feeder_failed=" + outcome.feederFailed);
         }
-        return outcome.text;
+        if (outcome.startToReadyMs < 0 || outcome.readyToEndMs < 0 || outcome.endToResultMs < 0) {
+            throw new AssertionError("Automatic TinyASR did not receive ordered ready and result callbacks");
+        }
+        return outcome;
     }
 
     private static void verifyNamedTinyAsr(Instrumentation fixture, SpeechRecognizer recognizer,
@@ -717,10 +722,18 @@ final class CallerAudioProviderDeviceTest {
         try { reader.close(); } catch (java.io.IOException ignored) {}
     }
 
-    private static final class Outcome {
+    static final class Outcome {
         final int error; final String text; final boolean feederFailed;
-        Outcome(int error, String text, boolean feederFailed) {
+        final long startToReadyMs;
+        final long readyToEndMs;
+        final long endToResultMs;
+
+        Outcome(int error, String text, boolean feederFailed, long startedAt, long readyAt,
+                long endedAt, long resultAt) {
             this.error = error; this.text = text; this.feederFailed = feederFailed;
+            startToReadyMs = readyAt == 0 ? -1 : readyAt - startedAt;
+            readyToEndMs = readyAt == 0 || endedAt == 0 ? -1 : endedAt - readyAt;
+            endToResultMs = endedAt == 0 || resultAt == 0 ? -1 : resultAt - endedAt;
         }
     }
 
@@ -756,17 +769,21 @@ final class CallerAudioProviderDeviceTest {
             byte[] pcm, boolean stop, ArrayList<String> biasingWords, int leadingMs, int trailingMs,
             String language, boolean requireLanguage) throws Exception {
         return attempt(fixture, recognizer, pcm, stop, biasingWords, leadingMs, trailingMs,
-                language, requireLanguage, 45);
+                language, requireLanguage, 45, false);
     }
 
     private static Outcome attempt(Instrumentation fixture, SpeechRecognizer recognizer,
             byte[] pcm, boolean stop, ArrayList<String> biasingWords, int leadingMs, int trailingMs,
-            String language, boolean requireLanguage, int timeoutSeconds) throws Exception {
+            String language, boolean requireLanguage, int timeoutSeconds, boolean realTime) throws Exception {
         CountDownLatch terminal = new CountDownLatch(1);
         CountDownLatch ready = new CountDownLatch(1);
         java.util.concurrent.atomic.AtomicBoolean feederFailed = new java.util.concurrent.atomic.AtomicBoolean();
         String[] text = new String[1];
         int[] error = new int[1];
+        long[] startedAt = new long[1];
+        long[] readyAt = new long[1];
+        long[] endedAt = new long[1];
+        long[] resultAt = new long[1];
         ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createPipe();
         OutputStream writer = new ParcelFileDescriptor.AutoCloseOutputStream(pipe[1]);
         try {
@@ -775,6 +792,7 @@ final class CallerAudioProviderDeviceTest {
                     public void onReadyForSpeech(Bundle b) {
                         // The service has acquired its own read descriptor. Do not retain a
                         // local reader that would mask service closure and strand the writer.
+                        readyAt[0] = SystemClock.elapsedRealtime();
                         closeReader(pipe[0]); ready.countDown();
                     }
                     public void onBeginningOfSpeech() {}
@@ -788,6 +806,7 @@ final class CallerAudioProviderDeviceTest {
                         ready.countDown(); terminal.countDown();
                     }
                     public void onResults(Bundle result) {
+                        resultAt[0] = SystemClock.elapsedRealtime();
                         ArrayList<String> hypotheses = result.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                         text[0] = hypotheses == null || hypotheses.isEmpty() ? "" : hypotheses.get(0);
                         terminal.countDown();
@@ -803,6 +822,7 @@ final class CallerAudioProviderDeviceTest {
                 if (biasingWords != null) intent.putStringArrayListExtra(BiasingWords.EXTRA, biasingWords);
                 if (leadingMs != 0) intent.putExtra(VoiceRecognitionService.EXTRA_LEADING_CONTEXT_MS, leadingMs);
                 if (trailingMs != 0) intent.putExtra(VoiceRecognitionService.EXTRA_TRAILING_CONTEXT_MS, trailingMs);
+                startedAt[0] = SystemClock.elapsedRealtime();
                 recognizer.startListening(intent);
             });
             // A separate producer bounds a stalled service independently of the fixture thread.
@@ -810,7 +830,13 @@ final class CallerAudioProviderDeviceTest {
                 try {
                     if (!ready.await(10, TimeUnit.SECONDS)) throw new AssertionError("provider not ready");
                     if (terminal.getCount() == 0) return;
-                    writer.write(pcm); writer.flush();
+                    if (realTime) {
+                        writeAtCaptureRate(writer, pcm, terminal);
+                    } else {
+                        writer.write(pcm);
+                    }
+                    writer.flush();
+                    endedAt[0] = SystemClock.elapsedRealtime();
                     if (stop) fixture.runOnMainSync(() -> recognizer.stopListening());
                     else writer.close();
                 } catch (Throwable failure) {
@@ -822,11 +848,26 @@ final class CallerAudioProviderDeviceTest {
             writer.close();
             feeder.join(5000);
             if (feeder.isAlive()) throw new AssertionError("caller feeder did not stop; provider error=" + error[0]);
-            return new Outcome(error[0], text[0], feederFailed.get());
+            return new Outcome(error[0], text[0], feederFailed.get(), startedAt[0], readyAt[0],
+                    endedAt[0], resultAt[0]);
         } finally {
             try { writer.close(); } catch (Exception ignored) {}
             try { pipe[0].close(); } catch (Exception ignored) {}
             fixture.waitForIdleSync();
+        }
+    }
+
+    private static void writeAtCaptureRate(OutputStream writer, byte[] pcm, CountDownLatch terminal)
+            throws java.io.IOException {
+        int bytesPerSecond = 16_000 * 2;
+        int bufferBytes = bytesPerSecond / 50;
+        long start = SystemClock.elapsedRealtime();
+        for (int offset = 0; offset < pcm.length && terminal.getCount() > 0; offset += bufferBytes) {
+            int count = Math.min(bufferBytes, pcm.length - offset);
+            long due = start + (offset + count) * 1000L / bytesPerSecond;
+            long wait = due - SystemClock.elapsedRealtime();
+            if (wait > 0) SystemClock.sleep(wait);
+            writer.write(pcm, offset, count);
         }
     }
 }

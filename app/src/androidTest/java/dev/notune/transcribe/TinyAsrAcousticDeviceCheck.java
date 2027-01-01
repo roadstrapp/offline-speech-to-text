@@ -82,8 +82,13 @@ final class TinyAsrAcousticDeviceCheck {
             // The speaker and microphone have separate buffers. Leave time to capture the played tail.
             SystemClock.sleep(400L);
             View stop = popup.findViewById(R.id.root);
-            test.runOnMainSync(() -> require(stop.performClick(), "Cannot stop Home microphone capture"));
+            long[] stopAt = new long[1];
+            test.runOnMainSync(() -> {
+                stopAt[0] = SystemClock.elapsedRealtime();
+                require(stop.performClick(), "Cannot stop Home microphone capture");
+            });
             String result = readResult(test, home, popup, dialogField);
+            long stopToResultMs = SystemClock.elapsedRealtime() - stopAt[0];
             TinyAsrAutomaticRouteDeviceCheck.Anchors anchors = TinyAsrAutomaticRouteDeviceCheck.anchors(result);
             require(anchors.sequence.equals("ege") && anchors.english >= 2 && anchors.german >= 1,
                     "Acoustic result missed ordered EN/DE/EN speech, got " + anchors.sequence + " with "
@@ -96,6 +101,7 @@ final class TinyAsrAcousticDeviceCheck {
             return new JSONObject().put("played_frames", pcm.length / FRAME_BYTES).put("playback_ms", playbackMs)
                     .put("recorded_ms", capturedMs).put("recognition_completions", 1).put("language_order", anchors.sequence)
                     .put("english_anchors", anchors.english).put("german_anchors", anchors.german)
+                    .put("stop_to_result_ms", stopToResultMs)
                     .put("output_device_type", speaker.getType());
         } finally {
             test.removeMonitor(monitor);

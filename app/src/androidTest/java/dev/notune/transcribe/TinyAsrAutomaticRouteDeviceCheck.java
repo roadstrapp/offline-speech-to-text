@@ -23,6 +23,8 @@ final class TinyAsrAutomaticRouteDeviceCheck {
     private static final byte[] GAP = new byte[PCM_BYTES_PER_SECOND * 600 / 1000];
     private static final Pattern ANCHOR = Pattern.compile("\\b(for your country|wasser)\\b");
 
+    private enum Input { CALLER_BURST, CALLER_LIVE, FILE }
+
     private TinyAsrAutomaticRouteDeviceCheck() {}
 
     static JSONObject run(Instrumentation test, long revision) throws Exception {
@@ -41,18 +43,21 @@ final class TinyAsrAutomaticRouteDeviceCheck {
                 target, new ComponentName(target, VoiceRecognitionService.class)));
         try {
             JSONObject routes = new JSONObject();
+            byte[] englishFirst = join(english, english, english, german);
             // Opposite majorities inside one native window distinguish segment language routing
             // from choosing one language for every sentence. Keep the recognizer warm across requests.
             routes.put("caller_en_de", checkRoute(test, recognizer[0], files, revision,
-                    "caller_en_de", false, join(english, english, english, german), "eg", 2, 1));
+                    "caller_en_de", Input.CALLER_BURST, englishFirst, "eg", 2, 1));
             routes.put("caller_de_en", checkRoute(test, recognizer[0], files, revision,
-                    "caller_de_en", false, join(german, german, german, english), "ge", 1, 2));
+                    "caller_de_en", Input.CALLER_BURST, join(german, german, german, english), "ge", 1, 2));
             routes.put("caller_en_control", checkRoute(test, recognizer[0], files, revision,
-                    "caller_en_control", false, join(english, english, english), "e", 2, 0));
+                    "caller_en_control", Input.CALLER_BURST, join(english, english, english), "e", 2, 0));
             routes.put("caller_de_control", checkRoute(test, recognizer[0], files, revision,
-                    "caller_de_control", false, join(german, german, german), "g", 0, 2));
+                    "caller_de_control", Input.CALLER_BURST, join(german, german, german), "g", 0, 2));
             routes.put("file_en_de_en", checkRoute(test, recognizer[0], files, revision,
-                    "file_en_de_en", true, join(english, english, english, german, german, english), "ege", 3, 2));
+                    "file_en_de_en", Input.FILE, join(english, english, english, german, german, english), "ege", 3, 2));
+            routes.put("caller_live_en_de", checkRoute(test, recognizer[0], files, revision,
+                    "caller_live_en_de", Input.CALLER_LIVE, englishFirst, "eg", 2, 1));
             require(tx == TrafficStats.getUidTxBytes(uid) && rx == TrafficStats.getUidRxBytes(uid),
                     "Automatic TinyASR changed app network counters");
             return routes;
@@ -66,14 +71,26 @@ final class TinyAsrAutomaticRouteDeviceCheck {
     }
 
     private static JSONObject checkRoute(Instrumentation test, SpeechRecognizer recognizer, File files,
-            long revision, String label, boolean file, byte[] pcm, String order, int english, int german)
+            long revision, String label, Input input, byte[] pcm, String order, int english, int german)
             throws Exception {
         long duration = pcm.length * 1000L / PCM_BYTES_PER_SECOND;
-        require(file ? duration > 60_000 : duration < 60_000, label + " does not cover its duration range");
+        require(input == Input.FILE ? duration > 60_000 : duration < 60_000,
+                label + " does not cover its duration range");
         require(SelectionRevision.read(files).revision == revision, label + " started at a different revision");
+        JSONObject evidence = new JSONObject();
         long start = SystemClock.elapsedRealtime();
-        String transcript = file ? FileApiDeviceTest.recognizeTinyAsrAutomatic(test, recognizer, pcm, 180)
-                : CallerAudioProviderDeviceTest.recognizeTinyAsrAutomatic(test, recognizer, pcm, 120);
+        String transcript;
+        if (input == Input.FILE) {
+            transcript = FileApiDeviceTest.recognizeTinyAsrAutomatic(test, recognizer, pcm, 180);
+        } else {
+            boolean live = input == Input.CALLER_LIVE;
+            CallerAudioProviderDeviceTest.Outcome outcome =
+                    CallerAudioProviderDeviceTest.recognizeTinyAsrAutomatic(test, recognizer, pcm, live, 120);
+            require(!live || outcome.readyToEndMs >= duration, "Live fixture wrote faster than capture");
+            transcript = outcome.text;
+            evidence.put("start_to_ready_ms", outcome.startToReadyMs).put("ready_to_eof_ms", outcome.readyToEndMs)
+                    .put("eof_to_result_ms", outcome.endToResultMs);
+        }
         long elapsed = SystemClock.elapsedRealtime() - start;
         require(NativeSelectionBridge.isLoaded(files, revision), label + " did not use the committed revision");
         Anchors observed = anchors(transcript);
@@ -81,7 +98,7 @@ final class TinyAsrAutomaticRouteDeviceCheck {
                 label + " expected language order " + order + " and at least " + english + "/" + german
                         + " EN/DE anchors, got " + observed.sequence + " with " + observed.english + "/"
                         + observed.german);
-        return new JSONObject().put("duration_ms", duration).put("english_anchors", observed.english)
+        return evidence.put("duration_ms", duration).put("english_anchors", observed.english)
                 .put("german_anchors", observed.german).put("language_order", observed.sequence)
                 .put("elapsed_ms", elapsed);
     }
