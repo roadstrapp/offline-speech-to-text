@@ -76,8 +76,11 @@ final class TinyAsrAcousticDeviceCheck {
             test.runOnMainSync(() -> require(mic.performClick(), "Cannot start Home microphone capture"));
             popup = monitor.waitForActivityWithTimeout(10_000L);
             require(popup != null, "Home microphone popup did not start");
+            waitForListening(test, popup);
 
             long playbackMs = play(test, popup, meterField, speaker, pcm);
+            // The speaker and microphone have separate buffers. Leave time to capture the played tail.
+            SystemClock.sleep(400L);
             View stop = popup.findViewById(R.id.root);
             test.runOnMainSync(() -> require(stop.performClick(), "Cannot stop Home microphone capture"));
             String result = readResult(test, home, popup, dialogField);
@@ -123,6 +126,25 @@ final class TinyAsrAcousticDeviceCheck {
             SystemClock.sleep(50L);
         }
         throw new AssertionError("Home microphone is not ready at the committed revision");
+    }
+
+    private static void waitForListening(Instrumentation test, Activity popup) {
+        TextView status = popup.findViewById(R.id.txt_status);
+        boolean[] listening = new boolean[1];
+        long deadline = SystemClock.elapsedRealtime() + 10_000L;
+        while (SystemClock.elapsedRealtime() < deadline) {
+            test.runOnMainSync(() -> {
+                String text = status.getText().toString();
+                require(!popup.isFinishing() && !NativeStatus.isError(text), "Home microphone could not start");
+                listening[0] = "Listening... (Tap to stop)".equals(text);
+            });
+            if (listening[0]) {
+                SystemClock.sleep(400L);
+                return;
+            }
+            SystemClock.sleep(50L);
+        }
+        throw new AssertionError("Home microphone did not reach Listening before speaker replay");
     }
 
     private static long play(Instrumentation test, Activity popup, Field meterField,
