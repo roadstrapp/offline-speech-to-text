@@ -232,6 +232,8 @@ mod transcript_diagnostic_tests {
 
 /// Shorter clips keep the previous language: tinylid is wrong more often on them than speakers switch.
 const TINY_LID_MIN_SAMPLES: usize = 8_000;
+/// A brief fragment next to a pause or window seam is unreliable evidence of a language switch.
+const TINY_ASR_MIN_SWITCH_SAMPLES: usize = 4 * crate::long_audio::SAMPLE_RATE;
 /// How many times as likely another language must be than the previous one before it replaces it. On short
 /// clips a detector often errs by a small margin, and most people keep speaking the same language. ECAPA
 /// overstates its certainty, so it needs the wider margin.
@@ -334,6 +336,18 @@ impl LanguageDetector {
             *previous = Some(label.to_string());
         }
         crate::language_selection::recognition_code(previous.as_deref().unwrap_or(&self.allowed[0])).to_string()
+    }
+
+    fn detect_routing_piece(&mut self, samples: &[f32], previous: &mut Option<String>) -> String {
+        if without_added_silence(samples).len() >= TINY_ASR_MIN_SWITCH_SAMPLES {
+            self.detect_with_history(samples, previous)
+        } else if let Some(language) = previous.as_deref() {
+            crate::language_selection::recognition_code(language).to_owned()
+        } else {
+            // A standalone short utterance can still pick a language. Its
+            // guess does not influence subsequent pieces with more speech.
+            self.detect_with_history(samples, &mut None)
+        }
     }
 }
 
@@ -1178,7 +1192,7 @@ impl Engine {
             let mut audio = Vec::new();
             let mut text = String::new();
             for piece in crate::tiny_asr::routing_pieces(samples) {
-                let language = detector.detect_with_history(piece, previous);
+                let language = detector.detect_routing_piece(piece, previous);
                 let words = model_for(language.as_str()).transcribe_piece(piece, &language, &phrases, &mut audio)?;
                 if language != "en" && !words.trim().is_empty() {
                     output_language = OutputLanguage::Other;

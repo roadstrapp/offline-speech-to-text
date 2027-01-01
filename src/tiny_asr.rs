@@ -181,7 +181,9 @@ fn split_at_pauses(speech: &[f32], joined_samples: usize) -> Vec<Range<usize>> {
     sorted.sort_unstable_by(f32::total_cmp);
     let (floor, loud) = (sorted[sorted.len() / 10], sorted[sorted.len() * 19 / 20]);
     // Near the recording's own noise floor, or 40 dB under its speech when that floor is digital silence.
-    let quiet = (floor * 3.0).min(floor + (loud - floor) * 0.1).max(loud * 0.01);
+    // When steady speech fills nine tenths of the recording, even the tenth
+    // percentile can be speech. The ceiling leaves room to identify a real pause.
+    let quiet = (floor * 3.0).min(floor + (loud - floor) * 0.1).max(loud * 0.01).min(loud * 0.9);
 
     let mut cuts = Vec::new();
     let mut first = 0;
