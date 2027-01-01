@@ -227,7 +227,7 @@ fn find_edge(edges: &[(u32, u16)], tok: u32) -> Option<u16> {
 /// training frequency) restricted to one language's allowed token IDs.
 struct BpeEncoder<'a> {
     pieces: &'a [String],
-    allowed: Vec<u32>,
+    allowed_by_first_byte: [Vec<u32>; 256],
     vocab_size: usize,
 }
 
@@ -244,7 +244,14 @@ impl<'a> BpeEncoder<'a> {
             .collect();
         allowed.sort_unstable();
         allowed.dedup();
-        BpeEncoder { pieces, allowed, vocab_size: pieces.len().max(1) }
+        // A token can only match a suffix with the same first byte. Preserve
+        // ascending token IDs within each bucket for the existing tie order.
+        let mut allowed_by_first_byte = core::array::from_fn(|_| Vec::new());
+        for id in allowed {
+            let first = pieces[id as usize].as_bytes()[0];
+            allowed_by_first_byte[usize::from(first)].push(id);
+        }
+        BpeEncoder { pieces, allowed_by_first_byte, vocab_size: pieces.len().max(1) }
     }
 
     /// Encode a single word (prepends SentencePiece `▁`) using DP to find the minimum-piece,
@@ -268,7 +275,8 @@ impl<'a> BpeEncoder<'a> {
             let Some(rem) = s.get(pos..) else {
                 continue;
             };
-            for &id in &self.allowed {
+            let first = rem.as_bytes()[0];
+            for &id in &self.allowed_by_first_byte[usize::from(first)] {
                 let Some(p) = self.pieces.get(id as usize) else {
                     continue;
                 };
@@ -593,5 +601,19 @@ mod tests {
         let allowed: Vec<u32> = (1..pieces.len() as u32).collect();
         let bpe = BpeEncoder::new(&pieces, &allowed);
         assert_eq!(bpe.encode_word("Aviasales"), Some(vec![2, 3]));
+    }
+
+    #[test]
+    fn dp_bpe_preserves_utf8_matches_and_equal_score_order() {
+        let pieces = ["<blk>", "▁ä", "▁äb", "c", "bc", "▁Ä", "💡", "", "<meta>"]
+            .into_iter()
+            .map(String::from)
+            .collect::<Vec<_>>();
+        let bpe = BpeEncoder::new(&pieces, &[8, 7, 6, 5, 4, 3, 2, 1, 0, 4, u32::MAX]);
+
+        // Both segmentations of äbc use two tokens whose IDs sum to five.
+        assert_eq!(bpe.encode_word("äbc"), Some(vec![1, 4]));
+        assert_eq!(bpe.encode_word("Ä💡"), Some(vec![5, 6]));
+        assert_eq!(bpe.encode_word("Äβ"), None);
     }
 }
