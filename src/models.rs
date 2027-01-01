@@ -9,7 +9,6 @@ use std::time::Duration;
 // the current active marker instead of retaining a stale descriptor.
 static RELOAD_GENERATION: AtomicU64 = AtomicU64::new(0);
 static PENDING_DOWNLOAD: AtomicU64 = AtomicU64::new(0);
-static DOWNLOAD_INVALIDATION: Mutex<()> = Mutex::new(());
 static DOWNLOAD_RELOAD_WAKE: (Mutex<u64>, Condvar) = (Mutex::new(0), Condvar::new());
 
 /// Called after releasing a capture reservation so deferred warmup can retry immediately.
@@ -45,38 +44,49 @@ impl PendingDownloadRefresh {
     }
 }
 
-/// Called either under an idle capture reservation or on a capture's claim /
-/// release boundary, never during a recording. Existing jobs retain their Arc.
-fn refresh_pending_download() -> PendingDownloadRefresh {
+/// A download may invalidate the engine only between microphone recordings
+/// and while playback subtitles are inactive. Existing jobs retain their Arc.
+fn refresh_pending_download(reserve_idle_capture: bool) -> PendingDownloadRefresh {
     use PendingDownloadRefresh::*;
-    if PENDING_DOWNLOAD.load(Ordering::SeqCst) == 0 { return Applied; }
-    let Ok(_guard) = DOWNLOAD_INVALIDATION.try_lock() else { return WaitingForModel };
-    let pending = PENDING_DOWNLOAD.load(Ordering::SeqCst);
-    if pending == 0 { return Applied; }
-    if RELOAD_GENERATION.load(Ordering::SeqCst) != pending {
-        let _ = PENDING_DOWNLOAD.compare_exchange(pending, 0, Ordering::SeqCst, Ordering::SeqCst);
+    if PENDING_DOWNLOAD.load(Ordering::SeqCst) == 0 {
         return Applied;
     }
-    match crate::subtitle::with_inactive_subtitles(engine::try_reset) {
-        Some(true) => {
-            let _ = PENDING_DOWNLOAD.compare_exchange(pending, 0, Ordering::SeqCst, Ordering::SeqCst);
-            Applied
+    let apply = || {
+        let pending = PENDING_DOWNLOAD.load(Ordering::SeqCst);
+        if pending == 0 {
+            return true;
         }
-        Some(false) => WaitingForModel,
-        None => DeferredForSubtitles,
+        if RELOAD_GENERATION.load(Ordering::SeqCst) == pending && !engine::try_reset() {
+            return false;
+        }
+        let _ = PENDING_DOWNLOAD.compare_exchange(pending, 0, Ordering::SeqCst, Ordering::SeqCst);
+        true
+    };
+    match crate::subtitle::with_inactive_subtitles(|| {
+        if reserve_idle_capture {
+            // Reserve capture while the subtitle-state mutex is held through reset,
+            // so subtitle startup cannot race the reservation.
+            crate::voice_session::with_idle_capture(apply)
+        } else {
+            // The caller already owns capture at its claim or release boundary.
+            apply()
+        }
+    }) {
+        Some(true) => Applied,
+        None if crate::subtitle::subtitles_active() => DeferredForSubtitles,
+        _ => WaitingForModel,
     }
 }
 
-/// Only the deferred worker/release boundary may treat a completed reset as
-/// applied; an ongoing subtitle session never clears the pending generation.
-pub(crate) fn try_apply_pending_download() -> bool {
-    refresh_pending_download() == PendingDownloadRefresh::Applied
+/// The release boundary may apply the refresh while it still owns capture.
+pub(crate) fn try_apply_pending_download() {
+    refresh_pending_download(false);
 }
 
 /// For a new microphone session, allow legacy concurrency with subtitles,
 /// but do not pin an old in-flight engine load when subtitles are inactive.
 pub(crate) fn allow_capture_with_pending_download() -> bool {
-    refresh_pending_download().permits_new_capture()
+    refresh_pending_download(false).permits_new_capture()
 }
 
 #[cfg(test)]
@@ -132,8 +142,7 @@ fn reload_downloaded_model(env: JNIEnv, target: JObject) {
         let mut observed = *DOWNLOAD_RELOAD_WAKE.0.lock().unwrap();
         loop {
             if RELOAD_GENERATION.load(Ordering::SeqCst) != generation { return; }
-            if PENDING_DOWNLOAD.load(Ordering::SeqCst) == 0 ||
-                crate::voice_session::with_idle_capture(try_apply_pending_download) {
+            if refresh_pending_download(true) == PendingDownloadRefresh::Applied {
                 break;
             }
             if let Ok(mut env) = vm.attach_current_thread() {

@@ -103,6 +103,12 @@ struct LiveSubtitleState {
 }
 
 static LIVE_STATE: Lazy<Mutex<Option<LiveSubtitleState>>> = Lazy::new(|| Mutex::new(None));
+static LIVE_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// Distinguish an active session from another caller briefly holding LIVE_STATE.
+pub(crate) fn subtitles_active() -> bool {
+    LIVE_ACTIVE.load(Ordering::SeqCst)
+}
 
 /// Live subtitle decoding obtains the published engine for each window.
 /// A deferred download may advance the selection revision before the first
@@ -140,7 +146,7 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_LiveSubtitleService_ini
     let pending_finals = Arc::new(AtomicUsize::new(0));
     let rtf_milli = Arc::new(AtomicU32::new(0));
 
-    *LIVE_STATE.lock().unwrap() = Some(LiveSubtitleState {
+    let state = LiveSubtitleState {
         input_scratch: Vec::with_capacity(1024),
         segment: Vec::with_capacity(MAX_SEGMENT_SAMPLES),
         preroll: VecDeque::with_capacity(PREROLL_SAMPLES),
@@ -152,7 +158,12 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_LiveSubtitleService_ini
         total_pushed: total_pushed.clone(),
         pending_finals: pending_finals.clone(),
         rtf_milli: rtf_milli.clone(),
-    });
+    };
+    {
+        let mut live = LIVE_STATE.lock().unwrap();
+        *live = Some(state);
+        LIVE_ACTIVE.store(true, Ordering::SeqCst);
+    }
 
     std::thread::spawn(move || {
         let mut env = match vm.attach_current_thread() {
@@ -281,7 +292,12 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_LiveSubtitleService_cle
     _class: JClass,
 ) {
     // Dropping the state drops the sender; the worker exits once the queue drains.
-    let stopped = LIVE_STATE.lock().unwrap().take().is_some();
+    let stopped = {
+        let mut live = LIVE_STATE.lock().unwrap();
+        let stopped = live.take().is_some();
+        LIVE_ACTIVE.store(false, Ordering::SeqCst);
+        stopped
+    };
     if stopped {
         crate::models::wake_deferred_download_reload();
     }
