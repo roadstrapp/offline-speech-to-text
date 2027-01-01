@@ -5,10 +5,8 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.File;
 import java.io.IOException;
-import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
-import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -53,7 +51,7 @@ final class TinyAsrPublication {
     /** Pin the verified file identities without blocking durable cancellation or selection readers. */
     static List<VerifiedAsset> verify(File filesDir, TinyAsrBatch.Prepared prepared, BooleanSupplier stopped)
             throws IOException {
-        return withInstaller(filesDir, () -> {
+        return ModelInstaller.withInstallLock(filesDir, () -> {
             List<VerifiedAsset> verified = new ArrayList<>();
             Set<File> directories = new HashSet<>();
             for (TinyAsrBatch.Asset asset : prepared.assets) {
@@ -82,7 +80,7 @@ final class TinyAsrPublication {
     /** The caller already owns the batch worker and exact request locks. */
     static long commit(File filesDir, TinyAsrBatch.Prepared prepared, List<VerifiedAsset> verified,
                        BooleanSupplier stopped, Consumer<String> checkpoint) throws IOException {
-        return withInstaller(filesDir, () -> {
+        return ModelInstaller.withInstallLock(filesDir, () -> {
             try (SelectionRevision.Gate gate = SelectionRevision.enter(filesDir)) {
                 PackActivation.recoverWhileLocked(filesDir, gate);
                 long revision = prepared.selectionRevision;
@@ -317,20 +315,6 @@ final class TinyAsrPublication {
     private static void sync(File file) throws IOException {
         try (FileChannel channel = FileChannel.open(file.toPath(), StandardOpenOption.READ)) {
             channel.force(true);
-        }
-    }
-
-    private interface Operation<T> {
-        T run() throws IOException;
-    }
-
-    private static <T> T withInstaller(File filesDir, Operation<T> operation) throws IOException {
-        ImportedModelSelection.PROCESS_LOCK.lock();
-        try (RandomAccessFile access = new RandomAccessFile(new File(filesDir, "model_install.lock"), "rw");
-             FileLock ignored = access.getChannel().lock()) {
-            return operation.run();
-        } finally {
-            ImportedModelSelection.PROCESS_LOCK.unlock();
         }
     }
 

@@ -13,18 +13,38 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Locale;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BooleanSupplier;
 
 /** Serializes immutable model installation and atomic active-pointer changes across processes. */
 final class ModelInstaller {
     /** Where {@linkplain ModelDescriptor#auxiliary auxiliary} models live, under filesDir. */
     static final String AUXILIARY_DIRECTORY = "aux-models";
+    private static final ReentrantLock PROCESS_LOCK = new ReentrantLock();
+    private static final String LOCK_FILE = "model_install.lock";
 
     static final class StagedIntegrityException extends IOException {
         StagedIntegrityException() { super("staged model failed integrity verification"); }
     }
 
     private ModelInstaller() {}
+
+    @FunctionalInterface
+    interface InstallOperation<T> {
+        T run() throws IOException;
+    }
+
+    /** Serialize model inventory changes. When needed, acquire the selection gate inside the operation. */
+    static <T> T withInstallLock(File filesDir, InstallOperation<T> operation) throws IOException {
+        PROCESS_LOCK.lock();
+        try (RandomAccessFile access = new RandomAccessFile(new File(filesDir, LOCK_FILE), "rw");
+             FileChannel channel = access.getChannel();
+             FileLock ignored = channel.lock()) {
+            return operation.run();
+        } finally {
+            PROCESS_LOCK.unlock();
+        }
+    }
 
     static String installVerified(File filesDir, File staged, ModelDescriptor descriptor)
             throws IOException {
@@ -98,30 +118,22 @@ final class ModelInstaller {
         if (!modelsDir.isDirectory() && !modelsDir.mkdirs()) {
             throw new IOException("model directory is unavailable");
         }
-        ImportedModelSelection.PROCESS_LOCK.lock();
-        try {
-            File lockFile = new File(filesDir, "model_install.lock");
-            try (RandomAccessFile lockAccess = new RandomAccessFile(lockFile, "rw");
-                 FileChannel lockChannel = lockAccess.getChannel();
-                 FileLock ignored = lockChannel.lock()) {
-                checkCancelled(cancelled);
-                // Rollback can return an apparently installed destination to batch staging.
-                if (TinyAsrPublication.hasPending(filesDir)) {
-                    try (SelectionRevision.Gate gate = SelectionRevision.enter(filesDir)) {
-                        PackActivation.recoverWhileLocked(filesDir, gate);
-                    }
-                }
-                File destination = new File(modelsDir, descriptor.fileName);
-                boolean same = destination.isFile() && destination.length() == descriptor.byteSize
-                        && descriptor.sha256.equalsIgnoreCase(sha256(destination, cancelled));
+        return withInstallLock(filesDir, () -> {
+            checkCancelled(cancelled);
+            // Rollback can return an apparently installed destination to batch staging.
+            if (TinyAsrPublication.hasPending(filesDir)) {
                 try (SelectionRevision.Gate gate = SelectionRevision.enter(filesDir)) {
                     PackActivation.recoverWhileLocked(filesDir, gate);
-                    return publishWhileLocked(filesDir, gate, staged, descriptor, destination, pack, same, cancelled);
                 }
             }
-        } finally {
-            ImportedModelSelection.PROCESS_LOCK.unlock();
-        }
+            File destination = new File(modelsDir, descriptor.fileName);
+            boolean same = destination.isFile() && destination.length() == descriptor.byteSize
+                    && descriptor.sha256.equalsIgnoreCase(sha256(destination, cancelled));
+            try (SelectionRevision.Gate gate = SelectionRevision.enter(filesDir)) {
+                PackActivation.recoverWhileLocked(filesDir, gate);
+                return publishWhileLocked(filesDir, gate, staged, descriptor, destination, pack, same, cancelled);
+            }
+        });
     }
 
     private static String publishWhileLocked(File filesDir, SelectionRevision.Gate gate,
@@ -216,13 +228,8 @@ final class ModelInstaller {
         if (!modelsDir.isDirectory() && !modelsDir.mkdirs()) {
             throw new IOException("model directory is unavailable");
         }
-        ImportedModelSelection.PROCESS_LOCK.lock();
-        try {
-            File lockFile = new File(filesDir, "model_install.lock");
-            try (RandomAccessFile lockAccess = new RandomAccessFile(lockFile, "rw");
-                 FileChannel lockChannel = lockAccess.getChannel();
-                 FileLock ignored = lockChannel.lock();
-                 SelectionRevision.Gate gate = SelectionRevision.enter(filesDir)) {
+        return withInstallLock(filesDir, () -> {
+            try (SelectionRevision.Gate gate = SelectionRevision.enter(filesDir)) {
                 PackActivation.recoverWhileLocked(filesDir, gate);
                 File destination = uniqueDestination(modelsDir, requestedName);
                 gate.advance();
@@ -235,32 +242,27 @@ final class ModelInstaller {
                 PackActivation.setModelWhileLocked(filesDir, gate, destination.getName());
                 return destination.getName();
             }
-        } finally {
-            ImportedModelSelection.PROCESS_LOCK.unlock();
-        }
+        });
     }
 
     /** Remove the file and its verification receipt at a new inventory revision. */
     static void remove(File filesDir, String fileName) throws IOException {
         if (!isSafeSpeechModelName(fileName)) throw new IOException("Invalid model filename");
-        ImportedModelSelection.PROCESS_LOCK.lock();
-        try (RandomAccessFile lock = new RandomAccessFile(new File(filesDir, "model_install.lock"), "rw");
-             FileChannel channel = lock.getChannel();
-             FileLock ignored = channel.lock();
-             SelectionRevision.Gate gate = SelectionRevision.enter(filesDir)) {
-            PackActivation.recoverWhileLocked(filesDir, gate);
-            File model = new File(new File(filesDir, "models"), fileName);
-            if (!model.isFile()) throw new IOException("The model is no longer installed.");
-            gate.advance();
-            Files.delete(model.toPath());
-            try {
-                VerifiedModelProvenance.forget(filesDir, fileName);
-            } catch (IOException ignoredCleanup) {
-                // A receipt on its own cannot verify a missing model.
+        withInstallLock(filesDir, () -> {
+            try (SelectionRevision.Gate gate = SelectionRevision.enter(filesDir)) {
+                PackActivation.recoverWhileLocked(filesDir, gate);
+                File model = new File(new File(filesDir, "models"), fileName);
+                if (!model.isFile()) throw new IOException("The model is no longer installed.");
+                gate.advance();
+                Files.delete(model.toPath());
+                try {
+                    VerifiedModelProvenance.forget(filesDir, fileName);
+                } catch (IOException ignoredCleanup) {
+                    // A receipt on its own cannot verify a missing model.
+                }
             }
-        } finally {
-            ImportedModelSelection.PROCESS_LOCK.unlock();
-        }
+            return null;
+        });
     }
 
     private static File uniqueDestination(File directory, String requestedName) throws IOException {

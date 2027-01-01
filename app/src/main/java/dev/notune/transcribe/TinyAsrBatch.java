@@ -328,9 +328,7 @@ final class TinyAsrBatch {
     private File verifiedInstalled(ModelDescriptor model, ModelDownloadTask.Handle handle) throws IOException {
         File parent = new File(filesDir, model.auxiliary ? ModelInstaller.AUXILIARY_DIRECTORY : "models");
         File candidate = new File(parent, model.fileName);
-        ImportedModelSelection.PROCESS_LOCK.lock();
-        try (RandomAccessFile access = new RandomAccessFile(new File(filesDir, "model_install.lock"), "rw");
-             FileLock ignored = access.getChannel().lock()) {
+        return ModelInstaller.withInstallLock(filesDir, () -> {
             checkStopped(handle);
             if (!candidate.exists()) return null;
             if (Files.isSymbolicLink(candidate.toPath())
@@ -339,9 +337,7 @@ final class TinyAsrBatch {
             }
             ModelInstaller.verifyStaged(candidate, model, handle::isStopped);
             return candidate;
-        } finally {
-            ImportedModelSelection.PROCESS_LOCK.unlock();
-        }
+        });
     }
 
     private List<ModelDescriptor> resolve(Request request) {

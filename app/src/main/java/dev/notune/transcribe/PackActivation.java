@@ -5,9 +5,7 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.File;
 import java.io.IOException;
-import java.io.RandomAccessFile;
 import java.nio.channels.FileChannel;
-import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
@@ -133,16 +131,12 @@ final class PackActivation {
     }
 
     private static boolean afterRecovery(File filesDir, SelectionOperation operation) throws IOException {
-        ImportedModelSelection.PROCESS_LOCK.lock();
-        try (RandomAccessFile lock = new RandomAccessFile(new File(filesDir, "model_install.lock"), "rw");
-             FileChannel channel = lock.getChannel();
-             FileLock ignored = channel.lock();
-             SelectionRevision.Gate gate = SelectionRevision.enter(filesDir)) {
-            recoverWhileLocked(filesDir, gate);
-            return operation.run(gate);
-        } finally {
-            ImportedModelSelection.PROCESS_LOCK.unlock();
-        }
+        return ModelInstaller.withInstallLock(filesDir, () -> {
+            try (SelectionRevision.Gate gate = SelectionRevision.enter(filesDir)) {
+                recoverWhileLocked(filesDir, gate);
+                return operation.run(gate);
+            }
+        });
     }
 
     /** Recover all interrupted selection changes under the installer locks and selection gate. */
