@@ -232,8 +232,10 @@ mod transcript_diagnostic_tests {
 
 /// Shorter clips keep the previous language: tinylid is wrong more often on them than speakers switch.
 const TINY_LID_MIN_SAMPLES: usize = 8_000;
-/// A brief fragment next to a pause or window seam is unreliable evidence of a language switch.
-const TINY_ASR_MIN_SWITCH_SAMPLES: usize = 4 * crate::long_audio::SAMPLE_RATE;
+/// Short fragments require positive evidence of speech in the candidate language,
+/// as a large relative lead on two tiny probabilities can just be a quiet boundary.
+const TINY_ASR_SHORT_PIECE_SAMPLES: usize = 4 * crate::long_audio::SAMPLE_RATE;
+const TINY_ASR_SHORT_SWITCH_PROBABILITY: f32 = 0.45;
 /// How many times as likely another language must be than the previous one before it replaces it. On short
 /// clips a detector often errs by a small margin, and most people keep speaking the same language. ECAPA
 /// overstates its certainty, so it needs the wider margin.
@@ -305,12 +307,13 @@ impl LanguageDetector {
     /// The language of this clip among the user's own, as a recognition hint.
     fn detect(&mut self, samples: &[f32]) -> String {
         let mut previous = self.previous.take();
-        let language = self.detect_with_history(samples, &mut previous);
+        let language = self.detect_with_history(samples, &mut previous, 0.0);
         self.previous = previous;
         language
     }
 
-    fn detect_with_history(&mut self, samples: &[f32], previous: &mut Option<String>) -> String {
+    fn detect_with_history(&mut self, samples: &[f32], previous: &mut Option<String>,
+                           min_change_probability: f32) -> String {
         let samples = without_added_silence(samples);
         let ratio = match &self.backend {
             DetectorBackend::TranscribeCpp { .. } => ECAPA_SWITCH_RATIO,
@@ -332,22 +335,25 @@ impl LanguageDetector {
             }
             _ => Vec::new(),
         };
-        if let Some(label) = spoken_label(&self.allowed, previous.as_deref(), &likely, ratio) {
+        let candidate = spoken_label(&self.allowed, previous.as_deref(), &likely, ratio);
+        if let Some(label) = candidate.filter(|&label| {
+            min_change_probability == 0.0
+                || likely.iter().any(|(code, p)| code == label && *p >= min_change_probability)
+        }) {
             *previous = Some(label.to_string());
         }
         crate::language_selection::recognition_code(previous.as_deref().unwrap_or(&self.allowed[0])).to_string()
     }
 
     fn detect_routing_piece(&mut self, samples: &[f32], previous: &mut Option<String>) -> String {
-        if without_added_silence(samples).len() >= TINY_ASR_MIN_SWITCH_SAMPLES {
-            self.detect_with_history(samples, previous)
-        } else if let Some(language) = previous.as_deref() {
-            crate::language_selection::recognition_code(language).to_owned()
-        } else {
+        let short = without_added_silence(samples).len() < TINY_ASR_SHORT_PIECE_SAMPLES;
+        if short && previous.is_none() {
             // A standalone short utterance can still pick a language. Its
             // guess does not influence subsequent pieces with more speech.
-            self.detect_with_history(samples, &mut None)
+            return self.detect_with_history(samples, &mut None, 0.0);
         }
+        let required = if short { TINY_ASR_SHORT_SWITCH_PROBABILITY } else { 0.0 };
+        self.detect_with_history(samples, previous, required)
     }
 }
 
@@ -2755,9 +2761,24 @@ mod tests {
                 assert_eq!(job.output_language, output);
                 assert!(job.finish().split_whitespace().count() > 2);
             }
+            if allowed[0] == "de" {
+                // An English fragment after a German request can beat the
+                // first configured language without becoming persistent history.
+                let mut brief = engine.begin_transcription();
+                engine.transcribe_into(&mut brief, &en[..16_000 * 3], true).unwrap();
+                assert_eq!(brief.output_language, OutputLanguage::English);
+                assert!(brief.tiny_asr_language.is_none());
+                assert!(!brief.finish().is_empty());
+            }
         }
 
         let mut both = tiny_asr_route_fixture(&files, &["en", "de"]);
+        let detector = both.detector.as_mut().unwrap();
+        let mut history = Some(String::from("de"));
+        assert_eq!(detector.detect_routing_piece(&vec![0.0; 32_000], &mut history), "de");
+        assert_eq!(detector.detect_routing_piece(&en[9_920..41_920], &mut history), "en");
+        assert_eq!(history.as_deref(), Some("en"));
+
         let mut fixed = tiny_asr_route_fixture(&files, &["de"]);
         let mut request = both.begin_job(&[], Some("de"));
         let mut sole = fixed.begin_transcription();

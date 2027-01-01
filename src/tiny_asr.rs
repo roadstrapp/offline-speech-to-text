@@ -29,8 +29,13 @@ const ROUTING_JOINED_SAMPLES: usize = 2 * crate::long_audio::SAMPLE_RATE;
 const PAUSE_FRAME: usize = crate::long_audio::SAMPLE_RATE / 50;
 /// Half a second, less one frame that it may straddle and one that smoothing the level takes from each end.
 const PAUSE_FRAMES: usize = 22;
+/// A clear pause of about a third of a second can separate languages without a full stop.
+const ROUTING_PAUSE_FRAMES: usize = 14;
 /// The publisher's setting for finished recordings.
 const BEAM: usize = 4;
+
+#[derive(Clone, Copy)]
+enum PausePolicy { FixedLanguage, DetectLanguage }
 
 pub(crate) struct Model {
     recognizer: tinyasr::Recognizer,
@@ -74,7 +79,7 @@ impl Model {
         let phrases: Vec<&str> = vocabulary.iter().map(String::as_str).collect();
         let mut text = String::new();
         let mut audio = Vec::new();
-        for piece in speech_pieces(speech, JOINED_SAMPLES) {
+        for piece in speech_pieces(speech, PausePolicy::FixedLanguage) {
             let words = self.transcribe_piece(piece, language, &phrases, &mut audio)?;
             if !text.is_empty() && !words.is_empty() {
                 text.push(' ');
@@ -151,20 +156,24 @@ fn pad_piece(speech: &[f32], audio: &mut Vec<f32>) {
 }
 
 pub(crate) fn routing_pieces(speech: &[f32]) -> Vec<&[f32]> {
-    speech_pieces(speech, ROUTING_JOINED_SAMPLES)
+    speech_pieces(speech, PausePolicy::DetectLanguage)
 }
 
-fn speech_pieces(speech: &[f32], joined_samples: usize) -> Vec<&[f32]> {
-    split_at_pauses(speech, joined_samples).into_iter().flat_map(|range| {
+fn speech_pieces(speech: &[f32], policy: PausePolicy) -> Vec<&[f32]> {
+    split_at_pauses(speech, policy).into_iter().flat_map(|range| {
         let part = &speech[range];
         let part = &part[crate::endpoint::speech_range(part)];
         pieces(part).into_iter().map(|piece| &part[piece])
     }).collect()
 }
 
-/// Cut inside pauses of about half a second, keeping short neighbours together.
+/// Cut inside quiet pauses while keeping short neighbours together.
 /// The returned parts cover every sample before endpoint trimming.
-fn split_at_pauses(speech: &[f32], joined_samples: usize) -> Vec<Range<usize>> {
+fn split_at_pauses(speech: &[f32], policy: PausePolicy) -> Vec<Range<usize>> {
+    let (joined_samples, pause_frames) = match policy {
+        PausePolicy::FixedLanguage => (JOINED_SAMPLES, PAUSE_FRAMES),
+        PausePolicy::DetectLanguage => (ROUTING_JOINED_SAMPLES, ROUTING_PAUSE_FRAMES),
+    };
     if speech.len() <= joined_samples {
         return vec![0..speech.len()];
     }
@@ -183,7 +192,11 @@ fn split_at_pauses(speech: &[f32], joined_samples: usize) -> Vec<Range<usize>> {
     // Near the recording's own noise floor, or 40 dB under its speech when that floor is digital silence.
     // When steady speech fills nine tenths of the recording, even the tenth
     // percentile can be speech. The ceiling leaves room to identify a real pause.
-    let quiet = (floor * 3.0).min(floor + (loud - floor) * 0.1).max(loud * 0.01).min(loud * 0.9);
+    let quiet = (floor * 3.0).min(floor + (loud - floor) * 0.1).max(loud * 0.01);
+    let quiet = match policy {
+        PausePolicy::DetectLanguage => quiet.min(loud * 0.9),
+        PausePolicy::FixedLanguage => quiet,
+    };
 
     let mut cuts = Vec::new();
     let mut first = 0;
@@ -191,7 +204,7 @@ fn split_at_pauses(speech: &[f32], joined_samples: usize) -> Vec<Range<usize>> {
         if level.get(frame).is_some_and(|&level| level <= quiet) {
             continue;
         }
-        if first > 0 && frame < level.len() && frame - first >= PAUSE_FRAMES {
+        if first > 0 && frame < level.len() && frame - first >= pause_frames {
             cuts.push((first + frame) / 2 * PAUSE_FRAME);
         }
         first = frame + 1;
@@ -224,6 +237,7 @@ fn unpack(packed: impl Read, limit: u64) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use PausePolicy::FixedLanguage;
     use std::io::Write;
 
     fn packed(bytes: &[u8]) -> Vec<u8> {
@@ -261,7 +275,7 @@ mod tests {
         for silence in [0.0, 0.001] {
             // Pauses of 1.0, 0.3 and 0.6 s; the middle one is too short to cut at.
             let speech = tones(&[60, 10, 40, 3, 30, 6, 40], silence);
-            let parts = split_at_pauses(&speech, JOINED_SAMPLES);
+            let parts = split_at_pauses(&speech, FixedLanguage);
             assert_eq!(parts.len(), 3, "{parts:?}");
             assert_eq!((parts[0].start, parts[2].end), (0, speech.len()));
             assert!(parts.windows(2).all(|pair| pair[0].end == pair[1].start));
@@ -269,23 +283,25 @@ mod tests {
                 assert!(cut.abs_diff(tenths * 1600) <= 2 * PAUSE_FRAME, "{parts:?}");
             }
             // Short neighbours stay together, and so does everything under ten seconds.
-            assert_eq!(split_at_pauses(&tones(&[30, 10, 30, 10, 80], silence), JOINED_SAMPLES).len(), 2);
-            assert_eq!(split_at_pauses(&tones(&[40, 10, 40], silence), JOINED_SAMPLES).len(), 1);
+            assert_eq!(split_at_pauses(&tones(&[30, 10, 30, 10, 80], silence), FixedLanguage).len(), 2);
+            assert_eq!(split_at_pauses(&tones(&[40, 10, 40], silence), FixedLanguage).len(), 1);
         }
     }
 
     #[test]
     fn a_pause_of_half_a_second_is_long_enough() {
         let speech = tones(&[45, 5, 45, 15], 0.001);
-        assert_eq!(split_at_pauses(&speech, JOINED_SAMPLES).len(), 2);
-        assert_eq!(split_at_pauses(&speech[PAUSE_FRAME / 2..], JOINED_SAMPLES).len(), 2, "a pause that starts inside a frame");
-        assert_eq!(split_at_pauses(&tones(&[45, 4, 45, 15], 0.001), JOINED_SAMPLES).len(), 1);
+        assert_eq!(split_at_pauses(&speech, FixedLanguage).len(), 2);
+        assert_eq!(split_at_pauses(&speech[PAUSE_FRAME / 2..], FixedLanguage).len(), 2, "a pause that starts inside a frame");
+        assert_eq!(split_at_pauses(&tones(&[45, 4, 45, 15], 0.001), FixedLanguage).len(), 1);
     }
 
     #[test]
     fn routing_can_switch_languages_inside_a_short_recording() {
-        let speech = tones(&[30, 7, 40], 0.0);
-        assert_eq!(split_at_pauses(&speech, JOINED_SAMPLES), [0..speech.len()]);
+        let mut speech = tones(&[30], 0.0);
+        speech.resize(speech.len() + 16_000 * 350 / 1000, 0.0);
+        speech.extend(tones(&[40], 0.0));
+        assert_eq!(split_at_pauses(&speech, FixedLanguage), [0..speech.len()]);
         let parts = routing_pieces(&speech);
         assert_eq!(parts.len(), 2);
         assert!(parts.iter().all(|part| part.len() >= MIN_CUT_SAMPLES));
@@ -312,7 +328,7 @@ mod tests {
     fn unbroken_speech_is_cut_at_its_quietest_moment() {
         // A dip of 0.2 s at 12 s is too short to count as a pause.
         let speech = tones(&[120, 2, 130], 0.001);
-        assert_eq!(split_at_pauses(&speech, JOINED_SAMPLES).len(), 1);
+        assert_eq!(split_at_pauses(&speech, FixedLanguage).len(), 1);
         let cut = pieces(&speech);
         assert_eq!(cut.len(), 2, "{cut:?}");
         assert!((120 * 1600..=122 * 1600).contains(&cut[0].end), "{cut:?}");
@@ -321,7 +337,7 @@ mod tests {
     #[test]
     fn steady_sound_and_silence_at_the_ends_are_not_cut() {
         for speech in [tones(&[150], 0.0), vec![0.0; 240_000], tones(&[0, 20, 150, 20], 0.0), Vec::new()] {
-            assert_eq!(split_at_pauses(&speech, JOINED_SAMPLES), [0..speech.len()]);
+            assert_eq!(split_at_pauses(&speech, FixedLanguage), [0..speech.len()]);
         }
     }
 
