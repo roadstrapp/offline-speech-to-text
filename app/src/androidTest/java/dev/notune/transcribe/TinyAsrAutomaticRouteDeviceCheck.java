@@ -21,7 +21,7 @@ final class TinyAsrAutomaticRouteDeviceCheck {
     private static final String ENGLISH_SHA256 = "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e";
     private static final int PCM_BYTES_PER_SECOND = 32000;
     private static final byte[] GAP = new byte[PCM_BYTES_PER_SECOND * 600 / 1000];
-    private static final Pattern ANCHOR = Pattern.compile("\\b(your country|wasser)\\b");
+    private static final Pattern ANCHOR = Pattern.compile("\\b(for your country|wasser)\\b");
 
     private TinyAsrAutomaticRouteDeviceCheck() {}
 
@@ -44,15 +44,15 @@ final class TinyAsrAutomaticRouteDeviceCheck {
             // Opposite majorities inside one native window distinguish segment language routing
             // from choosing one language for every sentence. Keep the recognizer warm across requests.
             routes.put("caller_en_de", checkRoute(test, recognizer[0], files, revision,
-                    "caller_en_de", false, join(english, english, english, german), "eg", 1, 1));
+                    "caller_en_de", false, join(english, english, english, german), "eg", 2, 1));
             routes.put("caller_de_en", checkRoute(test, recognizer[0], files, revision,
-                    "caller_de_en", false, join(german, german, german, english), "ge", 1, 1));
+                    "caller_de_en", false, join(german, german, german, english), "ge", 1, 2));
             routes.put("caller_en_control", checkRoute(test, recognizer[0], files, revision,
                     "caller_en_control", false, join(english, english, english), "e", 2, 0));
             routes.put("caller_de_control", checkRoute(test, recognizer[0], files, revision,
                     "caller_de_control", false, join(german, german, german), "g", 0, 2));
             routes.put("file_en_de_en", checkRoute(test, recognizer[0], files, revision,
-                    "file_en_de_en", true, join(english, english, english, german, german, english), "ege", 2, 2));
+                    "file_en_de_en", true, join(english, english, english, german, german, english), "ege", 3, 2));
             require(tx == TrafficStats.getUidTxBytes(uid) && rx == TrafficStats.getUidRxBytes(uid),
                     "Automatic TinyASR changed app network counters");
             return routes;
@@ -96,13 +96,14 @@ final class TinyAsrAutomaticRouteDeviceCheck {
     }
 
     static Anchors anchors(String transcript) {
+        // The pinned utterances each say their respective anchor once.
         Matcher matcher = ANCHOR.matcher(transcript.toLowerCase(Locale.ROOT).replaceAll("\\s+", " "));
         StringBuilder sequence = new StringBuilder();
         int english = 0;
         int german = 0;
         while (matcher.find()) {
             char language;
-            if (matcher.group(1).equals("your country")) {
+            if (matcher.group(1).equals("for your country")) {
                 english++;
                 language = 'e';
             } else {
