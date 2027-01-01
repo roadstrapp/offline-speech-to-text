@@ -1198,7 +1198,8 @@ public class RustInputMethodService extends InputMethodService {
             // recovery copy, but cannot lose the recognized text. Only
             // explicit Cancel bypasses this contract.
             RECOVERY_IO.execute(() -> {
-                boolean staged = PendingImeTranscriptStore.saveIfEmpty(this, text);
+                PendingTranscriptFiles.Snapshot staged =
+                        PendingImeTranscriptStore.saveIfEmpty(this, text);
                 mainHandler.post(() -> deliverStagedTranscription(text, staged, 0));
             });
         });
@@ -1235,7 +1236,8 @@ public class RustInputMethodService extends InputMethodService {
         if (session != null) session.finish(reason);
     }
 
-    private void deliverStagedTranscription(String text, boolean staged, int attempt) {
+    private void deliverStagedTranscription(
+            String text, PendingTranscriptFiles.Snapshot staged, int attempt) {
         InputConnection current = getCurrentInputConnection();
         boolean safeTarget = recordingSession.canDeliverToCurrent(
                 current, editorSafeForDictation, inputActive, editorPackage());
@@ -1263,17 +1265,18 @@ public class RustInputMethodService extends InputMethodService {
         endKeepAlive();
         finishTroubleshooting(inserted ? "delivered" : "retained");
         releasePauseAudio();
-        if (inserted && staged) {
+        if (inserted && staged != null) {
             updateRecordButtonUI(false);
             RECOVERY_IO.execute(() -> {
-                boolean cleared = PendingImeTranscriptStore.clear(this);
+                boolean cleared = PendingImeTranscriptStore.clearDelivered(this, staged)
+                        != PendingTranscriptFiles.ClearResult.FAILED;
                 mainHandler.post(() -> finishTranscriptDelivery(inserted, cleared));
             });
             return;
         }
         if (!inserted) {
             pendingSwitchBack = false;
-            if (staged) {
+            if (staged != null) {
                 setStatusText(R.string.ime_recovery_ready);
             } else {
                 EmergencyTranscriptBuffer.putIfEmpty(text);

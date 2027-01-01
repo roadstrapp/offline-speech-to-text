@@ -63,6 +63,7 @@ javac -d "$OUT" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/PendingTranscriptRecord.java" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/PendingTranscriptFiles.java" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/EmergencyTranscriptBuffer.java" \
+  "$ROOT/app/src/main/java/dev/notune/transcribe/PendingTranscriptRecovery.java" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/SettingsSchema.java" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/DiagnosticLog.java" \
   "$ROOT/app/src/main/java/dev/notune/transcribe/DiagnosticReport.java" \
