@@ -356,7 +356,8 @@ class ReleaseConfigurationTest(unittest.TestCase):
     def test_live_subtitles_use_the_published_model_during_deferred_reload(self):
         subtitles = (ROOT / "src/subtitle.rs").read_text()
         models = (ROOT / "src/models.rs").read_text()
-        worker = subtitles[subtitles.index("while let Ok(job) = rx.recv()"):
+        worker_start = subtitles.index("while let Ok(job) = rx.recv()")
+        worker = subtitles[worker_start:
                            subtitles.index("fn Java_dev_notune_transcribe_LiveSubtitleService_cleanupNative")]
 
         # A revision can advance before the first window. The download reload
@@ -364,7 +365,8 @@ class ReleaseConfigurationTest(unittest.TestCase):
         # uses it until a new engine is published or capture ends.
         self.assertIn("with_inactive_subtitles(engine::try_reset)", models)
         self.assertIn("else if let Some(engine_arc) = engine::get_engine()", worker)
-        self.assertIn("engine::transcribe_shared(&engine_arc, job.samples)", worker)
+        self.assertIn("let mut transcribe = engine::subtitle_transcriber();", subtitles[:worker_start])
+        self.assertIn("transcribe(&engine_arc, job.samples, job.is_final)", worker)
         self.assertNotIn("engine::pin_current_engine", subtitles)
 
     def test_android_8_and_9_paths_guard_newer_platform_apis(self):
