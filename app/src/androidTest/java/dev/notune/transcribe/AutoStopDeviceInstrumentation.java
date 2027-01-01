@@ -62,6 +62,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
     private boolean fileApi;
     private boolean fileAdmission;
     private boolean imeContinuity;
+    private boolean captureColdStart;
     private boolean soundAlikeProbe;
     private boolean cleanupPreview;
     private boolean preferredTermsTiming;
@@ -81,6 +82,7 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
     @Override
     public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
+        captureColdStart = arguments != null && "true".equals(arguments.getString("capture_cold_start"));
         failFixture = arguments != null && "true".equals(arguments.getString("fixture_failure"));
         fileTranscription = arguments != null && "true".equals(arguments.getString("file_transcription"));
         modelFixture = arguments != null && "true".equals(arguments.getString("model_fixture"));
@@ -137,6 +139,14 @@ public final class AutoStopDeviceInstrumentation extends Instrumentation {
     @Override
     public void onStart() {
         if (releaseRecovery != null) { ReleaseRecoveryDeviceCheck.run(this, releaseRecovery); return; }
+        if (captureColdStart) {
+            Bundle result = new Bundle();
+            int code = Activity.RESULT_OK;
+            try { ImeContinuityDeviceTest.runColdStart(this); result.putBoolean("capture_cold_start", true); }
+            catch (Throwable error) { code = Activity.RESULT_CANCELED; result.putString("failure", error.toString()); }
+            finish(code, result);
+            return;
+        }
         if (tinyAsrLanguageSetupUi) {
             Bundle result = new Bundle(); int code = Activity.RESULT_OK;
             try { TinyAsrLanguageSetupDeviceTest.run(this); result.putBoolean("tinyasr_language_setup_ui", true); }
