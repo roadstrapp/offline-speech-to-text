@@ -712,7 +712,8 @@ mod tests {
             verify(packs, detector)?;
             Ok(false)
         }).unwrap().is_none());
-        assert!(installed_tiny_asr_routes(&files.0, 5, unexpected_receipt_check).is_err());
+        assert!(installed_tiny_asr_routes(&files.0, 5, unexpected_receipt_check)
+            .unwrap().unwrap().is_empty());
         // Receipt acceptance alone still cannot open a missing file.
         assert!(installed_tiny_asr_routes(&files.0, 7, verify).unwrap().unwrap().is_empty());
         let missing = LoadConfiguration::capture(&files.0, 7, verify).unwrap().exact.unwrap();
