@@ -977,6 +977,17 @@ impl Engine {
             .unwrap_or(crate::long_audio::DEFAULT_MAX_WINDOW_SAMPLES)
     }
 
+    pub(crate) fn caller_pause_join(&self) -> crate::long_audio::WindowJoin {
+        use crate::long_audio::WindowJoin;
+        // TinyASR already decodes disjoint pieces at pauses. Repeating nearby
+        // samples here leaves text alignment unable to distinguish a deliberate
+        // repeated phrase from words carried over from the previous window.
+        match self.speech_model.weights {
+            Weights::TinyAsr(_) => WindowJoin::Consecutive,
+            Weights::TranscribeCpp(_) => WindowJoin::Overlapping,
+        }
+    }
+
     /// `text` is the string assembled by `decode_window` for this job.
     pub(crate) fn finish_file_job(mut job: TranscriptionJob, text: String) -> String {
         job.joins = std::mem::take(&mut job.window_joins);
@@ -1107,6 +1118,17 @@ impl Engine {
         pad: bool,
         assembled: &mut String,
     ) -> Result<(), String> {
+        self.decode_window_with_join(job, audio, pad, assembled, crate::long_audio::WindowJoin::Overlapping)
+    }
+
+    pub(crate) fn decode_window_with_join(
+        &mut self,
+        job: &mut TranscriptionJob,
+        audio: &[f32],
+        pad: bool,
+        assembled: &mut String,
+        join: crate::long_audio::WindowJoin,
+    ) -> Result<(), String> {
         let mut owned;
         let audio = if pad {
             owned = audio.to_vec();
@@ -1134,7 +1156,7 @@ impl Engine {
         if !next.is_empty() {
             job.output_language = job.output_language.combine(language);
         }
-        let outcome = crate::long_audio::stitch_into(assembled, next);
+        let outcome = crate::long_audio::stitch_into(assembled, next, join);
         let next_start = match outcome {
             crate::long_audio::StitchOutcome::Aligned { truncated_at } => {
                 job.window_joins.retain(|&join| join < truncated_at);
@@ -2062,13 +2084,69 @@ mod tests {
     fn tiny_asr_recording(name: &str) -> Vec<f32> {
         let fixtures = PathBuf::from(std::env::var_os("OSTT_TINY_ASR_TEST_AUDIO").unwrap());
         let wav = std::fs::read(fixtures.join(format!("{name}.wav"))).unwrap();
+        tiny_asr_wav(&wav)
+    }
+
+    fn tiny_asr_wav(wav: &[u8]) -> Vec<f32> {
         assert_eq!(&wav[..4], b"RIFF");
         assert_eq!(&wav[8..16], b"WAVEfmt ");
         assert_eq!(&wav[20..28], &[1, 0, 1, 0, 128, 62, 0, 0]); // 16 kHz, mono, PCM.
-        assert_eq!(&wav[34..40], b"\x10\x00data"); // 16-bit samples.
-        wav[44..].chunks_exact(2)
-            .map(|pair| f32::from(i16::from_le_bytes([pair[0], pair[1]])) / 32_768.0)
-            .collect()
+        assert_eq!(&wav[34..36], b"\x10\x00"); // 16-bit samples.
+        let mut chunks = &wav[12..];
+        while chunks.len() >= 8 {
+            let bytes = u32::from_le_bytes(chunks[4..8].try_into().unwrap()) as usize;
+            if &chunks[..4] == b"data" {
+                return chunks[8..8 + bytes].chunks_exact(2)
+                    .map(|pair| f32::from(i16::from_le_bytes([pair[0], pair[1]])) / 32_768.0)
+                    .collect();
+            }
+            chunks = &chunks[8 + bytes + bytes % 2..];
+        }
+        panic!("no PCM data chunk");
+    }
+
+    #[test]
+    #[ignore = "needs real TinyASR packs, TinyLID and the pinned caller German WAV"]
+    fn tiny_asr_paced_caller_preserves_repeated_speech() {
+        use crate::caller_audio_job::{Queue, Work};
+        let files = SelectionFiles::new();
+        let english = tiny_asr_wav(include_bytes!("../app/src/main/assets/bench.wav"));
+        let german_path = std::env::var_os("OSTT_TINY_ASR_TEST_CALLER_GERMAN").expect("pinned caller German WAV");
+        let german = tiny_asr_wav(&std::fs::read(german_path).unwrap());
+        let mut audio = Vec::new();
+        for (index, clip) in [&english, &english, &english, &german].into_iter().enumerate() {
+            if index != 0 {
+                audio.resize(audio.len() + 9_600, 0.0);
+            }
+            audio.extend_from_slice(clip);
+        }
+        assert_eq!(audio.len(), 735_360);
+
+        let mut engine = tiny_asr_route_fixture(&files, &["en", "de"]);
+        let limit = engine.file_window_limit();
+        let pause_join = engine.caller_pause_join();
+        let queue = Queue::default();
+        let mut job = engine.begin_transcription();
+        let mut assembled = String::new();
+        let mut windows = 0;
+        for (index, frame) in audio.chunks(320).enumerate() {
+            queue.push_paced(frame, index as u64 * 20);
+            if let Some(window) = queue.next_ready_with_join(limit, pause_join) {
+                engine.decode_window_with_join(&mut job, &window.samples, true, &mut assembled, window.join).unwrap();
+                windows += 1;
+            }
+        }
+        assert!(windows >= 2, "recording needs to cross multiple live pauses");
+        queue.end();
+        let Work::Tail(tail, total) = queue.next(limit, pause_join) else {
+            panic!("expected caller tail");
+        };
+        assert_eq!(total, audio.len() as u64);
+        engine.decode_window_with_join(&mut job, &tail.samples, true, &mut assembled, tail.join).unwrap();
+        let result = super::Engine::finish_file_job(job, assembled).to_lowercase();
+        assert_eq!(result.matches("for your country").count(), 3, "{result}");
+        assert_eq!(result.matches("wasser").count(), 1, "{result}");
+        assert_eq!(result.matches("nicht gewachsen").count(), 1, "{result}");
     }
 
     #[test]

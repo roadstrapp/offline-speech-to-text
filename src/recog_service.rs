@@ -1070,6 +1070,7 @@ fn run_caller_decode(
             };
             Ok::<_, String>((
                 guard.file_window_limit(),
+                guard.caller_pause_join(),
                 guard.begin_request_transcription(&job.request)?,
                 model_basename,
             ))
@@ -1079,7 +1080,7 @@ fn run_caller_decode(
     })();
     // Recorded on failure too, so a slow failed load is visible.
     add_stage(&mut timing.warmup_ms, warmup_started);
-    let (eng, (limit, mut transcription, model_basename)) = match warm {
+    let (eng, (limit, pause_join, mut transcription, model_basename)) = match warm {
         Ok(warm) => warm,
         Err(error) => return CallerDecode::Failed(error),
     };
@@ -1088,7 +1089,7 @@ fn run_caller_decode(
     }
     let mut assembled = String::new();
     loop {
-        match job.queue.next(limit) {
+        match job.queue.next(limit, pause_join) {
             crate::caller_audio_job::Work::Stop => return CallerDecode::Stopped,
             crate::caller_audio_job::Work::Window(window) => {
                 if context_input_interrupted(job) {
@@ -1118,7 +1119,7 @@ fn run_caller_decode(
                         call_void(&mut env, job.target.as_obj(), "onEndOfSpeech");
                     }
                 }
-                if !tail.is_empty() {
+                if !tail.samples.is_empty() {
                     // Published before the queue released this tail, so it is final.
                     let interactive = caller_audio_input::ended_by_caller(&job.end_reason);
                     if let Err(error) =
@@ -1161,7 +1162,7 @@ fn decode_caller_window(
     job: &Arc<CallerJob>,
     eng: &Arc<Mutex<engine::Engine>>,
     transcription: &mut engine::TranscriptionJob,
-    audio: &[f32],
+    window: &crate::caller_audio_job::Window,
     assembled: &mut String,
     timing: &mut CallerTiming,
     interactive: bool,
@@ -1186,7 +1187,7 @@ fn decode_caller_window(
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         eng.lock()
             .unwrap_or_else(|p| p.into_inner())
-            .decode_window(transcription, audio, true, assembled)
+            .decode_window_with_join(transcription, &window.samples, true, assembled, window.join)
     }))
     .unwrap_or_else(|_| Err("transcription failed unexpectedly".to_string()));
     add_stage(&mut timing.decode_ms, started);

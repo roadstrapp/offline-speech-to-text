@@ -10,17 +10,24 @@
 //! (keeping the overlap the long-audio reconciliation needs) and, once the
 //! input has ended, the tail. Kept free of JNI so the policy runs in host tests.
 
+use crate::long_audio::WindowJoin;
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 #[derive(Debug)]
 pub(crate) enum Work {
     /// A complete intermediate window to decode.
-    Window(Vec<f32>),
+    Window(Window),
     /// Input ended: the remaining audio (possibly empty) and the total length.
-    Tail(Vec<f32>, u64),
+    Tail(Window, u64),
     /// Cancelled or failed: stop without decoding anything else.
     Stop,
+}
+
+#[derive(Debug)]
+pub(crate) struct Window {
+    pub(crate) samples: Vec<f32>,
+    pub(crate) join: WindowJoin,
 }
 
 /// Pending audio the decoder has not consumed yet. A writer faster than the model (a
@@ -37,9 +44,9 @@ pub(crate) const STOP_DRAIN_EXTRA: usize = 30 * 16_000;
 // A stream that arrives at the speed of speech is someone dictating, and they wait for
 // the result from the moment they stop. With windows cut only by the model's bound (up
 // to a minute) a dictation shorter than that is decoded entirely after the stop. For a
-// live stream a window may therefore end earlier, but only at a real pause, and with
-// the same overlap and text reconciliation as every other window. Without such a pause
-// nothing is cut early and the model's bound applies as before.
+// live stream a window may therefore end earlier, but only at a real pause. The caller
+// selects whether these pause cuts carry acoustic overlap. Without such a pause nothing
+// is cut early, and the model's overlapping window bound applies as before.
 
 /// Shortest early window, overlap included. Each window after the first repeats three
 /// seconds, so a shorter window spends a larger share of the model's time on repeated
@@ -140,6 +147,8 @@ struct State {
     searched: usize,
     /// Energy of each complete frame from the current buffer start.
     live_levels: Vec<f32>,
+    /// How the next window begins relative to the preceding window.
+    next_join: WindowJoin,
     ended: bool,
     stopped: bool,
     /// A caller Stop is draining: `STOP_DRAIN_EXTRA` applies.
@@ -199,20 +208,20 @@ impl Queue {
     }
 
     /// Blocks until there is work. `limit` is the model's window size.
-    pub(crate) fn next(&self, limit: usize) -> Work {
+    pub(crate) fn next(&self, limit: usize, pause_join: WindowJoin) -> Work {
         let mut state = self.lock();
         loop {
             if state.stopped {
                 return Work::Stop;
             }
-            if let Some(window) = state.take_window(limit) {
+            if let Some(window) = state.take_window(limit, pause_join) {
                 self.changed.notify_all();
                 return Work::Window(window);
             }
             if state.ended {
                 state.stopped = true;
                 let total = state.total_samples;
-                return Work::Tail(state.buffer.finish(), total);
+                return Work::Tail(Window { samples: state.buffer.finish(), join: state.next_join }, total);
             }
             state = self
                 .changed
@@ -264,27 +273,47 @@ impl State {
     /// may end a window at a pause; otherwise, and always when there is no such pause,
     /// only the model's bound ends one. Windows are taken when the decoder is free, so
     /// a model that cannot keep up simply gets longer windows.
-    fn take_window(&mut self, limit: usize) -> Option<Vec<f32>> {
+    fn take_window(&mut self, limit: usize, pause_join: WindowJoin) -> Option<Window> {
         let cut = if !self.ended && self.live() && self.buffer.len() != self.searched {
             self.searched = self.buffer.len();
             live_cut(self.buffer.samples(), limit, &mut self.live_levels)
         } else {
             None
         };
-        let window = match cut {
-            Some(cut) => Some(self.buffer.take_at(cut, limit)),
-            None => self.buffer.take_ready(limit),
+        let (samples, next_join) = if let Some(cut) = cut {
+            let overlap = match pause_join {
+                WindowJoin::Consecutive => 0,
+                WindowJoin::Overlapping => crate::long_audio::overlap_samples(limit),
+            };
+            (self.buffer.take_at(cut, overlap), pause_join)
+        } else {
+            (self.buffer.take_ready(limit)?, WindowJoin::Overlapping)
         };
-        if window.is_some() {
-            self.searched = 0;
-            // Both cuts move the buffer start and can change the frame alignment.
-            self.live_levels.clear();
-        }
-        window
+        self.searched = 0;
+        // Both cuts move the buffer start and can change the frame alignment.
+        self.live_levels.clear();
+        let join = std::mem::replace(&mut self.next_join, next_join);
+        Some(Window { samples, join })
     }
 
     fn bound(&self) -> usize {
         if self.stop_draining { MAX_QUEUED + STOP_DRAIN_EXTRA } else { MAX_QUEUED }
+    }
+}
+
+#[cfg(test)]
+impl Queue {
+    /// Audio that took `arrival_ms` to arrive so far.
+    pub(crate) fn push_paced(&self, samples: &[f32], arrival_ms: u64) {
+        let mut state = self.lock();
+        state.first_audio.get_or_insert_with(Instant::now);
+        state.buffer.push(samples);
+        state.note_arrival(arrival_ms, samples.len() as u64, false, 0);
+    }
+
+    /// Returns ready work without blocking on the next arrival.
+    pub(crate) fn next_ready_with_join(&self, limit: usize, pause_join: WindowJoin) -> Option<Window> {
+        self.lock().take_window(limit, pause_join)
     }
 }
 
@@ -304,14 +333,14 @@ mod tests {
         let queue = Queue::default();
         queue.push(&speechless(5));
         queue.end();
-        match queue.next(LIMIT) {
-            Work::Tail(audio, total) => {
+        match queue.next(LIMIT, WindowJoin::Overlapping) {
+            Work::Tail(Window { samples: audio, .. }, total) => {
                 assert_eq!(audio.len(), 5 * 16_000);
                 assert_eq!(total, 5 * 16_000);
             }
             other => panic!("expected tail, got {other:?}"),
         }
-        assert!(matches!(queue.next(LIMIT), Work::Stop));
+        assert!(matches!(queue.next(LIMIT, WindowJoin::Overlapping), Work::Stop));
     }
 
     #[test]
@@ -333,8 +362,8 @@ mod tests {
         }
         assert!(windows >= 2, "expected windows before the end, got {windows}");
         queue.end();
-        match queue.next(LIMIT) {
-            Work::Tail(tail, total) => {
+        match queue.next(LIMIT, WindowJoin::Overlapping) {
+            Work::Tail(Window { samples: tail, .. }, total) => {
                 assert_eq!(total, 65 * 16_000);
                 // Windows overlap, so together they cover at least the whole input.
                 assert!(covered + tail.len() >= 65 * 16_000);
@@ -348,7 +377,7 @@ mod tests {
         let queue = Queue::default();
         queue.push(&speechless(65));
         queue.stop();
-        assert!(matches!(queue.next(LIMIT), Work::Stop));
+        assert!(matches!(queue.next(LIMIT, WindowJoin::Overlapping), Work::Stop));
         queue.push(&speechless(1));
         assert_eq!(queue.total_samples(), 65 * 16_000);
     }
@@ -358,13 +387,13 @@ mod tests {
         let queue = Arc::new(Queue::default());
         let decoder = {
             let queue = queue.clone();
-            std::thread::spawn(move || queue.next(LIMIT))
+            std::thread::spawn(move || queue.next(LIMIT, WindowJoin::Overlapping))
         };
         std::thread::sleep(Duration::from_millis(50));
         queue.push(&speechless(2));
         queue.end();
         match decoder.join().unwrap() {
-            Work::Tail(audio, total) => {
+            Work::Tail(Window { samples: audio, .. }, total) => {
                 assert_eq!(audio.len(), 2 * 16_000);
                 assert_eq!(total, 2 * 16_000);
             }
@@ -385,8 +414,8 @@ mod tests {
             }
         }
         queue.end();
-        match queue.next(limit) {
-            Work::Tail(tail, total) => {
+        match queue.next(limit, WindowJoin::Overlapping) {
+            Work::Tail(Window { samples: tail, .. }, total) => {
                 assert_eq!(total, audio.len() as u64);
                 (windows, tail, peak)
             }
@@ -522,8 +551,8 @@ mod tests {
             }
         }
         queue.end();
-        match queue.next(limit) {
-            Work::Tail(tail, total) => {
+        match queue.next(limit, WindowJoin::Overlapping) {
+            Work::Tail(Window { samples: tail, .. }, total) => {
                 assert_eq!(total, audio.len() as u64);
                 assert_eq!(rebuilt(&windows, &tail, limit), audio, "audio lost or repeated");
                 (windows, tail, cuts)
@@ -534,6 +563,45 @@ mod tests {
 
     fn rms(samples: &[f32]) -> f32 {
         (samples.iter().map(|x| x * x).sum::<f32>() / samples.len().max(1) as f32).sqrt()
+    }
+
+    #[test]
+    fn disjoint_live_pause_leaves_the_following_size_cut_overlapping() {
+        let mut audio = Vec::new();
+        talk(14_000, 0.002, &mut audio);
+        hush(900, 0.002, &mut audio);
+        let prefix = audio.len();
+        talk(65_000, 0.002, &mut audio);
+
+        let queue = Queue::default();
+        for (index, frame) in audio[..prefix].chunks(320).enumerate() {
+            queue.push_paced(frame, index as u64 * 20);
+        }
+        let policy = WindowJoin::Consecutive;
+        let pause = queue.next_ready_with_join(MINUTE, policy).expect("live pause");
+        let cut = pause.samples.len();
+        assert_eq!(pause.join, WindowJoin::Consecutive);
+        assert!(cut < prefix && cut > 14 * 16_000);
+        assert_eq!(pause.samples, audio[..cut]);
+
+        // A later size-bound cut retains its audio even though it follows a pause.
+        queue.push_paced(&audio[prefix..], prefix as u64 / 16);
+        let bounded = queue.next_ready_with_join(MINUTE, policy).expect("size-bound cut");
+        assert_eq!(bounded.join, WindowJoin::Consecutive);
+        assert_eq!(bounded.samples, audio[cut..cut + bounded.samples.len()]);
+
+        queue.end();
+        let Work::Tail(tail, total) = queue.next(MINUTE, policy) else {
+            panic!("expected remaining audio");
+        };
+        assert_eq!(total, audio.len() as u64);
+        assert_eq!(tail.join, WindowJoin::Overlapping);
+        let overlap = crate::long_audio::overlap_samples(MINUTE);
+        assert_eq!(tail.samples, audio[cut + bounded.samples.len() - overlap..]);
+        assert_eq!(
+            rebuilt(&[bounded.samples], &tail.samples, MINUTE),
+            audio[cut..],
+        );
     }
 
     #[test]
@@ -674,8 +742,8 @@ mod tests {
             }
         }
         queue.end();
-        let tail = match queue.next(MINUTE) {
-            Work::Tail(tail, total) => {
+        let tail = match queue.next(MINUTE, WindowJoin::Overlapping) {
+            Work::Tail(Window { samples: tail, .. }, total) => {
                 assert_eq!(total, (burst.len() + live_part.len()) as u64);
                 tail
             }
@@ -720,8 +788,8 @@ mod tests {
         std::thread::sleep(Duration::from_millis(50));
         let mut window_lengths = Vec::new();
         loop {
-            match queue.next(MINUTE) {
-                Work::Window(window) => window_lengths.push(window.len()),
+            match queue.next(MINUTE, WindowJoin::Overlapping) {
+                Work::Window(window) => window_lengths.push(window.samples.len()),
                 Work::Tail(_, total) => {
                     assert_eq!(total, total_samples);
                     break;
@@ -830,16 +898,9 @@ mod tests {
     impl Queue {
         /// Test helper: a ready window without blocking.
         fn next_ready(&self, limit: usize) -> Option<Vec<f32>> {
-            self.lock().take_window(limit)
+            self.next_ready_with_join(limit, WindowJoin::Overlapping).map(|window| window.samples)
         }
 
-        /// Test helper: audio that took `arrival_ms` to arrive so far.
-        fn push_paced(&self, samples: &[f32], arrival_ms: u64) {
-            let mut state = self.lock();
-            state.first_audio.get_or_insert_with(Instant::now);
-            state.buffer.push(samples);
-            state.note_arrival(arrival_ms, samples.len() as u64, false, 0);
-        }
     }
 }
 
@@ -978,14 +1039,14 @@ mod caller_end_tests {
         assert!(matches!(end, InputEnd::Drained));
         assert_eq!(received, pcm);
         assert_eq!(releases.load(Ordering::SeqCst), 1);
-        match queue.next(20 * 16_000) {
-            Work::Tail(audio, total) => {
+        match queue.next(20 * 16_000, WindowJoin::Overlapping) {
+            Work::Tail(Window { samples: audio, .. }, total) => {
                 assert_eq!(total, pcm.len() as u64);
                 assert_eq!(audio.len(), pcm.len());
             }
             other => panic!("expected tail, got {other:?}"),
         }
-        assert!(matches!(queue.next(20 * 16_000), Work::Stop));
+        assert!(matches!(queue.next(20 * 16_000, WindowJoin::Overlapping), Work::Stop));
         // The decoder admits the tail as foreground only when the caller ended the input.
         assert_eq!(end_reason.load(Ordering::SeqCst), EndReason::Stopped as u8);
         assert!(ended_by_caller(&end_reason));
