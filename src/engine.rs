@@ -1643,21 +1643,21 @@ struct HeldSelection<'borrow, 'local> {
     guard: JObject<'local>,
 }
 
-impl HeldSelection<'_, '_> {
-    fn verify_carried_selection(&mut self, pack_names: &[&str], detector: &str) -> Result<bool, String> {
-        let state = (|| -> jni::errors::Result<i32> {
-            let packs = self.env.new_string(pack_names.join(","))?;
-            let detector = self.env.new_string(detector)?;
-            self.env.call_method(
-                &self.guard, "carriedReceiptState", "(Ljava/lang/String;Ljava/lang/String;)I",
-                &[(&packs).into(), (&detector).into()],
-            )?.i()
-        })().map_err(|error| format!("Cannot verify carried TinyASR selection: {error}"))?;
-        match state {
-            0 => Ok(true),
-            1 => Ok(false),
-            _ => Err("A selected TinyASR pack or detector needs to be downloaded again".into()),
-        }
+fn verify_carried_selection(
+    env: &mut JNIEnv, guard: &JObject, pack_names: &[&str], detector: &str,
+) -> Result<bool, String> {
+    let state = (|| -> jni::errors::Result<i32> {
+        let packs = env.new_string(pack_names.join(","))?;
+        let detector = env.new_string(detector)?;
+        env.call_method(
+            guard, "carriedReceiptState", "(Ljava/lang/String;Ljava/lang/String;)I",
+            &[(&packs).into(), (&detector).into()],
+        )?.i()
+    })().map_err(|error| format!("Cannot verify carried TinyASR selection: {error}"))?;
+    match state {
+        0 => Ok(true),
+        1 => Ok(false),
+        _ => Err("A selected TinyASR pack or detector needs to be downloaded again".into()),
     }
 }
 
