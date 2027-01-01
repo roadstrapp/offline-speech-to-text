@@ -62,10 +62,10 @@ class ReleaseConfigurationTest(unittest.TestCase):
 
     def test_compact_missing_model_error_explains_recovery_to_keyboard_user(self):
         assets = (ROOT / "src/assets.rs").read_text()
-        engine = (ROOT / "src/engine.rs").read_text()
+        loading = (ROOT / "src/engine/model_loading.rs").read_text()
         self.assertIn('MISSING_BUNDLED_MODEL_ERROR', assets)
-        self.assertIn('"No speech model installed. Open the app to download one."', engine)
-        self.assertRegex(engine, r'\b\w+\.to_string\(\) == assets::MISSING_BUNDLED_MODEL_ERROR')
+        self.assertIn('"No speech model installed. Open the app to download one."', loading)
+        self.assertRegex(loading, r'\b\w+\.to_string\(\) == assets::MISSING_BUNDLED_MODEL_ERROR')
 
     def test_ime_system_mic_unmute_keeps_capture_and_native_autostop_has_a_callback(self):
         native = (ROOT / "src/voice_session.rs").read_text()
