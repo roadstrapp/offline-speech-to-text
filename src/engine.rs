@@ -76,6 +76,15 @@ pub(crate) struct RecognitionRequest {
 }
 
 impl TranscriptionJob {
+    fn clear_prepared_windows(&mut self) {
+        self.prepared_windows = 0;
+        self.prepared_text.clear();
+        self.window_joins.clear();
+        self.window_edits.clear();
+        self.output_language = crate::transcript_cleanup::OutputLanguage::English;
+        self.tiny_asr_language = TinyAsrLanguageHistory::default();
+    }
+
     pub(crate) fn finish(self) -> String {
         crate::transcript_cleanup::finish_job(
             self.format,
@@ -924,12 +933,7 @@ impl Engine {
             if job.prepared_windows >= windows.len() {
                 // Original audio is authoritative. An unusable cache must
                 // never turn a recoverable recording into an error or loss.
-                job.prepared_windows = 0;
-                job.prepared_text.clear();
-                job.window_joins.clear();
-                job.window_edits.clear();
-                job.output_language = crate::transcript_cleanup::OutputLanguage::English;
-                job.tiny_asr_language = TinyAsrLanguageHistory::default();
+                job.clear_prepared_windows();
             }
             let prepared_windows = std::mem::take(&mut job.prepared_windows);
             let mut assembled = std::mem::take(&mut job.prepared_text);
@@ -970,6 +974,13 @@ impl Engine {
 
     pub(crate) fn background_window_limit(&self) -> Option<usize> {
         self.bounded_window_samples
+    }
+
+    pub(crate) fn tiny_asr_background_window_limit(&self) -> Option<usize> {
+        match self.speech_model.weights {
+            Weights::TinyAsr(_) => self.bounded_window_samples,
+            Weights::TranscribeCpp(_) => None,
+        }
     }
 
     pub(crate) fn file_window_limit(&self) -> usize {
@@ -1062,10 +1073,14 @@ impl Engine {
     }
 
     pub(crate) fn refresh_final_terms(&self, job: &mut TranscriptionJob) {
-        // Preparation is non-Whisper only. Windows still to decode take the
-        // refreshed boosting terms; prepared ones keep the terms they used.
         (job.preferred_terms, job.corrections) = self.snapshot_cleanup_terms();
-        job.vocabulary = self.vocabulary(job.preferred_terms.as_deref(), &job.request_terms);
+        let vocabulary = self.vocabulary(job.preferred_terms.as_deref(), &job.request_terms);
+        if job.vocabulary != vocabulary && self.tiny_asr_background_window_limit().is_some() {
+            // A word-list edit during capture makes the cached hypotheses stale.
+            // Start the language history and all windows again with the same terms.
+            job.clear_prepared_windows();
+        }
+        job.vocabulary = vocabulary;
     }
 
     fn vocabulary(&self, own: Option<&[String]>, request: &[String]) -> Vec<String> {
@@ -2272,6 +2287,7 @@ mod tests {
         let files = SelectionFiles::new();
         let samples = tiny_asr_recording("mixed-en-first");
         let mut engine = tiny_asr_route_fixture(&files, &["en", "de"]);
+        assert_eq!(engine.tiny_asr_background_window_limit(), Some(engine.file_window_limit()));
         let windows = crate::long_audio::windows(&samples, engine.file_window_limit());
         assert!(windows.len() > 1);
 
@@ -2294,6 +2310,16 @@ mod tests {
             }
             engine.decode_window(&mut file, audio, intermediate, &mut assembled).unwrap();
         }
+        let mut stale = prepared.clone();
+        std::fs::write(&engine.custom_terms_path, "Cedar Field\n").unwrap();
+        engine.refresh_final_terms(&mut stale);
+        assert_eq!(stale.vocabulary, ["Cedar Field"]);
+        assert_eq!(super::Engine::prepared_window_count(&stale), 0);
+        assert!(stale.prepared_text.is_empty());
+        assert!(stale.tiny_asr_language.label.is_none());
+        std::fs::remove_file(&engine.custom_terms_path).unwrap();
+        engine.refresh_final_terms(&mut prepared);
+        assert!(super::Engine::prepared_window_count(&prepared) > 0);
         engine.transcribe_into(&mut prepared, &samples, true).unwrap();
         assert_eq!(prepared.finish(), expected);
         assert_eq!(super::Engine::finish_file_job(file, assembled), expected);

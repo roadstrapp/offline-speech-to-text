@@ -98,6 +98,7 @@ mod long_audio;
 
 #[derive(Default)]
 struct Control {
+    tiny_asr: bool,
     calls: usize,
     decoded_lengths: Vec<usize>,
     refreshes: usize,
@@ -206,6 +207,9 @@ mod engine {
     impl Engine {
         pub fn background_window_limit(&self) -> Option<usize> {
             self.limit
+        }
+        pub fn tiny_asr_background_window_limit(&self) -> Option<usize> {
+            self.limit.filter(|_| self.control.0.lock().unwrap().tiny_asr)
         }
         pub fn diagnostic_family(&self) -> i32 {
             2
@@ -325,6 +329,21 @@ fn setup(
     Arc<Mutex<background_chunking::CaptureBuffer>>,
     SharedControl,
 ) {
+    setup_with_preparation(limit, fail_at, panic_at, block,
+        background_transcription::CapturePreparation::BoundedModels)
+}
+
+fn setup_with_preparation(
+    limit: Option<usize>,
+    fail_at: Option<usize>,
+    panic_at: Option<usize>,
+    block: bool,
+    policy: background_transcription::CapturePreparation,
+) -> (
+    background_transcription::BackgroundTranscriber,
+    Arc<Mutex<background_chunking::CaptureBuffer>>,
+    SharedControl,
+) {
     let control = Arc::new((
         Mutex::new(Control {
             fail_at,
@@ -342,7 +361,7 @@ fn setup(
     let worker = background_transcription::BackgroundTranscriber::start_with_capture(
         Arc::new(JavaVM),
         objects::GlobalRef,
-        Some(capture.clone()),
+        Some((capture.clone(), policy)),
     );
     (worker, capture, control)
 }
@@ -402,6 +421,18 @@ fn preparation_matches_deferred_audio_and_cleans_only_once() {
     assert_eq!(prepared, 1);
     assert_eq!(control.0.lock().unwrap().refreshes, 1);
     assert_eq!(actual.matches("cleaned once").count(), 1);
+}
+
+#[test]
+fn tiny_asr_capture_reuses_the_completed_window_at_stop() {
+    let _serial = TEST_LOCK.lock().unwrap();
+    let (worker, capture, control) = setup_with_preparation(Some(16_000), None, None, false,
+        background_transcription::CapturePreparation::TinyAsr);
+    control.0.lock().unwrap().tiny_asr = true;
+    capture.lock().unwrap().push(&audio());
+    worker.request_preparation();
+    wait_for(&control, 1);
+    assert_eq!(finish(&worker, &capture).1, 1);
 }
 
 #[test]

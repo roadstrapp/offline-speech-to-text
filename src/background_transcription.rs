@@ -97,10 +97,16 @@ pub(crate) struct BackgroundTranscriber {
     cancelled: Arc<AtomicBool>,
     terminal_sent: Arc<AtomicBool>,
     preparation_requested: Arc<AtomicBool>,
-    capture: Option<Arc<Mutex<CaptureBuffer>>>,
+    capture: Option<(Arc<Mutex<CaptureBuffer>>, CapturePreparation)>,
     engine: Arc<OnceLock<Weak<Mutex<engine::Engine>>>>,
     window_limit: Mutex<Option<Option<usize>>>,
     next_sample: Arc<AtomicUsize>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum CapturePreparation {
+    BoundedModels,
+    TinyAsr,
 }
 
 impl BackgroundTranscriber {
@@ -120,7 +126,7 @@ impl BackgroundTranscriber {
     pub(crate) fn start_with_capture(
         jvm: Arc<jni::JavaVM>,
         target: GlobalRef,
-        capture: Option<Arc<Mutex<CaptureBuffer>>>,
+        capture: Option<(Arc<Mutex<CaptureBuffer>>, CapturePreparation)>,
     ) -> Self {
         Self::spawn(jvm, target, capture, engine::RecognitionRequest::default())
     }
@@ -128,7 +134,7 @@ impl BackgroundTranscriber {
     fn spawn(
         jvm: Arc<jni::JavaVM>,
         target: GlobalRef,
-        capture: Option<Arc<Mutex<CaptureBuffer>>>,
+        capture: Option<(Arc<Mutex<CaptureBuffer>>, CapturePreparation)>,
         request: engine::RecognitionRequest,
     ) -> Self {
         let (command_tx, command_rx) = crossbeam_channel::unbounded();
@@ -139,7 +145,7 @@ impl BackgroundTranscriber {
         let preparation_requested = Arc::new(AtomicBool::new(false));
         let worker_terminal = terminal_sent.clone();
         let worker_requested = preparation_requested.clone();
-        let worker_capture = capture.clone();
+        let worker_capture = capture.as_ref().map(|(buffer, _)| buffer.clone());
         let next_sample = Arc::new(AtomicUsize::new(0));
         let worker_next = next_sample.clone();
         // Pin a warm engine before capture starts. A download can commit while
@@ -197,7 +203,7 @@ impl BackgroundTranscriber {
     /// The existing capture monitor nudges us; no extra timer/wake lock and no
     /// audio work in the real-time callback. Coalesce to one queued nudge.
     pub(crate) fn request_preparation(&self) {
-        let Some(capture) = &self.capture else {
+        let Some((capture, policy)) = &self.capture else {
             return;
         };
         let Ok(mut cached) = self.window_limit.try_lock() else {
@@ -210,7 +216,10 @@ impl BackgroundTranscriber {
             let Ok(guard) = eng.try_lock() else {
                 return;
             };
-            *cached = Some(guard.background_window_limit());
+            *cached = Some(match policy {
+                CapturePreparation::BoundedModels => guard.background_window_limit(),
+                CapturePreparation::TinyAsr => guard.tiny_asr_background_window_limit(),
+            });
         }
         let Some(limit) = cached.flatten() else {
             return;
@@ -488,6 +497,9 @@ impl WorkerState {
         if cancelled.load(Ordering::SeqCst) {
             return ControlFlow::Break(());
         }
+        let Some(_permit) = engine::INFERENCE_GATE.try_background() else {
+            return ControlFlow::Continue(());
+        };
         if self.prepared.is_none() {
             let started = Instant::now();
             // Bind limit, settings and decoder to this exact engine.
@@ -510,7 +522,6 @@ impl WorkerState {
         }
         let (eng, job) = self.prepared.as_mut().expect("prepared above");
         let started = Instant::now();
-        let _permit = engine::INFERENCE_GATE.acquire(false);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             eng.lock()
                 .unwrap_or_else(|p| p.into_inner())

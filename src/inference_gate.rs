@@ -48,6 +48,16 @@ impl Gate {
         Permit(self)
     }
 
+    /// Optional preparation can try again on the next capture tick.
+    pub(crate) fn try_background(&self) -> Option<Permit<'_>> {
+        let mut state = self.state.try_lock().ok()?;
+        if state.busy || state.waiting != 0 {
+            return None;
+        }
+        state.busy = true;
+        Some(Permit(self))
+    }
+
     /// The native stream leases its weights until drop. Ordinary decodes
     /// revoke this permit so it only holds the lease while inference is idle.
     /// The callback only signals cancellation and must never wait for the worker.
@@ -137,6 +147,15 @@ mod tests {
             panic!("injected");
         });
         let _permit = gate.acquire(true);
+    }
+
+    #[test]
+    fn optional_background_work_does_not_revoke_a_preview_or_wait() {
+        let gate = Gate::default();
+        let preview = gate.try_preview(|| panic!("optional work must not cancel a preview")).unwrap();
+        assert!(gate.try_background().is_none());
+        drop(preview);
+        assert!(gate.try_background().is_some());
     }
 
     #[test]

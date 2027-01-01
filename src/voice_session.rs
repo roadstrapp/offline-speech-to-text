@@ -7,7 +7,7 @@ use jni::objects::{GlobalRef, JObject, JValue};
 use jni::JNIEnv;
 
 use crate::background_chunking::CaptureBuffer;
-use crate::background_transcription::{BackgroundTranscriber, Completion};
+use crate::background_transcription::{BackgroundTranscriber, CapturePreparation, Completion};
 use crate::engine;
 use crate::interactive_endpointing::should_finish_interactive_session;
 
@@ -259,14 +259,18 @@ fn start_recording_impl(
         .flatten();
     let preview = preview_model.as_ref()
         .map(|_| Arc::new(crate::ime_preview::Preview::default()));
-    let prepare_long_dictation = state.owner == OWNER_IME
-        && crate::assets::files_dir(&mut env, state.target_ref.as_obj())
+    let preparation = match state.owner {
+        OWNER_ACTIVITY => Some(CapturePreparation::TinyAsr),
+        OWNER_IME => crate::assets::files_dir(&mut env, state.target_ref.as_obj())
             .map(|dir| dir.join("background_predecode").is_file())
-            .unwrap_or(false);
+            .unwrap_or(false)
+            .then_some(CapturePreparation::BoundedModels),
+        _ => None,
+    };
     let background = Arc::new(BackgroundTranscriber::start_with_capture(
         state.jvm.clone(),
         state.target_ref.clone(),
-        prepare_long_dictation.then(|| state.audio_buffer.clone()),
+        preparation.map(|policy| (state.audio_buffer.clone(), policy)),
     ));
     state.background = Some(background.clone());
     let buffer_clone = state.audio_buffer.clone();
@@ -515,7 +519,7 @@ fn start_recording_impl(
             } else {
                 MANUAL_MONITOR_MS
             };
-            let predecode = prepare_long_dictation.then(|| background.clone());
+            let predecode = preparation.map(|_| background.clone());
             let auto_stop_preview = state.preview.clone();
             std::thread::spawn(move || {
                 let mut no_speech_since = Instant::now();
