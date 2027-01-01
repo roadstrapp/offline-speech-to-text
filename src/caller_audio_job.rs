@@ -127,6 +127,24 @@ fn live_cut(samples: &[f32], limit: usize, levels: &mut Vec<f32>) -> Option<usiz
     None
 }
 
+#[derive(Default, PartialEq, Eq)]
+enum QueuePhase {
+    #[default]
+    Open,
+    /// A caller Stop allows the reader to drain into the extra queue space.
+    Draining,
+    /// Input ended normally. Complete windows and the tail remain available.
+    Ended,
+    /// Cancelled, failed, or already returned the tail.
+    Stopped,
+}
+
+impl QueuePhase {
+    fn accepts_audio(&self) -> bool {
+        matches!(self, Self::Open | Self::Draining)
+    }
+}
+
 #[derive(Default)]
 struct State {
     buffer: crate::file_audio::Buffer,
@@ -147,10 +165,7 @@ struct State {
     live_levels: Vec<f32>,
     /// How the next window begins relative to the preceding window.
     next_join: WindowJoin,
-    ended: bool,
-    stopped: bool,
-    /// A caller Stop is draining: `STOP_DRAIN_EXTRA` applies.
-    stop_draining: bool,
+    phase: QueuePhase,
 }
 
 #[derive(Default)]
@@ -167,13 +182,13 @@ impl Queue {
             let first = *state.first_audio.get_or_insert_with(Instant::now);
             let mut backpressured = false;
             let mut wait_ms = 0u64;
-            while !state.ended && !state.stopped && state.buffer.len() + chunk.len() > state.bound() {
+            while state.phase.accepts_audio() && state.buffer.len() + chunk.len() > state.bound() {
                 backpressured = true;
                 let wait_start = Instant::now();
                 state = self.changed.wait(state).unwrap_or_else(|p| p.into_inner());
                 wait_ms = wait_ms.saturating_add(wait_start.elapsed().as_millis() as u64);
             }
-            if state.ended || state.stopped { return; }
+            if !state.phase.accepts_audio() { return; }
             state.buffer.push(chunk);
             let arrival_ms = first.elapsed().as_millis() as u64;
             state.note_arrival(arrival_ms, chunk.len() as u64, backpressured, wait_ms);
@@ -189,19 +204,27 @@ impl Queue {
     /// The caller stopped: its bounded drain may queue a little past the pending bound,
     /// and a reader waiting for room is released to perform it.
     pub(crate) fn drain_for_stop(&self) {
-        self.lock().stop_draining = true;
+        let mut state = self.lock();
+        if state.phase == QueuePhase::Open {
+            state.phase = QueuePhase::Draining;
+        }
+        drop(state);
         self.changed.notify_all();
     }
 
     /// No more input: what is buffered is decoded, then the tail.
     pub(crate) fn end(&self) {
-        self.lock().ended = true;
+        let mut state = self.lock();
+        if state.phase.accepts_audio() {
+            state.phase = QueuePhase::Ended;
+        }
+        drop(state);
         self.changed.notify_all();
     }
 
     /// Cancel or failure: the decoder stops at the next window boundary.
     pub(crate) fn stop(&self) {
-        self.lock().stopped = true;
+        self.lock().phase = QueuePhase::Stopped;
         self.changed.notify_all();
     }
 
@@ -209,15 +232,15 @@ impl Queue {
     pub(crate) fn next(&self, limit: usize, pause_join: WindowJoin) -> Work {
         let mut state = self.lock();
         loop {
-            if state.stopped {
+            if state.phase == QueuePhase::Stopped {
                 return Work::Stop;
             }
             if let Some(window) = state.take_window(limit, pause_join) {
                 self.changed.notify_all();
                 return Work::Window(window);
             }
-            if state.ended {
-                state.stopped = true;
+            if state.phase == QueuePhase::Ended {
+                state.phase = QueuePhase::Stopped;
                 let total = state.total_samples;
                 return Work::Tail(Window { samples: state.buffer.finish(), join: state.next_join }, total);
             }
@@ -272,7 +295,7 @@ impl State {
     /// only the model's bound ends one. Windows are taken when the decoder is free, so
     /// a model that cannot keep up simply gets longer windows.
     fn take_window(&mut self, limit: usize, pause_join: WindowJoin) -> Option<Window> {
-        let cut = if !self.ended && self.live() && self.buffer.len() != self.searched {
+        let cut = if self.phase.accepts_audio() && self.live() && self.buffer.len() != self.searched {
             self.searched = self.buffer.len();
             live_cut(self.buffer.samples(), limit, &mut self.live_levels)
         } else {
@@ -295,7 +318,7 @@ impl State {
     }
 
     fn bound(&self) -> usize {
-        if self.stop_draining { MAX_QUEUED + STOP_DRAIN_EXTRA } else { MAX_QUEUED }
+        if self.phase == QueuePhase::Draining { MAX_QUEUED + STOP_DRAIN_EXTRA } else { MAX_QUEUED }
     }
 }
 
@@ -331,6 +354,7 @@ mod tests {
         let queue = Queue::default();
         queue.push(&speechless(5));
         queue.end();
+        queue.drain_for_stop();
         match queue.next(LIMIT, WindowJoin::Overlapping) {
             Work::Tail(Window { samples: audio, .. }, total) => {
                 assert_eq!(audio.len(), 5 * 16_000);
@@ -338,6 +362,7 @@ mod tests {
             }
             other => panic!("expected tail, got {other:?}"),
         }
+        queue.end();
         assert!(matches!(queue.next(LIMIT, WindowJoin::Overlapping), Work::Stop));
     }
 
@@ -374,7 +399,10 @@ mod tests {
     fn stop_wins_over_buffered_audio_and_later_input_is_ignored() {
         let queue = Queue::default();
         queue.push(&speechless(65));
+        queue.end();
         queue.stop();
+        queue.end();
+        queue.drain_for_stop();
         assert!(matches!(queue.next(LIMIT, WindowJoin::Overlapping), Work::Stop));
         queue.push(&speechless(1));
         assert_eq!(queue.total_samples(), 65 * 16_000);
@@ -941,12 +969,6 @@ mod caller_end_tests {
     use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
     use std::sync::{mpsc, Arc};
 
-    impl Queue {
-        fn ended(&self) -> bool {
-            self.lock().ended
-        }
-    }
-
     /// Releases the real queue's tail, checking the shared end already published its
     /// reason and closed the input, as the decoder's tail priority relies on.
     fn release(queue: &Queue, reason: &AtomicU8, closed: &AtomicBool, releases: &AtomicUsize) {
@@ -1028,7 +1050,7 @@ mod caller_end_tests {
         // Stop owns the claim: the cap tick releases nothing and leaves the input open.
         assert!(!capped);
         assert_eq!(releases.load(Ordering::SeqCst), 0);
-        assert!(!queue.ended());
+        assert!(queue.lock().phase.accepts_audio());
         assert!(!input_closed.load(Ordering::SeqCst));
         assert_eq!(end_reason.load(Ordering::SeqCst), 0);
         resume_tx.send(()).unwrap();
