@@ -897,10 +897,11 @@ impl Fft400 {
 fn sinusoids(len: usize, d: usize) -> Vec<f32> {
     let half = d / 2;
     let inc = (10000f64).ln() / (half - 1) as f64;
+    let frequencies: Vec<f64> = (0..half).map(|i| (-inc * i as f64).exp()).collect();
     let mut p = vec![0.0; len * d];
     for t in 0..len {
-        for i in 0..half {
-            let a = t as f64 * (-inc * i as f64).exp();
+        for (i, &frequency) in frequencies.iter().enumerate() {
+            let a = t as f64 * frequency;
             p[t * d + i] = a.sin() as f32;
             p[t * d + half + i] = a.cos() as f32;
         }
