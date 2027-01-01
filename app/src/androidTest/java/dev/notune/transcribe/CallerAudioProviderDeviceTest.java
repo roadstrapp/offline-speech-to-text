@@ -183,6 +183,8 @@ final class CallerAudioProviderDeviceTest {
                 Files.move(original, hidden, StandardCopyOption.ATOMIC_MOVE);
                 try {
                     verifyReadiness(fixture, recognizer[0], null, "setup:und");
+                    verifyReadiness(fixture, recognizer[0], "qaa",
+                            "error:" + SpeechRecognizer.ERROR_CANNOT_CHECK_SUPPORT);
                     Outcome caller = attempt(fixture, recognizer[0], new byte[320], false);
                     if (caller.error != SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE || caller.startToReadyMs >= 0) {
                         throw new AssertionError("Default caller PCM entered capture: error=" + caller.error);

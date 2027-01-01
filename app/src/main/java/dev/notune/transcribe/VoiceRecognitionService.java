@@ -122,9 +122,14 @@ public class VoiceRecognitionService extends RecognitionService {
                                 .setPendingOnDeviceLanguages(languages).build();
                         break;
                     case SETUP_REQUIRED:
-                    case COMMITTED_FILE_MISSING:
                         support = new RecognitionSupport.Builder()
                                 .setSupportedOnDeviceLanguages(languages).build();
+                        break;
+                    case COMMITTED_FILE_MISSING:
+                        if (readiness.languageTag == null) {
+                            support = new RecognitionSupport.Builder()
+                                    .setSupportedOnDeviceLanguages(languages).build();
+                        }
                         break;
                     case UNSUPPORTED:
                         error = SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED;
