@@ -321,4 +321,22 @@ mod tests {
         }
         assert_eq!(model.transcribe(&vec![0.0; 16_000], &language, &[]).unwrap(), "");
     }
+
+    #[test]
+    #[ignore = "needs the published English pack and fast-speech PCM"]
+    fn fast_speech_keeps_the_final_phrase() {
+        let pack = std::env::var_os("TINYASR_PACK").expect("set TINYASR_PACK");
+        let audio = std::env::var_os("TINYASR_PCM").expect("set TINYASR_PCM");
+        let bytes = std::fs::read(audio).unwrap();
+        assert_eq!(bytes.len() % 4, 0, "expected 16 kHz mono f32 samples");
+        let mut pcm: Vec<f32> = bytes.chunks_exact(4)
+            .map(|sample| f32::from_le_bytes(sample.try_into().unwrap())).collect();
+        crate::audio_finalization::append_final_decode_silence(&mut pcm);
+        let speech = &pcm[crate::endpoint::speech_range(&pcm)];
+        let mut model = Model::open(Path::new(&pack)).unwrap();
+        model.set_threads(2);
+        let transcript = model.transcribe(speech, "en", &[]).unwrap();
+        assert!(transcript.split_whitespace().count() >= 30, "lost a sustained stretch of speech: {transcript}");
+        assert!(transcript.to_ascii_lowercase().contains("stable condition"), "lost the final phrase: {transcript}");
+    }
 }
