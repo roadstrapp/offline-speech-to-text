@@ -120,7 +120,42 @@ mod engine {
     pub(crate) static INFERENCE_GATE: std::sync::LazyLock<crate::inference_gate::Gate> =
         std::sync::LazyLock::new(crate::inference_gate::Gate::default);
     use super::*;
+    use std::collections::VecDeque;
     static ENGINE: OnceLock<Mutex<Option<Arc<Mutex<Engine>>>>> = OnceLock::new();
+    static COLD_LOADS: Mutex<VecDeque<ColdLoad>> = Mutex::new(VecDeque::new());
+    static LOAD_STATUSES: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+
+    pub(super) struct ColdLoad {
+        pub statuses: &'static [&'static str],
+        pub result: Result<Arc<Mutex<Engine>>, &'static str>,
+        pub started: mpsc::Sender<()>,
+        pub resume: Option<mpsc::Receiver<()>>,
+    }
+
+    pub(super) fn set_cold_loads(loads: impl IntoIterator<Item = ColdLoad>) {
+        *ENGINE.get_or_init(|| Mutex::new(None)).lock().unwrap() = None;
+        *COLD_LOADS.lock().unwrap() = loads.into_iter().collect();
+        LOAD_STATUSES.lock().unwrap().clear();
+    }
+
+    pub(super) fn load_statuses() -> Vec<&'static str> {
+        LOAD_STATUSES.lock().unwrap().clone()
+    }
+
+    fn load(report_status: bool) -> Result<Arc<Mutex<Engine>>, String> {
+        let attempt = COLD_LOADS.lock().unwrap().pop_front();
+        let Some(attempt) = attempt else {
+            return get_engine().ok_or_else(|| "not loaded".into());
+        };
+        if report_status {
+            LOAD_STATUSES.lock().unwrap().extend(attempt.statuses);
+        }
+        let _ = attempt.started.send(());
+        if let Some(resume) = attempt.resume {
+            resume.recv_timeout(Duration::from_secs(5)).unwrap();
+        }
+        attempt.result.map_err(str::to_string)
+    }
     pub struct Engine {
         pub limit: Option<usize>,
         pub control: SharedControl,
@@ -152,11 +187,18 @@ mod engine {
             .unwrap()
             .clone()
     }
+    #[allow(dead_code)] // Used by the regression's pre-fix control.
     pub fn load_current_engine_from_thread(
         _: &Arc<JavaVM>,
         _: &objects::GlobalRef,
     ) -> Result<Arc<Mutex<Engine>>, String> {
-        get_engine().ok_or_else(|| "not loaded".into())
+        load(true)
+    }
+    pub fn load_current_engine_silently_from_thread(
+        _: &Arc<JavaVM>,
+        _: &objects::GlobalRef,
+    ) -> Result<Arc<Mutex<Engine>>, String> {
+        load(false)
     }
     pub fn pin_current_engine(_: &mut JNIEnv, _: &objects::JObject) -> Result<Arc<Mutex<Engine>>, String> {
         get_engine().ok_or_else(|| "not loaded".into())
@@ -517,6 +559,116 @@ fn named_short_capture_refuses_an_engine_that_was_replaced_before_admission() {
     assert!(matches!(result, Completion::Finished { text: Err(error), .. }
         if error == "The speech model changed; try again"));
     assert_eq!(current.0.lock().unwrap().calls, 0);
+}
+
+#[test]
+fn cold_capture_pins_the_loaded_revision_and_keeps_fallback_silent() {
+    let _serial = TEST_LOCK.lock().unwrap();
+    use background_transcription::{BackgroundTranscriber, Completion};
+
+    let (_, _, admitted) = setup(None, None, None, false);
+    admitted.0.lock().unwrap().expected_model_identity = Some("4|old model".into());
+    let (started, loading) = mpsc::channel();
+    engine::set_cold_loads([engine::ColdLoad {
+        statuses: &["Waiting for model...", "Error loading selected model; using built-in model", "Ready"],
+        result: Ok(engine::get_engine().unwrap()),
+        started,
+        resume: None,
+    }]);
+    let worker = BackgroundTranscriber::start_recognition_request(
+        Arc::new(JavaVM),
+        objects::GlobalRef,
+        engine::RecognitionRequest {
+            language: Some("de".into()),
+            model_identity: Some("4|old model".into()),
+            ..engine::RecognitionRequest::default()
+        },
+    );
+    loading.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(engine::load_statuses().is_empty());
+
+    let (_, _, replacement) = setup(None, None, None, false);
+    replacement.0.lock().unwrap().expected_model_identity = Some("5|new model".into());
+    let completion = worker.finish(vec![0.1; 4000], 4000).unwrap();
+    assert!(matches!(completion.recv_timeout(Duration::from_secs(5)).unwrap(),
+        Completion::Finished { text: Ok(_), .. }));
+    assert_eq!(admitted.0.lock().unwrap().calls, 1);
+    assert_eq!(replacement.0.lock().unwrap().calls, 0);
+    assert!(engine::load_statuses().is_empty());
+}
+
+#[test]
+fn a_cold_load_failure_retries_at_stop_and_reports_one_completion() {
+    let _serial = TEST_LOCK.lock().unwrap();
+    use background_transcription::{BackgroundTranscriber, Completion};
+
+    let (started, loading) = mpsc::channel();
+    let (release, resume) = mpsc::channel();
+    let (retried, retry) = mpsc::channel();
+    engine::set_cold_loads([
+        engine::ColdLoad {
+            statuses: &["Waiting for model...", "Error: no model installed"],
+            result: Err("no model installed"),
+            started,
+            resume: Some(resume),
+        },
+        engine::ColdLoad {
+            statuses: &["Checking assets...", "Error: model unavailable"],
+            result: Err("model unavailable"),
+            started: retried,
+            resume: None,
+        },
+    ]);
+    let worker = BackgroundTranscriber::start(Arc::new(JavaVM), objects::GlobalRef);
+    loading.recv_timeout(Duration::from_secs(5)).unwrap();
+    let prewarm_statuses = engine::load_statuses();
+    release.send(()).unwrap();
+    assert!(prewarm_statuses.is_empty());
+    assert!(matches!(retry.try_recv(), Err(mpsc::TryRecvError::Empty)));
+
+    let completion = worker.finish(vec![0.1; 4000], 4000).unwrap();
+    retry.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(matches!(completion.recv_timeout(Duration::from_secs(5)).unwrap(),
+        Completion::Finished { text: Err(error), .. } if error == "model unavailable"));
+    assert!(engine::load_statuses().is_empty());
+    assert!(worker.finish(vec![0.1; 4000], 4000).is_none());
+    assert!(matches!(completion.recv_timeout(Duration::from_secs(5)),
+        Err(mpsc::RecvTimeoutError::Disconnected)));
+}
+
+#[test]
+fn cancel_during_cold_loading_does_not_notify_or_wait_for_request_validation() {
+    let _serial = TEST_LOCK.lock().unwrap();
+    use background_transcription::{BackgroundTranscriber, Completion};
+
+    let (_, _, control) = setup(None, None, None, false);
+    let loaded = engine::get_engine().unwrap();
+    let held_engine = loaded.lock().unwrap();
+    let (started, loading) = mpsc::channel();
+    let (release, resume) = mpsc::channel();
+    engine::set_cold_loads([engine::ColdLoad {
+        statuses: &["Waiting for model...", "Ready"],
+        result: Ok(loaded.clone()),
+        started,
+        resume: Some(resume),
+    }]);
+    let worker = BackgroundTranscriber::start_recognition_request(
+        Arc::new(JavaVM),
+        objects::GlobalRef,
+        engine::RecognitionRequest {
+            language: Some("de".into()),
+            ..engine::RecognitionRequest::default()
+        },
+    );
+    loading.recv_timeout(Duration::from_secs(5)).unwrap();
+    let completion = worker.cancel().unwrap();
+    assert!(worker.finish(vec![0.1; 4000], 4000).is_none());
+    release.send(()).unwrap();
+    let result = completion.recv_timeout(Duration::from_secs(5));
+    drop(held_engine);
+    assert!(matches!(result, Ok(Completion::Cancelled)));
+    assert!(engine::load_statuses().is_empty());
+    assert_eq!(control.0.lock().unwrap().calls, 0);
 }
 
 #[test]

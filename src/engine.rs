@@ -1635,10 +1635,19 @@ pub(crate) fn load_current_engine_from_thread(
     load_current_engine(&mut env, target.as_obj())
 }
 
+/// Capture owns its status and result callbacks. Model loading may overlap a
+/// live microphone session or finish after cancellation.
+pub(crate) fn load_current_engine_silently_from_thread(
+    jvm: &Arc<jni::JavaVM>, target: &GlobalRef,
+) -> Result<Arc<Mutex<Engine>>, String> {
+    let mut env = jvm.attach_current_thread().map_err(|err| err.to_string())?;
+    select_engine(&mut env, target.as_obj(), |_, _, _| {}).map(|(engine, _)| engine)
+}
+
 pub(crate) fn load_current_engine(
     env: &mut JNIEnv, target: &JObject,
 ) -> Result<Arc<Mutex<Engine>>, String> {
-    let result = select_engine(env, target);
+    let result = select_engine(env, target, notify_status);
     match &result {
         Ok((_, status)) => notify_status(env, target, status),
         Err(error) => notify_status(env, target, &format!("Error: {error}")),
@@ -1646,8 +1655,10 @@ pub(crate) fn load_current_engine(
     result.map(|(engine, _)| engine)
 }
 
+type LoadStatus = fn(&mut JNIEnv, &JObject, &str);
+
 fn select_engine(
-    env: &mut JNIEnv, target: &JObject,
+    env: &mut JNIEnv, target: &JObject, report_status: LoadStatus,
 ) -> Result<(Arc<Mutex<Engine>>, &'static str), String> {
     let files_dir = assets::files_dir(env, target).map_err(|err| err.to_string())?;
     if let Some(engine) = admitted_engine(env, target, &files_dir)? {
@@ -1658,7 +1669,7 @@ fn select_engine(
     let mut state = lock.lock().unwrap();
     if matches!(*state, LoadState::Loading) {
         drop(state);
-        notify_status(env, target, "Waiting for model...");
+        report_status(env, target, "Waiting for model...");
         state = lock.lock().unwrap();
         while matches!(*state, LoadState::Loading) {
             state = cvar.wait(state).unwrap();
@@ -1674,7 +1685,7 @@ fn select_engine(
     *state = LoadState::Loading;
     drop(state);
 
-    let result = do_load(env, target, &files_dir, previous);
+    let result = do_load(env, target, &files_dir, previous, report_status);
 
     let mut state = lock.lock().unwrap();
     *state = LoadState::Idle(None);
@@ -2143,11 +2154,11 @@ impl LoadConfiguration {
 
     fn load_legacy(
         &self, env: &mut JNIEnv, target: &JObject, files_dir: &Path,
-        mut previous: Option<SpeechModel>,
+        mut previous: Option<SpeechModel>, report_status: LoadStatus,
     ) -> Result<Engine, String> {
         if let Some(name) = &self.active {
             let path = files_dir.join("models").join(name);
-            notify_status(env, target, &format!("Loading model {name}..."));
+            report_status(env, target, &format!("Loading model {name}..."));
             match Engine::load(
                 &path, self.hint.clone(), &self.languages, self.translate, self.threads,
                 files_dir.to_path_buf(), previous.take(),
@@ -2160,14 +2171,14 @@ impl LoadConfiguration {
                     {
                         return Err(error);
                     }
-                    notify_status(env, target, &format!(
+                    report_status(env, target, &format!(
                         "Error loading {name}: {error} — using built-in model"
                     ));
                 }
             }
         }
 
-        notify_status(env, target, "Checking assets...");
+        report_status(env, target, "Checking assets...");
         let path = assets::extract_builtin_model(env, target).map_err(|error| {
             if error.to_string() == assets::MISSING_BUNDLED_MODEL_ERROR {
                 "No speech model installed. Open the app to download one.".to_string()
@@ -2175,7 +2186,7 @@ impl LoadConfiguration {
                 format!("Asset error: {error}")
             }
         })?;
-        notify_status(env, target, "Loading model...");
+        report_status(env, target, "Loading model...");
         match Engine::load(
             &path, self.hint.clone(), &self.languages, self.translate, self.threads,
             files_dir.to_path_buf(), previous,
@@ -2191,6 +2202,7 @@ impl LoadConfiguration {
 
 fn do_load(
     env: &mut JNIEnv, target: &JObject, files_dir: &Path, mut previous: Option<SpeechModel>,
+    report_status: LoadStatus,
 ) -> Result<(), String> {
     for _ in 0..3 {
         let (revision, mut configuration) = with_selection_gate(
@@ -2205,11 +2217,11 @@ fn do_load(
         // not release a usable engine if the selection itself cannot be read.
         let previous = previous.take().or_else(take_stale_model);
         let accepted = if let Some(snapshot) = configuration.exact.take() {
-            notify_status(env, target, "Loading TinyASR packs...");
+            report_status(env, target, "Loading TinyASR packs...");
             let mut gate = AndroidSelectionGate { env, target, files_dir };
             snapshot.load_and_publish(configuration.translate, configuration.threads, previous, &mut gate)?.is_some()
         } else {
-            let candidate = configuration.load_legacy(env, target, files_dir, previous);
+            let candidate = configuration.load_legacy(env, target, files_dir, previous, report_status);
             let mut gate = AndroidSelectionGate { env, target, files_dir };
             publish_current_pack(revision, &[], candidate, &mut gate, |engine| {
                 install_engine(engine, revision)

@@ -295,10 +295,14 @@ fn worker_loop(
         if cancelled.load(Ordering::SeqCst) {
             return None;
         }
-        let eng = engine::load_current_engine_from_thread(&jvm, &target).ok()?;
+        let eng = engine::load_current_engine_silently_from_thread(&jvm, &target).ok()?;
         let _ = capture_engine.set(Arc::downgrade(&eng));
         Some(eng)
     });
+    if cancelled.load(Ordering::SeqCst) {
+        let _ = completion.send(Completion::Cancelled);
+        return;
+    }
     let admission = match &pinned {
         Some(eng) if request.language.is_some() || request.model_identity.is_some() => eng.lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -547,7 +551,7 @@ fn prepare_job(
 ) -> Result<PreparedJob, String> {
     let eng = match pinned {
         Some(eng) => eng.clone(),
-        None => engine::load_current_engine_from_thread(jvm, target)?,
+        None => engine::load_current_engine_silently_from_thread(jvm, target)?,
     };
     let job = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         eng.lock()

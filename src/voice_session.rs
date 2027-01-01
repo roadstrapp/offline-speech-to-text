@@ -170,12 +170,9 @@ pub fn init_session(env: JNIEnv, target: JObject, owner: u8) -> VoiceSessionStat
         preview: None,
     };
 
-    // Load engine in background
-    let vm_clone = vm_arc.clone();
-    let target_ref_clone = target_ref.clone();
-
+    // Warmup may still be running when the session starts recording.
     std::thread::spawn(move || {
-        let _ = engine::ensure_loaded_from_thread(&vm_clone, &target_ref_clone);
+        let _ = engine::load_current_engine_silently_from_thread(&vm_arc, &target_ref);
     });
 
     state
