@@ -363,7 +363,12 @@ class ReleaseConfigurationTest(unittest.TestCase):
         # A revision can advance before the first window. The download reload
         # leaves the engine published while capture is active, and the worker
         # uses it until a new engine is published or capture ends.
-        self.assertIn("with_inactive_subtitles(engine::try_reset)", models)
+        refresh = models[models.index("fn refresh_pending_download("):
+                         models.index("pub(crate) fn try_apply_pending_download")]
+        guarded = refresh[refresh.index("with_inactive_subtitles(|| {"):]
+        self.assertIn("!engine::try_reset()", refresh[:refresh.index("match crate::subtitle::")])
+        self.assertIn("crate::voice_session::with_idle_capture(apply)", guarded)
+        self.assertIn("apply()", guarded)
         self.assertIn("else if let Some(engine_arc) = engine::get_engine()", worker)
         self.assertIn("let mut transcribe = engine::subtitle_transcriber();", subtitles[:worker_start])
         self.assertIn("transcribe(&engine_arc, job.samples, job.is_final)", worker)
