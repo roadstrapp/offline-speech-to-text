@@ -151,8 +151,8 @@ public class VoiceRecognitionService extends RecognitionService {
     private RecognitionModelReadiness modelReadiness(Intent intent, boolean requireLanguage)
             throws IOException {
         ModelDescriptor transfer = inProgressModel();
-        try (NativeSelectionBridge.Guard ignored = NativeSelectionBridge.enter(getFilesDir())) {
-            return modelReadiness(intent, requireLanguage, transfer);
+        try (NativeSelectionBridge.Guard selection = NativeSelectionBridge.enter(getFilesDir())) {
+            return modelReadiness(intent, requireLanguage, transfer, selection);
         }
     }
 
@@ -163,14 +163,15 @@ public class VoiceRecognitionService extends RecognitionService {
     }
 
     private RecognitionModelReadiness modelReadiness(
-            Intent intent, boolean requireLanguage, ModelDescriptor transfer) {
+            Intent intent, boolean requireLanguage, ModelDescriptor transfer,
+            NativeSelectionBridge.Guard selection) throws IOException {
         String requested = null;
         if (intent.hasExtra(RecognizerIntent.EXTRA_LANGUAGE)) {
             requested = intent.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE);
             if (requested == null) requested = "";
         }
         return RecognitionModelReadiness.evaluateRequest(getFilesDir(), BuildConfig.HAS_BUNDLED_MODEL,
-                transfer, requested, requireLanguage);
+                transfer, requested, requireLanguage, selection::tinyAsrRoutes);
     }
 
     private static int readinessError(RecognitionModelReadiness readiness) {
@@ -219,7 +220,7 @@ public class VoiceRecognitionService extends RecognitionService {
             boolean requireLanguage = recognizerIntent.getBooleanExtra(EXTRA_REQUIRE_LANGUAGE, false);
             ModelDescriptor transfer = inProgressModel();
             try (NativeSelectionBridge.Guard selection = NativeSelectionBridge.enter(getFilesDir())) {
-                readiness = modelReadiness(recognizerIntent, requireLanguage, transfer);
+                readiness = modelReadiness(recognizerIntent, requireLanguage, transfer, selection);
                 modelIdentity = pinModel(readiness, selection.revision);
             }
         } catch (IOException unavailable) {

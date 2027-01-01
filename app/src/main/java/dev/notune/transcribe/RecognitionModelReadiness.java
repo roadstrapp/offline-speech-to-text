@@ -3,6 +3,7 @@ package dev.notune.transcribe;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.IllformedLocaleException;
 import java.util.List;
 import java.util.Locale;
@@ -12,6 +13,11 @@ final class RecognitionModelReadiness {
     enum State { READY, PENDING, SETUP_REQUIRED, UNSUPPORTED, UNKNOWN, INVALID }
 
     static final String DEFAULT_LANGUAGE = "und";
+
+    @FunctionalInterface
+    interface TinyAsrRoutes {
+        String[] read() throws IOException;
+    }
 
     final State state;
     final String languageTag;
@@ -24,11 +30,20 @@ final class RecognitionModelReadiness {
     }
 
     static RecognitionModelReadiness evaluateRequest(File filesDir, boolean bundled,
-            ModelDescriptor transfer, String requested, boolean requireLanguage) {
+            ModelDescriptor transfer, String requested, boolean requireLanguage, TinyAsrRoutes activeRoutes)
+            throws IOException {
         boolean providerLanguage = requested == null || DEFAULT_LANGUAGE.equalsIgnoreCase(requested.trim());
         String tag = providerLanguage ? null : normalize(requested);
         if (requireLanguage && !providerLanguage && tag == null) return result(State.INVALID, null);
         String requiredTag = requireLanguage ? tag : null;
+        String[] exact = activeRoutes.read();
+        if (exact != null) {
+            List<ModelDescriptor> packs = exactPacks(exact);
+            ModelDescriptor primary = packs.get(0);
+            File file = new File(new File(filesDir, "models"), primary.fileName);
+            if (!hasModelHeader(file)) return result(State.SETUP_REQUIRED, requiredTag);
+            return withModel(filesDir, file, primary, tag, requiredTag, transfer, packs, exact[exact.length - 1]);
+        }
         File selected = SpeechModelInventory.selectedModel(filesDir);
         if (selected != null) {
             ModelDescriptor model = ModelCatalog.findByFileName(selected.getName());
@@ -37,7 +52,7 @@ final class RecognitionModelReadiness {
                     return withoutModel(requiredTag, transfer);
                 }
             } else if (VerifiedModelProvenance.isVerified(filesDir, selected, model)) {
-                return withModel(filesDir, selected, model, tag, requiredTag, transfer);
+                return withModel(filesDir, selected, model, tag, requiredTag, transfer, null, null);
             } else {
                 // A user import can use a catalog filename. Its capabilities are still unknown.
                 return result(State.UNKNOWN, requiredTag);
@@ -46,7 +61,8 @@ final class RecognitionModelReadiness {
         File retained = new File(new File(filesDir, "builtin-model"), DefaultModelContract.FILE_NAME);
         if (bundled || (SpeechModelInventory.hasRetainedBuiltInModel(filesDir)
                 && hasGgufHeader(retained))) {
-            return withModel(filesDir, retained, ModelCatalog.verifiedDefault(), tag, requiredTag, transfer);
+            return withModel(filesDir, retained, ModelCatalog.verifiedDefault(), tag, requiredTag, transfer,
+                    null, null);
         }
         return withoutModel(requiredTag, transfer);
     }
@@ -63,10 +79,12 @@ final class RecognitionModelReadiness {
     }
 
     private static RecognitionModelReadiness withModel(File filesDir, File modelFile, ModelDescriptor model,
-            String tag, String requiredTag, ModelDescriptor transfer) {
+            String tag, String requiredTag, ModelDescriptor transfer, List<ModelDescriptor> exactPacks,
+            String exactDetector) {
         if (model.languages.isEmpty()) return result(State.UNKNOWN, requiredTag);
         List<String> spoken = SpokenLanguages.read(filesDir);
-        List<ModelDescriptor> packs = ModelGuidance.packsInUse(filesDir, model, spoken);
+        List<ModelDescriptor> packs = exactPacks == null
+                ? ModelGuidance.packsInUse(filesDir, model, spoken) : exactPacks;
         if (tag != null && !canChoose(model, tag) && !packsSupportLanguage(packs, tag)) {
             if (requiredTag != null) {
                 return result(canChoose(transfer, tag) ? State.PENDING : State.UNSUPPORTED, requiredTag);
@@ -81,9 +99,10 @@ final class RecognitionModelReadiness {
             int languages = ModelGuidance.coveredPackLanguages(packs, spoken,
                     spoken.size() < 2 ? SpokenLanguages.fixedHint(filesDir) : "").size();
             if (languages == 0) return result(State.SETUP_REQUIRED, requiredTag);
-            if (languages > 1 && !SpokenLanguages.detectorInstalled(filesDir, model)) {
+            if (languages > 1 && exactDetector == null && !SpokenLanguages.detectorInstalled(filesDir, model)) {
                 return withoutDetector(filesDir, model, requiredTag, transfer);
             }
+            if (languages > 1 && "".equals(exactDetector)) return result(State.SETUP_REQUIRED, requiredTag);
         } else if (SpokenLanguages.needsDetector(spoken)) {
             if (ModelGuidance.isEnglishOnly(model)) {
                 if (ModelGuidance.excludesEnglish(model, spoken)) return result(State.SETUP_REQUIRED, requiredTag);
@@ -102,6 +121,19 @@ final class RecognitionModelReadiness {
             return result(State.SETUP_REQUIRED, requiredTag);
         }
         return new RecognitionModelReadiness(State.READY, tag, tag == null ? null : modelFile);
+    }
+
+    private static List<ModelDescriptor> exactPacks(String[] exact) throws IOException {
+        if (exact.length < 2) throw new IOException("Incomplete TinyASR selection");
+        List<ModelDescriptor> packs = new ArrayList<>();
+        for (int i = 0; i < exact.length - 1; i++) {
+            ModelDescriptor pack = ModelCatalog.findByFileName(exact[i]);
+            if (pack == null || !ModelGuidance.isLanguagePack(pack)) {
+                throw new IOException("Unknown pack in the TinyASR selection");
+            }
+            packs.add(pack);
+        }
+        return packs;
     }
 
     private static boolean packsSupportLanguage(List<ModelDescriptor> packs, String tag) {

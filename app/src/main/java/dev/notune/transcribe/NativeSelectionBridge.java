@@ -34,6 +34,8 @@ final class NativeSelectionBridge {
 
     private static native boolean isLoadedAtRevision(long revision);
 
+    private static native String[] readTinyAsrRoutes(String directory, Guard guard) throws IOException;
+
     static final class Guard implements AutoCloseable {
         private static final int VERIFIED = 0;
         private static final int MISSING = 1;
@@ -47,6 +49,17 @@ final class NativeSelectionBridge {
             this.filesDir = filesDir;
             this.selection = selection;
             this.revision = revision;
+        }
+
+        /** The exact committed pack names, followed by the detector name or an empty slot. */
+        String[] tinyAsrRoutes() throws IOException {
+            File record = new File(filesDir, TinyAsrPublication.ACTIVE_SELECTION);
+            if (Files.notExists(record.toPath(), LinkOption.NOFOLLOW_LINKS)) return null;
+            try {
+                return readTinyAsrRoutes(filesDir.getPath(), this);
+            } catch (UnsatisfiedLinkError unavailable) {
+                throw new IOException("Cannot check the TinyASR selection", unavailable);
+            }
         }
 
         /** Called by native capture while this guard still owns the selection gate. */

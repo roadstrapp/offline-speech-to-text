@@ -1,6 +1,7 @@
 package dev.notune.transcribe;
 
 import java.io.File;
+import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -48,22 +49,23 @@ public final class RecognitionModelReadinessTest {
         check(root, null, null, READY);
         check(root, null, "de-DE", UNSUPPORTED);
         check(root, whisper, "de-DE", PENDING);
-        RecognitionModelReadiness advisory = RecognitionModelReadiness.evaluateRequest(
+        RecognitionModelReadiness advisory = evaluateLegacy(
                 root, false, whisper, "de-DE", false);
         assert advisory.state == READY && advisory.languageTag == null;
         assert advisory.modelFile == null;
-        assert RecognitionModelReadiness.evaluateRequest(
+        assert evaluateLegacy(
                 root, false, whisper, "de-DE", true).state == PENDING;
 
         select(root, whisper, false);
         check(root, null, null, UNKNOWN);
         check(root, null, "de-DE", UNKNOWN);
-        advisory = RecognitionModelReadiness.evaluateRequest(root, false, null, "de", false);
+        advisory = evaluateLegacy(root, false, null, "de", false);
         assert advisory.state == UNKNOWN && advisory.languageTag == null;
-        RecognitionModelReadiness required = RecognitionModelReadiness.evaluateRequest(
+        RecognitionModelReadiness required = evaluateLegacy(
                 root, false, null, "de", true);
         assert required.state == UNKNOWN && required.languageTag.equals("de");
         checkLanguagePacks();
+        checkCommittedRoutes();
         System.out.println("Recognition model readiness passed");
     }
 
@@ -131,7 +133,7 @@ public final class RecognitionModelReadinessTest {
         check(multi, null, "sk", READY);
         check(multi, null, "en-US", READY);
         check(multi, null, "de", UNSUPPORTED);
-        RecognitionModelReadiness advisory = RecognitionModelReadiness.evaluateRequest(
+        RecognitionModelReadiness advisory = evaluateLegacy(
                 multi, false, null, "en-US", false);
         assert advisory.state == READY && "en-US".equals(advisory.languageTag);
         assert advisory.modelFile.getName().equals(plCsSk.fileName);
@@ -180,9 +182,57 @@ public final class RecognitionModelReadinessTest {
         check(multi, null, "de", UNSUPPORTED);
     }
 
+    private static void checkCommittedRoutes() throws Exception {
+        File root = Files.createTempDirectory("recognition-committed-routes").toFile();
+        ModelDescriptor german = ModelCatalog.findByFileName("fr-de.tzf.gz");
+        ModelDescriptor english = ModelCatalog.findByFileName("en-ru-uk.tzf.gz");
+        ModelDescriptor alternative = ModelCatalog.findByFileName("en-es-it-pt.tzf.gz");
+        File primary = select(root, german, true);
+        installPack(root, english, true);
+        installPack(root, alternative, true);
+        ModelDescriptor detector = ModelCatalog.tinyLanguageId();
+        installAux(root, detector);
+        SpokenLanguages.write(root, Arrays.asList("de", "en"));
+
+        // The extra verified companion wins legacy planning but is outside the committed selection.
+        check(root, null, "es", READY);
+        check(root, null, "ru", UNSUPPORTED);
+        RecognitionModelReadiness.TinyAsrRoutes committed = () ->
+                new String[] {german.fileName, english.fileName, detector.fileName};
+        RecognitionModelReadiness exactRussian = RecognitionModelReadiness.evaluateRequest(
+                root, false, null, "ru-RU", true, committed);
+        assert exactRussian.state == READY && primary.equals(exactRussian.modelFile);
+        RecognitionModelReadiness exactSpanish = RecognitionModelReadiness.evaluateRequest(
+                root, false, null, "es", true, committed);
+        assert exactSpanish.state == UNSUPPORTED : exactSpanish.state;
+        RecognitionModelReadiness advisory = RecognitionModelReadiness.evaluateRequest(
+                root, false, null, "es", false, committed);
+        assert advisory.state == READY && advisory.languageTag == null && advisory.modelFile == null;
+
+        // Native rejects a missing current selection file before allocating an audio slot.
+        RecognitionModelReadiness.TinyAsrRoutes unavailable = () -> {
+            throw new IOException("Selected companion is unavailable");
+        };
+        try {
+            RecognitionModelReadiness.evaluateRequest(root, true, null, null, false, unavailable);
+            throw new AssertionError("an invalid exact selection cannot fall back to another model");
+        } catch (IOException expected) {
+            assert expected.getMessage().contains("companion");
+        }
+        RecognitionModelReadiness invalid = RecognitionModelReadiness.evaluateRequest(
+                root, false, null, "en--US", true, unavailable);
+        assert invalid.state == INVALID;
+    }
+
+    private static RecognitionModelReadiness evaluateLegacy(File filesDir, boolean bundled,
+            ModelDescriptor transfer, String requested, boolean requireLanguage) throws IOException {
+        return RecognitionModelReadiness.evaluateRequest(
+                filesDir, bundled, transfer, requested, requireLanguage, () -> null);
+    }
+
     private static void checkAdvisoryDefault(File root, ModelDescriptor transfer, String language,
-            RecognitionModelReadiness.State expected) {
-        RecognitionModelReadiness result = RecognitionModelReadiness.evaluateRequest(
+            RecognitionModelReadiness.State expected) throws IOException {
+        RecognitionModelReadiness result = evaluateLegacy(
                 root, false, transfer, language, false);
         assert result.state == expected : language + ": " + result.state + " != " + expected;
         assert result.languageTag == null && result.modelFile == null : language;
@@ -231,8 +281,8 @@ public final class RecognitionModelReadinessTest {
     }
 
     private static RecognitionModelReadiness check(File dir, ModelDescriptor transfer,
-            String language, RecognitionModelReadiness.State expected) {
-        RecognitionModelReadiness result = RecognitionModelReadiness.evaluateRequest(
+            String language, RecognitionModelReadiness.State expected) throws IOException {
+        RecognitionModelReadiness result = evaluateLegacy(
                 dir, false, transfer, language, true);
         assert result.state == expected : "Expected " + expected + ", got " + result.state;
         return result;
