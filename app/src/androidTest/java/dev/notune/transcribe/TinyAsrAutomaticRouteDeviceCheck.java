@@ -57,7 +57,7 @@ final class TinyAsrAutomaticRouteDeviceCheck {
             routes.put("file_en_de_en", checkRoute(test, recognizer[0], files, revision,
                     "file_en_de_en", Input.FILE, join(english, english, english, german, german, english), "ege", 3, 2));
             routes.put("caller_live_en_de", checkRoute(test, recognizer[0], files, revision,
-                    "caller_live_en_de", Input.CALLER_LIVE, englishFirst, "eg", 2, 1));
+                    "caller_live_en_de", Input.CALLER_LIVE, englishFirst, "eg", 3, 1));
             require(tx == TrafficStats.getUidTxBytes(uid) && rx == TrafficStats.getUidRxBytes(uid),
                     "Automatic TinyASR changed app network counters");
             return routes;
@@ -94,8 +94,11 @@ final class TinyAsrAutomaticRouteDeviceCheck {
         long elapsed = SystemClock.elapsedRealtime() - start;
         require(NativeSelectionBridge.isLoaded(files, revision), label + " did not use the committed revision");
         Anchors observed = anchors(transcript);
-        require(observed.sequence.equals(order) && observed.english >= english && observed.german >= german,
-                label + " expected language order " + order + " and at least " + english + "/" + german
+        boolean correctCounts = input == Input.CALLER_LIVE
+                ? observed.english == english && observed.german == german
+                : observed.english >= english && observed.german >= german;
+        require(observed.sequence.equals(order) && correctCounts,
+                label + " expected language order " + order + " and " + english + "/" + german
                         + " EN/DE anchors, got " + observed.sequence + " with " + observed.english + "/"
                         + observed.german);
         return evidence.put("duration_ms", duration).put("english_anchors", observed.english)
