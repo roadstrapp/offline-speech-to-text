@@ -1,0 +1,2 @@
+- Fixed a TinyASR bug from 0.44.0 where transcription could stay on one language for nearly a minute with several languages selected. TinyASR now chooses one of your selected languages for each short stretch of speech.
+- Fixed a TinyASR bug from 0.44.0 that could omit substantial stretches of fast speech even with the right language active. This update restores missing speech in affected fast-speech cases.
