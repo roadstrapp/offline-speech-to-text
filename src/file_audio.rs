@@ -11,20 +11,15 @@ impl Buffer {
     }
     pub(crate) fn take_ready(&mut self, limit: usize) -> Option<Vec<f32>> {
         let range = crate::long_audio::complete_window(&self.samples, 0, limit)?;
-        let piece = self.samples[..range.end].to_vec();
-        let consumed = range
-            .end
-            .saturating_sub(crate::long_audio::overlap_samples(limit));
-        self.samples.drain(..consumed);
-        Some(piece)
+        Some(self.take_at(range.end, crate::long_audio::overlap_samples(limit)))
     }
     pub(crate) fn samples(&self) -> &[f32] { &self.samples }
     /// A window that ends at `end`, chosen by the caller instead of the size bound.
-    /// The same overlap stays buffered for reconciliation with the next window.
-    pub(crate) fn take_at(&mut self, end: usize, limit: usize) -> Vec<f32> {
+    /// Retains only the samples the next window will actually share.
+    pub(crate) fn take_at(&mut self, end: usize, overlap: usize) -> Vec<f32> {
         let end = end.min(self.samples.len());
         let piece = self.samples[..end].to_vec();
-        self.samples.drain(..end.saturating_sub(crate::long_audio::overlap_samples(limit)));
+        self.samples.drain(..end.saturating_sub(overlap));
         piece
     }
     pub(crate) fn finish(&mut self) -> Vec<f32> {

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="diagnostics_detail">Protokolle und Berichte</string>
+    <string name="setting_diagnostic_logging">Aktivität protokollieren</string>
+    <string name="diagnostics_activity_hint">Fehler und Zeiten ohne Text oder Audio.</string>
+    <string name="setting_diagnostic_logging_desc">Die Protokollierung ist standardmäßig aus. Aktivitätsprotokolle enthalten Fehler, Modelldetails und Zeitangaben. Sie enthalten nie Audio, erkannten Text oder dein Wörterbuch. OSTT behält die neuesten Einträge bis zu einer Größe von 64 KiB, mit Leistungsdaten bis zu 1 MiB.\n\nDie Texterfassung ist separat. Es wird nichts automatisch gesendet.</string>
+    <string name="troubleshooting_title">Leistungsdaten</string>
+    <string name="troubleshooting_warning_title">Leistungsdaten hinzufügen?</string>
+    <string name="troubleshooting_warning">Beim Diktieren CPU-Zeit, Akkustand, Stromquelle und thermischen Zustand protokollieren. Das kann die App verlangsamen und die Akkulaufzeit verkürzen. Das Protokoll zeigt, wann du diktierst, enthält aber weder Audio noch Text.</string>
+    <string name="troubleshooting_enable">Für 1 Stunde</string>
+    <string name="troubleshooting_enable_day">Für 24 Stunden</string>
+    <string name="troubleshooting_enable_forever">Bis zur Deaktivierung</string>
+    <string name="troubleshooting_active">Leistungsdaten werden protokolliert</string>
+    <string name="setting_transcript_text">Transkript</string>
+    <string name="transcript_diagnostics_status_inactive">Text aus anderen Apps 1 Stunde lang erfassen.</string>
+    <string name="transcript_diagnostics_status_active">Text aus anderen Apps wird bis zu 1 Stunde lang erfasst.</string>
+    <string name="transcript_diagnostics_retained">Erfassung beendet. Du kannst den gespeicherten Text exportieren.</string>
+    <string name="transcript_diagnostics_active_banner">Texterfassung läuft. Zum Verwalten tippen.</string>
+    <string name="transcript_diagnostics_enable_title">Private Äußerungen erfassen?</string>
+    <string name="transcript_diagnostics_enable_message">OSTT speichert bis zu 1 Stunde lang den ursprünglichen und den korrigierten Text zu Audiodaten aus anderen Apps. Verwende Testsätze ohne private Angaben.\n\nBeim Start wird der bisher erfasste Text ersetzt. Die Erfassung endet, wenn du sie stoppst oder dein Smartphone neu startest. Der Text bleibt auf diesem Gerät, bis du ihn löschst oder die Erfassung erneut startest. Audio wird nie gespeichert.</string>
+    <string name="transcript_diagnostics_enable_confirm">Erfassung starten</string>
+    <string name="transcript_diagnostics_enabled">Texterfassung gestartet</string>
+    <string name="transcript_diagnostics_stopped">Texterfassung beendet</string>
+    <string name="transcript_diagnostics_error">Texterfassung konnte nicht aktualisiert werden</string>
+    <string name="diagnostic_log_save">Bericht exportieren</string>
+    <string name="diagnostic_log_export_desc">Eine Datei mit App-Einstellungen und verfügbaren Protokollen. Audio ist nie enthalten.</string>
+    <string name="diagnostic_include_text">Transkript einschließen</string>
+    <string name="diagnostic_text_missing">Kein Text gespeichert. Starte zuerst die Texterfassung und stelle das Problem nach.</string>
+    <string name="diagnostic_text_warning">Enthält private Äußerungen, Korrekturen und den Dateinamen des Modells. Wähle einen vertrauenswürdigen Speicherort. Die Kopie kann synchronisiert werden und bleibt dort, auch wenn du die Protokolle in OSTT löschst.</string>
+    <string name="diagnostic_save_as">Speicherort wählen</string>
+    <string name="diagnostic_log_saved">Bericht gespeichert</string>
+    <string name="diagnostic_log_export_error">Bericht konnte nicht gespeichert werden. Versuche den Export erneut.</string>
+    <string name="diagnostic_log_clear">Protokolle löschen</string>
+    <string name="diagnostic_log_clear_title">Alle Protokolle löschen?</string>
+    <string name="diagnostic_log_clear_desc">OSTT löscht die Aktivitätsprotokolle und den erfassten Text und beendet die Texterfassung. Deine Einstellungen zur Protokollierung und exportierte Dateien bleiben erhalten.</string>
+    <string name="diagnostic_log_cleared">Protokolle und erfasster Text gelöscht</string>
+    <string name="diagnostic_log_error">Protokolle konnten nicht aktualisiert werden</string>
+    <string name="settings_keyboard_typing">Texteinfügung</string>
+    <string name="settings_keyboard_recording">Aufnahme</string>
+    <string name="settings_recording_audio">Audio</string>
+    <string name="settings_recording_pause">Stille</string>
+    <string name="settings_recording_text">Text</string>
+    <string name="settings_advanced_test">Tests</string>
+    <string name="settings_theme">Design</string>
+    <string name="settings_more">App-Informationen</string>
+</resources>

@@ -77,10 +77,7 @@ public class RecognizeActivity extends AppCompatActivity {
                 isRecording = false;
                 cancelRecording();   // new native method
             }
-            if (pauseAudioActive) {
-                audioPauser.abandon(this);
-                pauseAudioActive = false;
-            }
+            releasePauseAudio();
             setResult(Activity.RESULT_CANCELED);
             finish();
         });
@@ -95,7 +92,12 @@ public class RecognizeActivity extends AppCompatActivity {
             return;
         }
 
-        initNative(this);
+        if (!initNative(this)) {
+            android.widget.Toast.makeText(this, R.string.ostt_dictation_busy, android.widget.Toast.LENGTH_SHORT).show();
+            setResult(Activity.RESULT_CANCELED);
+            finish();
+            return;
+        }
         isRecording = true;
         status.setText(R.string.voice_listening);
         if (isPauseAudioEnabled()) {
@@ -145,10 +147,7 @@ public class RecognizeActivity extends AppCompatActivity {
         status.setText(R.string.voice_processing);
         showProcessing(true);
         stopRecording();
-        if (pauseAudioActive) {
-            audioPauser.abandon(this);
-            pauseAudioActive = false;
-        }
+        releasePauseAudio();
     }
 
     // Called from Rust (monitor thread) when trailing silence is detected.
@@ -167,13 +166,16 @@ public class RecognizeActivity extends AppCompatActivity {
         if (isRecording && !isFinishing()) {
             isRecording = false;
             try { cancelRecording(); } catch (Throwable t) { /* ignore */ }
-            if (pauseAudioActive) {
-                audioPauser.abandon(this);
-                pauseAudioActive = false;
-            }
+            releasePauseAudio();
             setResult(Activity.RESULT_CANCELED);
             finish();
         }
+    }
+
+    private void releasePauseAudio() {
+        if (!pauseAudioActive) return;
+        audioPauser.abandon(this);
+        pauseAudioActive = false;
     }
 
     private void dismissMicSwitch() {
@@ -186,10 +188,7 @@ public class RecognizeActivity extends AppCompatActivity {
         BluetoothMicRoute.removeListener(micSourceListener);
         dismissMicSwitch();
         super.onDestroy();
-        if (pauseAudioActive) {
-            audioPauser.abandon(this);
-            pauseAudioActive = false;
-        }
+        releasePauseAudio();
         try { cleanupNative(); } catch (Throwable t) { /* ignore */ }
     }
 
@@ -218,10 +217,7 @@ public class RecognizeActivity extends AppCompatActivity {
 
     /** Content-free timing emitted only when the user opted into diagnostics. */
     public void onTranscriptionMetrics(long audioMs, long computeMs, int threads) {
-        DiagnosticLog.event(getFilesDir(), "timing",
-                "process=app,audio_ms=" + Math.max(0L, audioMs)
-                        + ",duration_ms=" + Math.max(0L, computeMs)
-                        + ",cpu_threads=" + Math.max(0, threads));
+        DiagnosticLog.transcriptionTiming(getFilesDir(), "app", audioMs, computeMs, threads);
     }
 
     // Called from Rust with 0..1
@@ -277,7 +273,7 @@ public class RecognizeActivity extends AppCompatActivity {
     }
 
     // Native methods
-    private native void initNative(RecognizeActivity activity);
+    private native boolean initNative(RecognizeActivity activity);
     private native void cleanupNative();
     private native void startRecording(boolean autoStop, int trailingPauseMillis);
     private native void stopRecording();

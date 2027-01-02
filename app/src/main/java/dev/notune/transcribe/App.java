@@ -14,6 +14,18 @@ public class App extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        try {
+            PackActivation.recover(getFilesDir());
+        } catch (java.io.IOException e) {
+            Log.e(TAG, "Could not recover interrupted model selection", e);
+        }
+        try {
+            int bootCount = android.provider.Settings.Global.getInt(getContentResolver(),
+                    android.provider.Settings.Global.BOOT_COUNT);
+            TranscriptDiagnostics.configureClock(bootCount, android.os.SystemClock::elapsedRealtime);
+        } catch (android.provider.Settings.SettingNotFoundException | RuntimeException ignored) {
+            // Sensitive diagnostics remain unavailable when a boot-scoped clock cannot be established.
+        }
         Thread migration = new Thread(() -> {
             try {
                 SettingsSchema.migrate(getFilesDir());
@@ -21,6 +33,11 @@ public class App extends Application {
                 // Migration is additive and may be retried on the next process
                 // start; setup must never crash or delay the app/IME UI.
                 Log.e(TAG, "Could not migrate settings schema", e);
+            }
+            try {
+                ModelImportTask.sweepAbandonedImports(getFilesDir());
+            } catch (java.io.IOException | RuntimeException e) {
+                Log.e(TAG, "Could not clean unfinished model imports", e);
             }
         }, "settings-migration");
         migration.start();

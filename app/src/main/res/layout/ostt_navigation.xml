@@ -1,0 +1,14 @@
+<com.google.android.material.bottomnavigation.BottomNavigationView
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/main_navigation"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@color/colorSurface"
+    android:saveEnabled="false"
+    app:elevation="0dp"
+    app:itemHorizontalTranslationEnabled="false"
+    app:itemIconTint="@color/ostt_navigation"
+    app:itemTextColor="@color/ostt_navigation"
+    app:labelVisibilityMode="labeled"
+    app:menu="@menu/main_navigation" />

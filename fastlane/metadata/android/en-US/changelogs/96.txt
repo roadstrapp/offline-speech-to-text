@@ -1,0 +1,8 @@
+- Makes one automatic recovery attempt if a speech model download you start stops partway through, requesting only the missing part when the server can confirm the saved transfer
+- Keeps previously downloaded data until the replacement catches up when the server sends the full file again
+- Verifies the full downloaded file before activation and clears incomplete manual model imports left by a stopped process on startup
+- Offers a language pack in Models when the selected speech model cannot cover your chosen language and lets you pick a language while adding a pack
+- Shows packs that work together as one installed entry and keeps previous model and language choices until a new pack is activated
+- Lets you retry an unfinished activation without downloading again when verified pack files are already on the device
+- Prompts for a compatible language before switching when a saved Norwegian choice cannot be used directly with the Nordic pack
+- Loads packs faster

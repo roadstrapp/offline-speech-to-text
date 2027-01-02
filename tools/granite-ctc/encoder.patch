@@ -1,0 +1,406 @@
+--- a/src/transcribe-load-common.h
++++ b/src/transcribe-load-common.h
+@@ -112,6 +112,9 @@
+     // again harmlessly.
+     void reset() noexcept;
+
++    // Reserve ggml's CPU layout only for validated encoder matrix products.
++    void prepare_encoder(const BackendPlan & plan, const std::vector<ggml_tensor *> & matrices);
++
+     // True when `t`'s data lives in the file mapping.
+     bool is_mapped(const ggml_tensor * t) const noexcept;
+
+@@ -131,6 +134,7 @@
+     MappedFile            file_;
+     ggml_backend_buffer_t mapped_buffer_ = nullptr;
+     ggml_backend_buffer_t copy_buffer_   = nullptr;
++    ggml_backend_buffer_t packed_buffer_ = nullptr;
+ };
+
+ // Whether a load may memory-map weights: false when params->no_mmap is set
+--- a/src/transcribe-load-common.cpp
++++ b/src/transcribe-load-common.cpp
+@@ -6,6 +6,10 @@
+ #include "transcribe-load-common.h"
+
+ #include "ggml-alloc.h"
++#include "ggml-cpu.h"
++
++// This internal ggml entry point is part of the pinned CPU_REPACK build.
++ggml_backend_buffer_type_t ggml_backend_cpu_repack_buffer_type();
+ #include "ggml-backend.h"
+ #include "ggml.h"
+ #include "gguf.h"
+@@ -452,9 +456,63 @@
+     // (its free never touches them), but it must not outlive them.
+     safe_buffer_free(mapped_buffer_);
+     mapped_buffer_ = nullptr;
++    safe_buffer_free(packed_buffer_);
++    packed_buffer_ = nullptr;
+     safe_buffer_free(copy_buffer_);
+     copy_buffer_ = nullptr;
+     file_.reset();
++}
++
++void WeightStorage::prepare_encoder(const BackendPlan & plan, const std::vector<ggml_tensor *> & matrices) {
++    // The packed layout has no generic readback or cross-device copy. Never
++    // use it with an accelerator or any second participant in the scheduler.
++    if (packed_buffer_ || plan.primary_kind != BackendKind::Cpu || plan.scheduler_list.size() != 1 ||
++        plan.scheduler_list.front() != plan.primary || !ggml_cpu_has_dotprod()) {
++        return;
++    }
++    const auto type = ggml_backend_cpu_repack_buffer_type();
++    const auto alignment = ggml_backend_buft_get_alignment(type);
++    size_t bytes = 0;
++    for (auto * t : matrices) {
++        // Only the dot-product kernels verified for these two encoder layouts.
++        // Set_tensor must receive each matrix in one bounded staging write.
++        if (!t || t->data || t->buffer || t->view_src || t->extra || ggml_n_dims(t) != 2 ||
++            (t->type != GGML_TYPE_Q8_0 && t->type != GGML_TYPE_Q4_K) ||
++            t->ne[0] % 256 || t->ne[1] % 8 || !ggml_is_contiguous(t)) {
++            return;
++        }
++        const auto size = ggml_nbytes(t);
++        if (!size || size > (size_t(16) << 20) || size % alignment || size > SIZE_MAX - bytes) {
++            return;
++        }
++        bytes += size;
++    }
++    if (!bytes) {
++        return;
++    }
++    packed_buffer_ = ggml_backend_buft_alloc_buffer(type, bytes);
++    if (!packed_buffer_) {
++        return; // Normal allocation below remains available.
++    }
++    auto * next = static_cast<uint8_t *>(ggml_backend_buffer_get_base(packed_buffer_));
++    for (auto * t : matrices) {
++        if (ggml_backend_tensor_alloc(packed_buffer_, t, next) != GGML_STATUS_SUCCESS || !t->extra) {
++            // No data has been read yet. Restore ordinary allocation for all matrices.
++            for (auto * bound : matrices) {
++                if (bound->buffer == packed_buffer_) {
++                    bound->buffer = nullptr;
++                    bound->data   = nullptr;
++                    bound->extra  = nullptr;
++                }
++            }
++            safe_buffer_free(packed_buffer_);
++            packed_buffer_ = nullptr;
++            return;
++        }
++        next += ggml_nbytes(t);
++    }
++    ggml_backend_buffer_set_usage(packed_buffer_, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
++    log_msg(TRANSCRIBE_LOG_LEVEL_INFO, "CPU: packed layout for %zu encoder matrices", matrices.size());
+ }
+
+ bool WeightStorage::is_mapped(const ggml_tensor * t) const noexcept {
+@@ -666,7 +724,7 @@
+
+     size_t n_copied = 0, copied_bytes = 0;
+     for (ggml_tensor * t = ggml_get_first_tensor(ctx_meta); t != nullptr; t = ggml_get_next_tensor(ctx_meta, t)) {
+-        if (out.copy_buffer_ != nullptr && t->buffer == out.copy_buffer_) {
++        if (t->buffer && (t->buffer == out.copy_buffer_ || t->buffer == out.packed_buffer_)) {
+             ++n_copied;
+             copied_bytes += ggml_nbytes(t);
+         }
+@@ -758,7 +816,7 @@
+         // copy. Everything else (Metal, Vulkan, CUDA, ...) is uploaded in
+         // chunks through ggml_backend_tensor_set, which needs a buffer type
+         // that accepts partial writes: every default one does (ggml's CPU
+-        // repack buffers would not, and assert).
++        // repack buffers are restricted to one staging chunk above).
+         if (t->buffer != nullptr && ggml_backend_buffer_is_host(t->buffer)) {
+             fin.read(static_cast<char *>(t->data), static_cast<std::streamsize>(nbytes));
+             if (!fin) {
+--- a/src/arch/granite5_ctc/model.cpp
++++ b/src/arch/granite5_ctc/model.cpp
+@@ -233,6 +233,16 @@
+     }
+     m->backend         = ggml_backend_name(m->plan.primary);
+     m->primary_backend = m->plan.primary;
++
++    if (params && params->no_mmap && m->hparams.enc_n_layers == 16 && m->hparams.enc_hidden == 1024) {
++        std::vector<ggml_tensor *> matrices;
++        for (const auto & b : m->weights.enc_blocks) {
++            matrices.insert(matrices.end(), {b.ff1_lin1_w, b.ff1_lin2_w, b.attn_q_w, b.attn_kv_w,
++                                             b.attn_out_w, b.conv_pointwise1_w, b.conv_pointwise2_w,
++                                             b.ff2_lin1_w, b.ff2_lin2_w});
++        }
++        m->weight_storage.prepare_encoder(m->plan, matrices);
++    }
+
+     if (const transcribe_status st = transcribe::load_common::load_weights(
+             loader.path(), gguf_data, m->ctx_meta, m->plan, params, "granite5_ctc", m->weight_storage);
+--- a/src/arch/whisper/model.cpp
++++ b/src/arch/whisper/model.cpp
+@@ -476,6 +476,16 @@
+     }
+     m->backend         = ggml_backend_name(m->plan.primary);
+     m->primary_backend = m->plan.primary;
++
++    if (params && params->no_mmap && m->hparams.enc_n_layers == 32 && m->hparams.enc_d_model == 1280 &&
++        m->hparams.dec_n_layers == 4) {
++        std::vector<ggml_tensor *> matrices;
++        for (const auto & b : m->weights.enc_blocks) {
++            matrices.insert(matrices.end(), {b.attn_q_w, b.attn_k_w, b.attn_v_w,
++                                             b.attn_out_w, b.ffn_fc1_w, b.ffn_fc2_w});
++        }
++        m->weight_storage.prepare_encoder(m->plan, matrices);
++    }
+
+     if (const transcribe_status st = transcribe::load_common::load_weights(
+             loader.path(), gguf_data, m->ctx_meta, m->plan, params, "whisper", m->weight_storage);
+--- a/ggml/src/ggml-cpu/repack.cpp
++++ b/ggml/src/ggml-cpu/repack.cpp
+@@ -3019,21 +3019,27 @@
+
+ } // extern "C"
+
+-static block_q8_0x4 make_block_q8_0x4(block_q8_0 * in, unsigned int blck_size_interleave) {
+-    block_q8_0x4 out;
+-
++// Keep the interleave width constant so Android can inline each short copy.
++// Read one block per source row directly into its final packed position.
++template <int width, int rows, class Output, class Input>
++static void interleave_quants(Output & out, const Input * in, size_t stride) {
++    static_assert(width == 4 || width == 8);
++    static_assert(sizeof(in->qs) % width == 0);
++    static_assert(sizeof(out.qs) == rows * sizeof(in->qs));
++    for (size_t offset = 0; offset < sizeof(in->qs); offset += width) {
++        for (int row = 0; row < rows; ++row) {
++            memcpy(out.qs + offset * rows + row * width, in[row * stride].qs + offset, width);
++        }
++    }
++}
++
++template <int width>
++static void make_block_q8_0x4(block_q8_0x4 & out, const block_q8_0 * in, size_t stride) {
+     for (int i = 0; i < 4; i++) {
+-        out.d[i] = in[i].d;
+-    }
+-
+-    const int end = QK8_0 * 4 / blck_size_interleave;
+-    for (int i = 0; i < end; ++i) {
+-        int src_id     = i % 4;
+-        int src_offset = (i / 4) * blck_size_interleave;
+-        int dst_offset = i * blck_size_interleave;
+-        memcpy(&out.qs[dst_offset], &in[src_id].qs[src_offset], blck_size_interleave);
+-    }
+-    return out;
++        out.d[i] = in[i * stride].d;
++    }
++
++    interleave_quants<width, 4>(out, in, stride);
+ }
+
+ static block_q1_0x4 make_block_q1_0x4(block_q1_0 * in, unsigned int blck_size_interleave) {
+@@ -3174,30 +3180,17 @@
+     return out;
+ }
+
+-static block_q4_Kx8 make_block_q4_Kx8(block_q4_K * in, unsigned int blck_size_interleave) {
+-    block_q4_Kx8 out;
+-    //Delta(scale) and dmin values of the eight Q4_K structures are copied onto the output interleaved structure
++template <int width>
++static void make_block_q4_Kx8(block_q4_Kx8 & out, const block_q4_K * in, size_t stride) {
+     for (int i = 0; i < 8; i++) {
+-        out.d[i] = in[i].GGML_COMMON_AGGR_U.GGML_COMMON_AGGR_S.d;
++        out.d[i] = in[i * stride].GGML_COMMON_AGGR_U.GGML_COMMON_AGGR_S.d;
+     }
+
+     for (int i = 0; i < 8; i++) {
+-        out.dmin[i] = in[i].GGML_COMMON_AGGR_U.GGML_COMMON_AGGR_S.dmin;
+-    }
+-
+-    const int end = QK_K * 4 / blck_size_interleave;
+-
+-    // Interleave Q4_K quants by taking 8 bytes at a time
+-    for (int i = 0; i < end; ++i) {
+-        int src_id = i % 8;
+-        int src_offset = (i / 8) * blck_size_interleave;
+-        int dst_offset = i * blck_size_interleave;
+-
+-        // buffer large enough for the max interleave block size (8 bytes)
+-        uint64_t elems;
+-        memcpy(&elems, &in[src_id].qs[src_offset], blck_size_interleave);
+-        memcpy(&out.qs[dst_offset], &elems, blck_size_interleave);
+-    }
++        out.dmin[i] = in[i * stride].GGML_COMMON_AGGR_U.GGML_COMMON_AGGR_S.dmin;
++    }
++
++    interleave_quants<width, 8>(out, in, stride);
+
+     // The below logic is designed so as to unpack and rearrange scales and mins values in Q4_K
+     // Currently the Q4_K structure has 8 scales and 8 mins packed in 12 bytes ( 6 bits for each value)
+@@ -3208,8 +3201,8 @@
+
+     for (int i = 0; i < 4; i++) {
+         for (int j = 0; j < 8; j++) {
+-            s[j] = in[j].scales[i] & 63;
+-            m[j] = in[j].scales[i + 4] & 63;
++            s[j] = in[j * stride].scales[i] & 63;
++            m[j] = in[j * stride].scales[i + 4] & 63;
+         }
+
+         out.scales[i * 12]      = (s[0] & 63) + ((s[4] & 48) << 2);
+@@ -3229,8 +3222,8 @@
+
+     for (int i = 0; i < 4; i++) {
+         for (int j = 0; j < 8; j++) {
+-            s[j] = ((in[j].scales[i] & 192) >> 2) | (in[j].scales[i+8] & 15);
+-            m[j] = ((in[j].scales[i + 4] & 192) >> 2) | ((in[j].scales[i+8] & 240) >> 4);
++            s[j] = ((in[j * stride].scales[i] & 192) >> 2) | (in[j * stride].scales[i+8] & 15);
++            m[j] = ((in[j * stride].scales[i + 4] & 192) >> 2) | ((in[j * stride].scales[i+8] & 240) >> 4);
+         }
+
+         out.scales[i * 12 + 48] = (s[0] & 63) + ((s[4] & 48) << 2);
+@@ -3247,8 +3240,6 @@
+         out.scales[i * 12 + 59] = (s[7] & 15) + ((m[7] & 15) << 4);
+
+     }
+-
+-    return out;
+ }
+
+ static block_q4_Kx16 make_block_q4_Kx16(block_q4_K * in, unsigned int blck_size_interleave) {
+@@ -3569,14 +3560,14 @@
+     GGML_UNUSED(data_size);
+ }
+
+-static int repack_q4_K_to_q4_K_8_bl(struct ggml_tensor * t, int interleave_block, const void * GGML_RESTRICT data, size_t data_size) {
++template <int interleave_block>
++static int repack_q4_K_to_q4_K_8_bl(struct ggml_tensor * t, const void * GGML_RESTRICT data, size_t data_size) {
+     GGML_ASSERT(t->type == GGML_TYPE_Q4_K);
+     GGML_ASSERT(interleave_block == 8 || interleave_block == 4);
+     constexpr int nrows_interleaved = 8;
+
+     block_q4_Kx8 * dst = (block_q4_Kx8*)t->data;
+     const block_q4_K * src = (const block_q4_K*) data;
+-    block_q4_K dst_tmp[8];
+     int nrow = ggml_nrows(t);
+     int nblocks = t->ne[0] / QK_K;
+
+@@ -3588,10 +3579,7 @@
+
+     for (int b = 0; b < nrow; b += nrows_interleaved) {
+         for (int64_t x = 0; x < nblocks; x++) {
+-            for (int i  = 0; i < nrows_interleaved; i++ ) {
+-                dst_tmp[i] = src[x + i * nblocks];
+-            }
+-            *dst++ = make_block_q4_Kx8(dst_tmp, interleave_block);
++            make_block_q4_Kx8<interleave_block>(*dst++, src + x, nblocks);
+         }
+         src += nrows_interleaved * nblocks;
+     }
+@@ -3818,8 +3806,8 @@
+     GGML_UNUSED(data_size);
+ }
+
++template <int interleave_block>
+ static int repack_q8_0_to_q8_0_4_bl(struct ggml_tensor *       t,
+-                                    int                        interleave_block,
+                                     const void * GGML_RESTRICT data,
+                                     size_t                     data_size) {
+     GGML_ASSERT(t->type == GGML_TYPE_Q8_0);
+@@ -3828,7 +3816,6 @@
+
+     block_q8_0x4 *     dst = (block_q8_0x4 *) t->data;
+     const block_q8_0 * src = (const block_q8_0 *) data;
+-    block_q8_0         dst_tmp[4];
+     int                nrow    = ggml_nrows(t);
+     int                nblocks = t->ne[0] / QK8_0;
+
+@@ -3840,10 +3827,7 @@
+
+     for (int b = 0; b < nrow; b += nrows_interleaved) {
+         for (int64_t x = 0; x < nblocks; x++) {
+-            for (int i = 0; i < nrows_interleaved; i++) {
+-                dst_tmp[i] = src[x + i * nblocks];
+-            }
+-            *dst++ = make_block_q8_0x4(dst_tmp, interleave_block);
++            make_block_q8_0x4<interleave_block>(*dst++, src + x, nblocks);
+         }
+         src += nrows_interleaved * nblocks;
+     }
+@@ -4259,11 +4243,11 @@
+ }
+
+ template <> int repack<block_q4_K, 8, 8>(struct ggml_tensor * t, const void * data, size_t data_size) {
+-    return repack_q4_K_to_q4_K_8_bl(t, 8, data, data_size);
++    return repack_q4_K_to_q4_K_8_bl<8>(t, data, data_size);
+ }
+
+ template <> int repack<block_q4_K, 4, 8>(struct ggml_tensor * t, const void * data, size_t data_size) {
+-    return repack_q4_K_to_q4_K_8_bl(t, 4, data, data_size);
++    return repack_q4_K_to_q4_K_8_bl<4>(t, data, data_size);
+ }
+
+ template <> int repack<block_q2_K, 8, 8>(struct ggml_tensor * t, const void * data, size_t data_size) {
+@@ -4308,11 +4292,11 @@
+ }
+
+ template <> int repack<block_q8_0, 4, 4>(struct ggml_tensor * t, const void * data, size_t data_size) {
+-    return repack_q8_0_to_q8_0_4_bl(t, 4, data, data_size);
++    return repack_q8_0_to_q8_0_4_bl<4>(t, data, data_size);
+ }
+
+ template <> int repack<block_q8_0, 8, 4>(struct ggml_tensor * t, const void * data, size_t data_size) {
+-    return repack_q8_0_to_q8_0_4_bl(t, 8, data, data_size);
++    return repack_q8_0_to_q8_0_4_bl<8>(t, data, data_size);
+ }
+
+ #if defined __riscv_zvfh
+--- a/src/granite_conformer/shaw_attn.cpp
++++ b/src/granite_conformer/shaw_attn.cpp
+@@ -40,6 +40,23 @@
+                               float                   layer_norm_eps,
+                               ggml_tensor *           pos_rows) {
+     const int64_t inner_dim = static_cast<int64_t>(n_heads) * head_dim;
++    const bool granite5 = pos_rows != nullptr && x->ne[2] == 1 && context_size == 128 &&
++                          inner_dim == 1024 && T_enc > 0 && zero_pad != nullptr &&
++                          w.attn_q_w->type == GGML_TYPE_Q8_0 && w.attn_kv_w->type == GGML_TYPE_Q8_0;
++
++    // With a single block, every removed key is masked and every removed
++    // query is discarded. Keep a multiple of 16 for the CPU reductions and
++    // at least one padding row: the caller writes zero_pad after graph allocation.
++    if (granite5 && num_blocks == 1 && T_enc < context_size - 16) {
++        const int width = (T_enc / 16 + 1) * 16;
++        // Offset zero is the middle position. Keep the original relative
++        // offsets and the top-left part of the mask for the retained rows.
++        pos_rows = ggml_view_1d(ctx, pos_rows, 2 * width - 1, (context_size - width) * pos_rows->nb[0]);
++        pad_mask_3d = ggml_cont(ctx, ggml_view_2d(ctx, pad_mask_3d, width, width, pad_mask_3d->nb[1], 0));
++        zero_pad = ggml_view_2d(ctx, zero_pad, zero_pad->ne[0], width - T_enc, zero_pad->nb[1], 0);
++        context_size = width;
++    }
++
+     const int64_t T_pad     = static_cast<int64_t>(context_size) * num_blocks;
+     const float   scale     = 1.0f / std::sqrt(static_cast<float>(head_dim));
+
+@@ -68,10 +85,24 @@
+     }
+     // h ne = [d_model, T_pad]
+
++    // Multiple blocks must retain their boundaries. Skip only complete
++    // four-row groups of zeros in the bias-free projections, then restore
++    // their shape. Avoid copying long sequences to save a small tail.
++    int skipped = 0;
++    if (granite5 && num_blocks > 1 && T_pad - T_enc >= T_pad / 8) {
++        skipped = static_cast<int>((T_pad - T_enc) / 4 * 4);
++        h = ggml_view_2d(ctx, h, h->ne[0], T_pad - skipped, h->nb[1], 0);
++    }
++
+     // QKV projections. q has no bias; kv is fused (2*inner_dim) with no
+     // bias; out has bias.
+-    ggml_tensor * q  = ggml_mul_mat(ctx, w.attn_q_w, h);   // [inner_dim, T_pad]
+-    ggml_tensor * kv = ggml_mul_mat(ctx, w.attn_kv_w, h);  // [2*inner_dim, T_pad]
++    ggml_tensor * q  = ggml_mul_mat(ctx, w.attn_q_w, h);   // [inner_dim, T_pad - skipped]
++    ggml_tensor * kv = ggml_mul_mat(ctx, w.attn_kv_w, h);  // [2*inner_dim, T_pad - skipped]
++
++    if (skipped > 0) {
++        q  = ggml_pad(ctx, q, 0, skipped, 0, 0);
++        kv = ggml_pad(ctx, kv, 0, skipped, 0, 0);
++    }
+
+     // Split kv into k, v along ne[0]. The mul_mat output is contiguous, so
+     // views with a strided ne[0] are safe. ne[2] carries the utterance batch

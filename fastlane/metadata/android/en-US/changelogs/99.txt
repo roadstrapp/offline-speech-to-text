@@ -1,0 +1,2 @@
+- Offline Speech to Text 0.45.0 starts decoding completed audio windows during longer TinyASR microphone recordings in Home and the Android speech dialog.
+- For calling apps, 0.45.0 also preserves repeated phrases during some paced audio sessions and reports missing language packs earlier so setup can recover.

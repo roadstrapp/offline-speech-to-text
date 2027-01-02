@@ -1,0 +1,9 @@
+LibriSpeech — English test audio (dev-other)
+
+CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
+Panayotov et al. (2015), LibriSpeech: an ASR corpus based on public domain audio books
+Source: https://www.openslr.org/resources/12/dev-other.tar.gz
+Archive member: LibriSpeech/dev-other/5543/27761/5543-27761-0076.flac
+Source SHA-256: e01abb3428b3f677a1065787c391ecb8ed26b453053fe05024030619335f1911
+Audio SHA-256: 0a352658b41fba37167a9fde5d3aeee20587ce7ceeee9a5e4505b6a0311911bd
+Converted from FLAC to 16-bit WAV without other changes. Used only by the isolated instrumentation fixture.

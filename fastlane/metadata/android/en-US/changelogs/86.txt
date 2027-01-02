@@ -1,0 +1,3 @@
+Open Settings → Diagnostics to export one report with app settings, errors, timing and any performance logs. Transcript text starts unchecked for each export. Audio stays out of the report.
+
+Clear logs now removes captured text and activity logs together. Fixed missing file transcription events and a bug that could bring back cleared log entries. Keyboard and recording settings now have larger tap targets.

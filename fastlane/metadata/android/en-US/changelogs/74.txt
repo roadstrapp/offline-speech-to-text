@@ -1,0 +1,1 @@
+Improved recognition of quiet speech and long recordings. Reduced unnecessary decoding of long, steady background noise before and after speech. Live auto-stop is unchanged.

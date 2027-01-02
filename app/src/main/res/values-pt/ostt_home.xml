@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ostt_models">Modelos</string>
+    <string name="ostt_private">No dispositivo</string>
+    <string name="ostt_title">Configurar ditado</string>
+    <string name="ostt_intro">Baixe um modelo de voz uma só vez. Sua voz fica neste dispositivo.</string>
+    <string name="ostt_suggestion">Recomendado para %1$s</string>
+    <string name="ostt_generic">Recomendado para este celular</string>
+    <string name="ostt_no_match">Escolha um modelo compatível</string>
+    <string name="ostt_no_match_body">Confira o espaço disponível, os idiomas e as configurações de tradução ou importe um modelo.</string>
+    <string name="ostt_granite">Bom para mensagens curtas. Compara as frases salvas com o áudio no modo automático ou em inglês.</string>
+    <string name="ostt_download_size">Baixar · %1$s</string>
+    <string name="ostt_compare">Comparar modelos</string>
+    <string name="ostt_more">Todos os modelos e importações</string>
+    <string name="ostt_language_options">Escolher idioma</string>
+    <plurals name="ostt_language_count">
+        <item quantity="one">%d idioma</item>
+        <item quantity="other">%d idiomas</item>
+    </plurals>
+    <string name="ostt_dictate">Toque para ditar</string>
+    <string name="ostt_dictated">Sua transcrição</string>
+    <string name="ostt_done">Concluir</string>
+    <string name="ostt_active_model">%1$s · %2$s</string>
+    <string name="ostt_auto">Automático</string>
+    <string name="ostt_tools">Ferramentas</string>
+    <string name="ostt_keyboard_detail">Ditar em outros apps</string>
+    <string name="ostt_file">Transcrever arquivo</string>
+    <string name="ostt_file_detail">Gravações de áudio e notas de voz</string>
+    <string name="ostt_subtitle_detail">Legendar o áudio do celular</string>
+    <string name="ostt_dictation">Ditado</string>
+    <string name="ostt_input">Entrada de voz</string>
+    <string name="ostt_input_help">Escolher OSTT no Android</string>
+    <string name="ostt_keyboard_settings">Layout e inserção de texto</string>
+    <string name="ostt_recording_detail">Microfone, silêncio e hesitações</string>
+    <string name="ostt_language">Idiomas</string>
+    <string name="ostt_app">App</string>
+    <string name="ostt_advanced_detail">Testes de desempenho e prévia da correção</string>
+    <string name="ostt_advanced_basic">Testes de desempenho e processamento antecipado</string>
+    <string name="ostt_about">Sobre o OSTT</string>
+    <string name="ostt_subtitle_settings">Configurações de legendas</string>
+    <string name="ostt_permission_hint">Toque para permitir o acesso ao microfone</string>
+    <string name="ostt_mic_settings">Abrir configurações do microfone</string>
+    <string name="ostt_picker_unavailable">Nenhum app disponível para selecionar um arquivo de áudio</string>
+    <string name="ostt_show_download">Ver download</string>
+    <string name="ostt_retry_model">Verificar modelo</string>
+    <string name="ostt_change_language">Mudar idioma</string>
+    <string name="ostt_copy_failed">Não foi possível copiar. Selecione parte do texto e tente novamente.</string>
+    <string name="ostt_dictation_busy">Termine primeiro o ditado em curso.</string>
+</resources>

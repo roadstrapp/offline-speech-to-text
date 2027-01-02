@@ -36,9 +36,8 @@ final class ImeTextEdit {
     }
 
     static boolean isSensitiveEditor(int inputType, int imeOptions) {
-        // IME_FLAG_NO_PERSONALIZED_LEARNING is a request not to retain or learn
-        // editor content. This keyboard never does either, so privacy-conscious
-        // apps may still use local dictation. Only credential fields are blocked.
+        // Local dictation remains available with no personalized learning.
+        // ImeCorrectionTracker checks that flag independently before reading text.
         int inputClass = inputType & TYPE_MASK_CLASS;
         int variation = inputType & TYPE_MASK_VARIATION;
         if (inputClass == TYPE_CLASS_TEXT) {

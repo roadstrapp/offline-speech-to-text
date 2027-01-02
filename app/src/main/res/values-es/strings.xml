@@ -1,64 +1,44 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="welcome_title">Entrada de voz y subtítulos</string>
-    <string name="welcome_subtitle">Totalmente sin conexión, privado y rápido.</string>
 
-    <string name="section_ime">Alternativa: teclado de voz</string>
-    <string name="desc_ime">¿Prefieres un teclado dedicado? Activa el teclado Offline Speech to Text y cambia a él desde el selector de teclados cuando quieras la entrada de voz como teclado propio.</string>
+    <string name="section_ime">Teclado de voz</string>
     <string name="btn_ime_settings">Abrir ajustes del teclado</string>
 
     <string name="section_subs">Subtítulos en directo</string>
-    <string name="desc_subs">Muestra subtítulos para cualquier audio que se reproduzca en tu dispositivo. Tras iniciar, elige \'Compartir toda la pantalla\' para mejores resultados.</string>
-    <string name="btn_subs_start">Iniciar subtítulos en directo</string>
     <string name="btn_subs_advanced">Opciones del aviso de captura de pantalla</string>
     <string name="subs_advanced_title">Omitir el cuadro de captura de pantalla</string>
     <string name="subs_advanced_body">Android suele mostrar un cuadro «¿Iniciar grabación o transmisión?» cada vez que inician los subtítulos. Los usuarios avanzados pueden aprobarlo una vez mediante adb; luego los subtítulos inician al instante:\n\n1. Activa las opciones de desarrollador y la depuración USB, y conecta tu dispositivo a un ordenador con adb.\n\n2. Ejecuta:\n\n%1$s\n\nEso es todo: el ajuste sobrevive a los reinicios, y la depuración USB puede desactivarse después. La app en sí no cambia: Android solo concede el cuadro automáticamente.\n\nPara deshacerlo:\n\n%2$s\n\nNota: esto depende de un comportamiento no documentado de Android (el app-op PROJECT_MEDIA). En algunos dispositivos (p. ej. ciertas versiones de Xiaomi/Samsung) puede que no funcione o que el sistema lo restablezca; el cuadro normal es siempre la alternativa.</string>
     <string name="subs_advanced_copy">Copiar comando</string>
     <string name="subs_advanced_copied">Comando copiado</string>
 
-    <string name="status_label">Estado:</string>
     <string name="status_checking">Comprobando datos…</string>
-    <string name="status_ready">Listo</string>
-    <string name="status_error">Error</string>
 
-    <string name="section_settings">Ajustes</string>
     <string name="setting_auto_record">Iniciar grabación automáticamente</string>
-    <string name="setting_auto_record_desc">Comenzar a grabar automáticamente cuando se abre el teclado</string>
 
     <string name="setting_select_transcription">Seleccionar transcripción</string>
-    <string name="setting_select_transcription_desc">Resaltar el texto transcrito para poder borrarlo con un solo retroceso</string>
 
     <string name="setting_pause_audio">Pausar audio</string>
-    <string name="setting_pause_audio_desc">Pausar el audio mientras se graba</string>
 
     <string name="setting_record_background">Grabar en segundo plano</string>
-    <string name="setting_record_background_desc">Seguir grabando cuando el teclado de voz está oculto; el texto se inserta al volver</string>
 
     <string name="setting_auto_stop">Parada automática tras silencio</string>
-    <string name="setting_auto_stop_desc">Detener y transcribir tras una pausa en el teclado de voz o la ventana emergente</string>
+    <string name="setting_exact_words">Conservar muletillas</string>
+    <string name="setting_exact_words_desc">«Eh», repeticiones y frases a medias se quedan en el texto si el modelo las escribe.</string>
 
     <string name="setting_subtitle_lines">Longitud de subtítulos</string>
-    <string name="setting_subtitle_lines_desc">Cuántas líneas muestran los subtítulos en directo; el texto antiguo se desplaza</string>
     <string name="subtitle_lines_2">2 líneas</string>
     <string name="subtitle_lines_4">4 líneas</string>
     <string name="subtitle_lines_all">Todas</string>
 
     <string name="models_title">Modelos de voz</string>
-    <string name="models_section">Modelo de voz</string>
     <string name="models_active_section">Modelos instalados</string>
-    <string name="models_manual_section">Opciones manuales</string>
 
 
-    <string name="model_desc_sensevoice">Inglés, chino, cantonés, japonés, coreano; rápido</string>
-    <string name="model_desc_whisper_small">99 idiomas, compacto; traduce al inglés</string>
-    <string name="model_desc_nemotron">40 idiomas incl. chino, japonés, coreano, árabe, hindi; con puntuación</string>
 
-    <string name="model_desc_whisper_turbo">99 idiomas, el más preciso de esta lista; no traduce</string>
     <string name="model_desc_browse">Explorar todos los modelos de transcribe.cpp</string>
 
     <string name="models_loading">Cargando modelo…</string>
     <string name="models_import">Importar archivo de modelo (.gguf)</string>
-    <string name="models_importing">Importando %1$s…</string>
     <string name="models_import_done">%1$s importado</string>
     <string name="models_import_failed">Error de importación: no se pudo copiar el archivo.</string>
     <string name="models_import_no_space">No hay suficiente almacenamiento libre para importar este modelo.</string>
@@ -70,18 +50,31 @@
     <string name="models_delete">Eliminar modelo</string>
     <string name="models_delete_confirm">¿Eliminar %1$s del almacenamiento de la app?</string>
     <string name="models_language_section">Idioma</string>
-    <string name="models_language_desc">Usa «Automático» salvo si el idioma o alfabeto es incorrecto; las opciones no compatibles se ignoran.</string>
     <string name="models_language_auto">Automático</string>
     <string name="models_language_saved">Idioma guardado</string>
+    <string name="spoken_languages_title">Idiomas que hablo</string>
+    <string name="spoken_languages_button">Idiomas que hablo</string>
+    <string name="spoken_languages_button_set">Idiomas que hablo · %1$s</string>
+    <string name="spoken_languages_desc">Elige de 2 a 8 idiomas. En los modelos compatibles, el detector elige entre los idiomas de tu lista. Granite Speech 5 y 4.1 comprueban si admiten todos los idiomas elegidos, pero también pueden reconocer otros.</string>
+    <string name="spoken_languages_unavailable">%1$s ignora esta lista. Canary 1B v2 puede usarla si admite todos tus idiomas.</string>
+    <string name="spoken_languages_use_canary">Usar Canary 1B v2</string>
+    <string name="spoken_languages_get_canary">Obtener Canary 1B v2</string>
+    <string name="spoken_languages_clear_list">Borrar lista de idiomas</string>
+    <string name="spoken_languages_clear">Borrar</string>
+    <string name="spoken_languages_save_failed">No se pudieron guardar los idiomas.</string>
+    <string name="spoken_languages_detector_title">Detector de idioma</string>
+    <string name="spoken_languages_detector_body">Para guardar una lista de idiomas se necesita una descarga única (%1$s, Apache-2.0). Whisper multilingüe y Canary usan el detector para elegir un idioma de la lista. Granite no lo usa. Elige «Ahora no» para mantener el ajuste actual.</string>
+    <string name="spoken_languages_download">Descargar</string>
+    <string name="spoken_languages_later">Ahora no</string>
+    <string name="spoken_languages_retry">Reintentar</string>
+    <string name="spoken_languages_downloading">Descargando el detector de idioma…</string>
+    <string name="spoken_languages_download_failed">Error de descarga. %1$s</string>
+    <string name="model_download_unpack_failed">Los archivos descargados no superaron la verificación.</string>
     <string name="models_translate">Traducir al inglés</string>
-    <string name="models_translate_desc">Para modelos compatibles (p. ej. Whisper): el habla en cualquier idioma se convierte en texto en inglés, también en los subtítulos en directo. Los demás modelos lo ignoran.</string>
-    <string name="btn_models">Gestionar modelos de voz</string>
     <string name="models_threads_section">Hilos de CPU</string>
     <string name="models_threads_desc">Se recomienda «Automático». Prueba otro valor solo si la transcripción es lenta.</string>
     <string name="models_threads_auto">Automático</string>
 
-    <string name="section_benchmark">Prueba de rendimiento</string>
-    <string name="desc_benchmark">Mide la velocidad de transcripción del modelo activo en este dispositivo usando una grabación de prueba en inglés integrada (11 s).</string>
     <string name="btn_benchmark">Iniciar prueba</string>
     <string name="bench_running">Ejecutando prueba…</string>
     <string name="bench_result">%1$s s de audio en %2$s s: %3$s× tiempo real</string>
@@ -92,9 +85,8 @@
     <string name="theme_light">Claro</string>
     <string name="theme_dark">Oscuro</string>
 
-    <string name="section_voice">Entrada de voz</string>
-    <string name="voice_status_ready">Listo. En cualquier app, toca el micrófono de un teclado compatible y tu voz se escribe en el campo de texto.</string>
-    <string name="voice_status_almost">Casi listo. Cuando toques el micrófono de tu teclado, elige «Offline Speech to Text» y luego «Siempre». Toca «Probar entrada de voz» abajo para configurarlo ahora.</string>
+    <string name="voice_status_ready">Entrada de voz lista</string>
+    <string name="voice_status_almost">Elige OSTT al abrir la entrada de voz</string>
     <string name="btn_voice_try">Probar entrada de voz</string>
     <string name="btn_voice_grant">Conceder acceso al micrófono</string>
     <string name="btn_voice_help">Ayuda de configuración</string>
@@ -130,7 +122,7 @@
 <string name="file_save_failed">No se pudo guardar la transcripción</string>
 <string name="file_not_audio">Este archivo no parece ser de audio</string>
     <string name="setting_bluetooth_mic">Usar el micrófono Bluetooth si está conectado</string>
-    <string name="setting_bluetooth_mic_desc">Graba con unos auriculares Bluetooth o un audífono LE Audio conectados en el teclado de voz, la ventana emergente, la grabación larga y la entrada de voz de otras apps. Mientras su micrófono está activo, los auriculares pasan al modo de llamada, así que la música y demás sonidos se oyen con menor calidad hasta que termina la grabación. Si no hay ninguno conectado, se usa el micrófono del teléfono.</string>
+    <string name="setting_bluetooth_mic_desc">Usa el micrófono del teléfono si no hay auriculares conectados. La calidad del audio Bluetooth puede bajar al grabar.</string>
     <string name="mic_toggle_bluetooth">Micro Bluetooth</string>
     <string name="mic_toggle_phone">Micro del teléfono</string>
     <string name="mic_toggle_desc_bluetooth">Grabando con el micrófono Bluetooth. Toca para cambiar al micrófono del teléfono.</string>
@@ -147,4 +139,10 @@
     <string name="ime_dictation_title">Dictado en curso</string>
     <string name="ime_dictation_text">Sigue grabando con la pantalla apagada. Detén para insertar el texto.</string>
     <string name="ime_dictation_stop">Detener</string>
+    <string name="setting_recognize_panel_position">Posición del panel de voz</string>
+    <string-array name="recognize_panel_positions">
+        <item>Abajo</item>
+        <item>Lado derecho</item>
+        <item>Lado izquierdo</item>
+    </string-array>
 </resources>

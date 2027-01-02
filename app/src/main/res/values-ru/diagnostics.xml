@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="diagnostics_detail">Журналы и отчёты</string>
+    <string name="setting_diagnostic_logging">Вести журнал активности</string>
+    <string name="diagnostics_activity_hint">Ошибки и время обработки без текста и аудио.</string>
+    <string name="setting_diagnostic_logging_desc">По умолчанию журнал отключён. В него попадают ошибки, сведения о модели и время обработки. В журнале никогда нет аудио, распознанного текста или вашего словаря. OSTT хранит последние записи объёмом до 64 KiB, а с данными о производительности — до 1 MiB.\n\nСохранение текста включается отдельно. Ничего не отправляется автоматически.</string>
+    <string name="troubleshooting_title">Данные о производительности</string>
+    <string name="troubleshooting_warning_title">Добавить данные о производительности?</string>
+    <string name="troubleshooting_warning">Во время диктовки в журнал попадут процессорное время, заряд батареи, источник питания и тепловое состояние устройства. Это может замедлить работу и ускорить разряд батареи. В журнале видно, когда вы диктуете, но нет ни аудио, ни текста.</string>
+    <string name="troubleshooting_enable">На 1 час</string>
+    <string name="troubleshooting_enable_day">На 24 часа</string>
+    <string name="troubleshooting_enable_forever">Пока я не отключу</string>
+    <string name="troubleshooting_active">Идёт сбор данных о производительности</string>
+    <string name="setting_transcript_text">Распознанный текст</string>
+    <string name="transcript_diagnostics_status_inactive">Сохранять текст из других приложений в течение часа.</string>
+    <string name="transcript_diagnostics_status_active">Идёт сохранение текста из других приложений. Сеанс длится до 1 часа.</string>
+    <string name="transcript_diagnostics_retained">Сохранение остановлено. Сохранённый текст можно экспортировать.</string>
+    <string name="transcript_diagnostics_active_banner">Идёт сохранение текста. Нажмите для настройки.</string>
+    <string name="transcript_diagnostics_enable_title">Сохранять личные высказывания?</string>
+    <string name="transcript_diagnostics_enable_message">OSTT сохраняет исходный и исправленный текст из аудио, которое отправляют другие приложения. Сеанс длится до 1 часа. Используйте тестовые фразы без личных данных.\n\nПри запуске предыдущий текст будет заменён. Сохранение прекратится, если вы его остановите или перезагрузите телефон. Текст останется на устройстве, пока вы его не удалите или не запустите сохранение снова. Аудио не сохраняется.</string>
+    <string name="transcript_diagnostics_enable_confirm">Начать сохранение</string>
+    <string name="transcript_diagnostics_enabled">Сохранение текста начато</string>
+    <string name="transcript_diagnostics_stopped">Сохранение текста остановлено</string>
+    <string name="transcript_diagnostics_error">Не удалось изменить настройки сохранения текста</string>
+    <string name="diagnostic_log_save">Экспортировать отчёт</string>
+    <string name="diagnostic_log_export_desc">Один файл с настройками приложения и доступными журналами. Аудио в отчёт не попадает.</string>
+    <string name="diagnostic_include_text">Включить распознанный текст</string>
+    <string name="diagnostic_text_missing">Нет сохранённого текста. Сначала включите сохранение текста и воспроизведите проблему.</string>
+    <string name="diagnostic_text_warning">В отчёт войдут личные высказывания, исправления и имя файла модели. Выберите надёжное место для сохранения. Копия может синхронизироваться и останется там, даже если вы очистите журналы в OSTT.</string>
+    <string name="diagnostic_save_as">Выбрать место</string>
+    <string name="diagnostic_log_saved">Отчёт сохранён</string>
+    <string name="diagnostic_log_export_error">Не удалось сохранить отчёт. Повторите экспорт.</string>
+    <string name="diagnostic_log_clear">Очистить журналы</string>
+    <string name="diagnostic_log_clear_title">Очистить все журналы?</string>
+    <string name="diagnostic_log_clear_desc">OSTT удалит журналы активности и сохранённый текст из приложения и остановит сохранение текста. Настройки ведения журнала и экспортированные файлы останутся без изменений.</string>
+    <string name="diagnostic_log_cleared">Журналы и сохранённый текст удалены</string>
+    <string name="diagnostic_log_error">Не удалось обновить журналы</string>
+    <string name="settings_keyboard_typing">Вставка текста</string>
+    <string name="settings_keyboard_recording">Запись</string>
+    <string name="settings_recording_audio">Аудио</string>
+    <string name="settings_recording_pause">Тишина</string>
+    <string name="settings_recording_text">Текст</string>
+    <string name="settings_advanced_test">Тестирование</string>
+    <string name="settings_theme">Тема</string>
+    <string name="settings_more">О приложении</string>
+</resources>

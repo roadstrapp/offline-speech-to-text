@@ -36,8 +36,11 @@ public final class BehaviorTest {
         modelGuidanceUsesConservativeSizeAndDeviceTiers();
         downloadPolicyIsStrictAboutResumeAndIntegrity();
         configurationChangesKeepDownloadOwnershipAlive();
+        callbacksFromAnOldDownloadCannotReplaceTheRetry();
+        processInterruptedDownloadsRequireExplicitRetry();
         downloadTrustBoundaryRejectsUntrustedHostsAndDiscardsCancelledStaging();
         importedModelNamesStayInsidePrivateModelStorage();
+        importingTheLongestNameTwiceKeepsAndSelectsBoth();
         verifiedInstallerRechecksStagedBytesAndDestinationPath();
         verifiedModelLabelsRequirePersistedProvenance();
         setupStatesAreExplicit();
@@ -48,6 +51,58 @@ public final class BehaviorTest {
         deletePreviewExtendsAnExistingSelectionByCluster();
         settingsMigrationPreservesUnknownAndFutureState();
         diagnosticLoggingIsFailClosedAndBounded();
+    }
+
+    private static void checkTranscribeCpp060Models() {
+        ModelDescriptor nano = ModelCatalog.findByFileName(ModelCatalog.COHERE_2_NANO_FILE);
+        assertEquals(true, nano != null && nano.isVerifiedDownload() && nano.byteSize == 527797280L
+                        && nano.languages.size() == 14
+                        && nano.fileName.equals("cohere-transcribe-2.0-nano-Q8_0.gguf")
+                        && nano.downloadUrl.endsWith("/" + nano.fileName + "?download=true")
+                        && nano.sha256.equals("2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89")
+                        && nano.downloadUrl.contains("/e964315c3683c5c767418452ccce0819f455ac11/")
+                        && "Apache-2.0".equals(nano.licenseId)
+                        && nano.supportsLanguage("") && nano.supportsLanguage("ja")
+                        && nano.supportsLanguage("ar") && !nano.supportsLanguage("ru")
+                        && nano.languageChoice == ModelDescriptor.Capability.SUPPORTED
+                        && nano.translation == ModelDescriptor.Capability.UNSUPPORTED,
+                "Cohere Transcribe 2 Nano is pinned with its 14 languages and license");
+        ModelDescriptor gigaam = ModelCatalog.findByFileName(ModelCatalog.GIGAAM_V4_FILE);
+        assertEquals(true, gigaam.byteSize == 255076352L && "MIT".equals(gigaam.licenseId)
+                        && gigaam.supportsLanguage("ru") && gigaam.supportsLanguage("en")
+                        && !gigaam.supportsLanguage("de")
+                        && gigaam.languageChoice == ModelDescriptor.Capability.UNKNOWN,
+                "GigaAM v4 lists Russian and English and does not claim a language switch");
+        ModelDescriptor multilingual = ModelCatalog.findByFileName(ModelCatalog.GIGAAM_MULTILINGUAL_FILE);
+        assertEquals(true, multilingual.byteSize == 827548800L && multilingual.languages.size() == 21
+                        && multilingual.supportsLanguage("kk") && multilingual.supportsLanguage("")
+                        && "MIT".equals(multilingual.licenseId),
+                "GigaAM Multilingual v2 lists its 21 languages");
+        ModelDescriptor unified = ModelCatalog.findByFileName(ModelCatalog.NEMOTRON_UNIFIED_FILE);
+        assertEquals(true, unified.byteSize == 485229440L && unified.languages.size() == 25
+                        && unified.supportsLanguage("uk") && unified.supportsLanguage("")
+                        && "OpenMDW-1.1".equals(unified.licenseId)
+                        && unified.licenseUrl.startsWith("https://github.com/OpenMDW/"),
+                "Nemotron unified is pinned with the Parakeet v3 languages and its OpenMDW license");
+        ModelDescriptor rumble = ModelCatalog.findByFileName(ModelCatalog.RUMBLE_2_FLASH_FILE);
+        assertEquals(true, rumble.byteSize == 557328064L && rumble.languages.size() == 30
+                        && rumble.supportsLanguage("ja") && rumble.supportsLanguage("zh")
+                        && rumble.supportsLanguage("ar") && !rumble.supportsLanguage("uk")
+                        && rumble.supportsLanguage("")
+                        && rumble.languageDetection == ModelDescriptor.Capability.SUPPORTED
+                        && rumble.languageChoice == ModelDescriptor.Capability.SUPPORTED
+                        && rumble.translation == ModelDescriptor.Capability.UNSUPPORTED
+                        && "Apache-2.0".equals(rumble.licenseId),
+                "Rumble 2 Flash is pinned with its 30 runtime languages and Apache-2.0 license");
+        ModelDescriptor full = ModelCatalog.findByFileName("cohere-transcribe-2.0-Q4_K_M.gguf");
+        assertEquals(true, full.byteSize == 1404711296L && full.languages.equals(nano.languages),
+                "the full Cohere Transcribe 2 shares the Nano language list");
+        assertEquals(true, ModelCatalog.curatedDownloads().containsAll(
+                        java.util.Arrays.asList(nano, gigaam, multilingual, unified, rumble))
+                        && !ModelCatalog.curatedDownloads().contains(full)
+                        && ModelCatalog.curatedDownloads().stream()
+                                .filter(m -> "Cohere".equals(m.architecture)).count() == 1,
+                "the picker offers the phone-sized new models, not the full Cohere Transcribe 2");
     }
 
     private static void themeDefaultsToDarkButPreservesExplicitChoices() {
@@ -136,7 +191,15 @@ public final class BehaviorTest {
         assertEquals(true, model.abis.contains("arm64-v8a")
                         && !model.requiresDotProduct && !model.requiresFp16,
                 "the baseline backend keeps every arm64 model installable");
-        assertEquals(14, ModelCatalog.curatedDownloads().size(), "picker only offers qualified choices");
+        assertEquals(37, ModelCatalog.curatedDownloads().size(), "picker only offers qualified choices");
+        ModelDescriptor v2 = ModelCatalog.findByFileName("parakeet-tdt-0.6b-v2-Q4_K_M.gguf");
+        assertEquals(true, ModelCatalog.curatedDownloads().contains(v2)
+                        && v2.isVerifiedDownload() && v2.byteSize == 475491840L
+                        && v2.sha256.equals("4853f9653f641d376e6f7de65d73c7a34a73677704a606727bf51acc83f999f3")
+                        && v2.downloadUrl.contains("/58239cf6d0ecb0af921e7936c1e5e0a8dba91dbb/")
+                        && v2.supportsLanguage("en-GB") && !v2.supportsLanguage("de")
+                        && !v2.supportsLanguage("") && v2.streaming == ModelDescriptor.Capability.UNSUPPORTED,
+                "English-only TDT v2 has a pinned picker download and no automatic detection");
         Set<String> curated = new HashSet<>();
         for (ModelDescriptor choice : ModelCatalog.curatedDownloads()) curated.add(choice.fileName);
         assertEquals(true, curated.contains("parakeet-tdt-0.6b-v3-Q8_0.gguf"), "owner reference has a verified download");
@@ -145,6 +208,16 @@ public final class BehaviorTest {
         assertEquals(true, curated.contains(ultra.fileName) && ultra.supportsLanguage("")
                         && ultra.supportsLanguage("en") && ultra.supportsLanguage("de"),
                 "Ultra remains usable in Auto and covers both tested languages");
+        ModelDescriptor granite2b = ModelCatalog.findByFileName(ModelCatalog.GRANITE_4_1_2B_FILE);
+        assertEquals(true, curated.contains(granite2b.fileName)
+                        && granite2b.supportsLanguage("")
+                        && granite2b.supportsLanguage("en") && granite2b.supportsLanguage("de-DE")
+                        && granite2b.supportsLanguage("ja") && !granite2b.supportsLanguage("nl")
+                        && "Apache-2.0".equals(granite2b.licenseId)
+                        && granite2b.translation == ModelDescriptor.Capability.SUPPORTED
+                        && granite2b.languageDetection == ModelDescriptor.Capability.SUPPORTED
+                        && granite2b.languageChoice == ModelDescriptor.Capability.UNKNOWN,
+                "Granite 4.1 2B is offered with accurate languages, license and capabilities");
         ModelDescriptor granite = ModelCatalog.findByFileName(ModelCatalog.GRANITE_5_FILE);
         assertEquals(true, curated.contains(granite.fileName) && granite.supportsLanguage("")
                         && granite.supportsLanguage("de-DE") && granite.supportsLanguage("ja")
@@ -173,8 +246,9 @@ public final class BehaviorTest {
                 }
             }
         }
-        assertEquals(56, ModelCatalog.verifiedDownloads().size(),
-                "every model variant supported by the pinned runtime is downloadable");
+        assertEquals(79, ModelCatalog.verifiedDownloads().size(),
+                "every model variant supported by the pinned runtime is downloadable, with 16 language packs");
+        checkTranscribeCpp060Models();
         assertEquals(true, ModelCatalog.verifiedDownloads().stream().allMatch(
                         ModelDescriptor::isVerifiedDownload),
                 "every catalog download has an exact size, digest, and HTTPS source");
@@ -216,7 +290,7 @@ public final class BehaviorTest {
                 "primeLine downloads use the reviewed immutable model revision");
         assertEquals(true, primeLine.supportsLanguage("de-DE"),
                 "primeLine advertises its retained Parakeet v3 language coverage");
-        assertEquals("transcribe.cpp 0.5.2", primeLine.backend,
+        assertEquals("transcribe.cpp 0.6.0", primeLine.backend,
                 "new catalog entries name the active runtime version");
         assertEquals(true, ModelCatalog.localePreferredBalanced("fr-FR") == null,
                 "a language-tuned model does not override the general default elsewhere");
@@ -259,8 +333,70 @@ public final class BehaviorTest {
 
         ModelRecommendation.Result german = ModelRecommendation.recommend(
                 capable, new ModelRecommendation.Request("de-DE", false));
-        assertEquals("parakeet-primeline-Q4_K_M.gguf", german.model.fileName,
-                "balanced German guidance chooses the tuned primeLine model");
+        assertEquals(ModelCatalog.GRANITE_5_FILE, german.model.fileName,
+                "balanced German guidance prefers Granite while keeping primeLine available");
+        assertEquals(ModelCatalog.GRANITE_5_FILE, accepted.model.fileName,
+                "regional tags match a supported Granite language");
+        assertEquals(DefaultModelContract.FILE_NAME, ModelCatalog.verifiedDefault().fileName,
+                "recommendations leave the bundled and previously selected file identity intact");
+
+        ModelRecommendation.Goal balanced = ModelRecommendation.Goal.BALANCED;
+        ModelRecommendation.Request multilingualGranite = ModelRecommendation.Request.forLanguages(
+                "ru", List.of("de-DE", "ja-JP", "it"), false, balanced);
+        assertEquals(ModelCatalog.GRANITE_5_FILE,
+                ModelRecommendation.recommend(capable, multilingualGranite).model.fileName,
+                "the saved list supersedes a stale single hint and all three languages fit");
+        ModelRecommendation.Request mixed = ModelRecommendation.Request.forLanguages(
+                "en", List.of("en", "sk"), false, balanced);
+        assertEquals("whisper-small-Q4_K_M.gguf",
+                ModelRecommendation.recommend(capable, mixed).model.fileName,
+                "the fallback must honor the list even when Parakeet recognizes both languages");
+        assertEquals(DefaultModelContract.FILE_NAME, ModelRecommendation.recommend(capable,
+                new ModelRecommendation.Request("sk", false)).model.fileName,
+                "a single language outside Granite can still use Parakeet");
+        for (String[] preferred : new String[][] {
+                {"fa-IR", "fa.tzf.gz"}, {"he-IL", "he.tzf.gz"}, {"iw", "he.tzf.gz"}, {"hi-IN", "hi-mr-ur.tzf.gz"},
+                {"sr", "bg-sr-hr-bs-sl-mk.tzf.gz"}, {"sl-SI", "bg-sr-hr-bs-sl-mk.tzf.gz"},
+                {"el-GR", "el.tzf.gz"}, {"lt-LT", "lt-lv.tzf.gz"}, {"lv-LV", "lt-lv.tzf.gz"}}) {
+            assertEquals(preferred[1], ModelRecommendation.recommend(capable,
+                    new ModelRecommendation.Request(preferred[0], false)).model.fileName,
+                    "a clearly better language pack is suggested for " + preferred[0]);
+        }
+        assertEquals("whisper-small-Q4_K_M.gguf", ModelRecommendation.recommend(capable,
+                new ModelRecommendation.Request("fa", true)).model.fileName,
+                "a language pack cannot translate");
+        ModelRecommendation.Request unavailable = ModelRecommendation.Request.forLanguages(
+                "", List.of("en", "fr", "zz"), false, balanced);
+        assertEquals(true, ModelRecommendation.recommend(capable, unavailable).reasons
+                        .contains(ModelRecommendation.Reason.LANGUAGE_UNSUPPORTED),
+                "a missing final language must not silently turn the list into Auto");
+        ModelRecommendation.Request compactList = ModelRecommendation.Request.forLanguages(
+                "en", List.of("en", "ru"), false, ModelRecommendation.Goal.COMPACT);
+        assertEquals("whisper-tiny-Q4_K_M.gguf",
+                ModelRecommendation.recommend(capable, compactList).model.fileName,
+                "a stale English hint cannot select an English-only or four-language model");
+        ModelRecommendation.Request translatedList = ModelRecommendation.Request.forLanguages(
+                "en", List.of("it", "fr"), true, balanced);
+        assertEquals("whisper-small-Q4_K_M.gguf",
+                ModelRecommendation.recommend(capable, translatedList).model.fileName,
+                "translation takes precedence over a language match with Granite 5");
+
+        ModelDescriptor granite = ModelCatalog.findByFileName(ModelCatalog.GRANITE_5_FILE);
+        ModelRecommendation.DeviceProfile tightStorage = new ModelRecommendation.DeviceProfile(
+                true, false, false, 4L << 30, granite.minimumFreeBytes - 1, null);
+        assertEquals(DefaultModelContract.FILE_NAME, ModelRecommendation.recommend(tightStorage,
+                new ModelRecommendation.Request("en", false)).model.fileName,
+                "Parakeet still fits just below the Granite storage threshold");
+        ModelRecommendation.DeviceProfile tightMemory = new ModelRecommendation.DeviceProfile(
+                true, false, false, granite.minimumRamBytes - 1, 4L << 30, null);
+        assertEquals("whisper-small-Q4_K_M.gguf",
+                ModelRecommendation.recommend(tightMemory, multilingualGranite).model.fileName,
+                "low memory rules out Granite even for fully supported language lists");
+        ModelRecommendation.DeviceProfile unsupported = new ModelRecommendation.DeviceProfile(
+                false, false, false, 4L << 30, 4L << 30, null);
+        assertEquals(true, ModelRecommendation.recommend(unsupported, multilingualGranite).reasons
+                        .contains(ModelRecommendation.Reason.ABI_UNSUPPORTED),
+                "a different ABI cannot receive an arm64 download recommendation");
 
         ModelRecommendation.Result language = ModelRecommendation.recommend(
                 capable, new ModelRecommendation.Request("zh-CN", false));
@@ -310,6 +446,29 @@ public final class BehaviorTest {
                         "zh-CN", false, ModelRecommendation.Goal.MULTILINGUAL));
         assertEquals("whisper-small-Q4_K_M.gguf", multilingual.model.fileName,
                 "broad-language choice falls back to a phone-sized multilingual model");
+        ModelRecommendation.Goal broad = ModelRecommendation.Goal.MULTILINGUAL;
+        List<String> covered = List.of("de-DE", "ja-JP", "en");
+        ModelRecommendation.Request requested = ModelRecommendation.Request.forLanguages(
+                "ru", covered, false, broad);
+        assertEquals(ModelCatalog.COHERE_2_NANO_FILE,
+                ModelRecommendation.recommend(capable, requested).model.fileName,
+                "explicit multilingual choice suggests Nano for a supported saved list");
+        assertEquals(ModelCatalog.GRANITE_5_FILE, ModelRecommendation.recommend(capable,
+                ModelRecommendation.Request.forLanguages("", covered, false, balanced)).model.fileName,
+                "the same saved list keeps Granite for normal setup");
+        for (ModelRecommendation.Request other : List.of(
+                ModelRecommendation.Request.forLanguages("", List.of("en", "ru"), false, broad),
+                ModelRecommendation.Request.forLanguages("", covered, true, broad),
+                new ModelRecommendation.Request("", false, broad))) {
+            assertEquals("whisper-small-Q4_K_M.gguf",
+                    ModelRecommendation.recommend(capable, other).model.fileName,
+                    "keep broad coverage for unsupported lists, translation and unrestricted Auto");
+        }
+        ModelRecommendation.DeviceProfile lowSpace = new ModelRecommendation.DeviceProfile(
+                true, true, true, 4L << 30, 400L << 20, null);
+        assertEquals("whisper-small-Q4_K_M.gguf",
+                ModelRecommendation.recommend(lowSpace, requested).model.fileName,
+                "a smaller model is suggested when Nano does not fit");
         ModelRecommendation.Result cantonese = ModelRecommendation.recommend(
                 new ModelRecommendation.DeviceProfile(
                         true, true, true, 8L << 30, 4L << 30, null),
@@ -396,6 +555,26 @@ public final class BehaviorTest {
                 "cancel removes the stale resume validator");
     }
 
+    private static void processInterruptedDownloadsRequireExplicitRetry() {
+        ModelDownloadLifecycle lifecycle = new ModelDownloadLifecycle();
+        lifecycle.restoreInterrupted("model-a", "catalog");
+        assertEquals(ModelDownloadLifecycle.State.FAILED, lifecycle.snapshot().state,
+                "previous process transfer is retryable, not implicitly running");
+        assertEquals("model-a", lifecycle.snapshot().modelId, "restore exact interrupted model");
+        assertEquals("catalog", lifecycle.snapshot().origin, "restore original download card");
+        assertEquals(false, lifecycle.consumeFailureAnnouncement(),
+                "process recovery does not display an unsolicited failure dialog");
+        AtomicBoolean started = new AtomicBoolean();
+        assertEquals(true, lifecycle.start("model-a", "catalog", listener -> {
+            started.set(true);
+            return new ModelDownloadTask.Handle(new AtomicBoolean());
+        }), "explicit retry starts transfer");
+        assertEquals(true, started.get(), "retry uses the existing download starter");
+        lifecycle.restoreInterrupted("other", "recommended");
+        assertEquals("model-a", lifecycle.snapshot().modelId,
+                "restoring stale process state cannot override an active transfer");
+    }
+
     private static void configurationChangesKeepDownloadOwnershipAlive() {
         ModelDownloadLifecycle lifecycle = new ModelDownloadLifecycle();
         AtomicBoolean cancelled = new AtomicBoolean();
@@ -426,7 +605,8 @@ public final class BehaviorTest {
                 "recreated UI keeps the exact card that owns progress");
         assertEquals("catalog", restored.origin,
                 "recreated UI keeps the surface that started the download");
-        lifecycle.cancel();
+        taskListener.get().onProgress(6, 10);
+        lifecycle.cancel(restored);
         assertEquals(true, cancelled.get(),
                 "recreated UI can cancel the retained task handle");
 
@@ -479,6 +659,31 @@ public final class BehaviorTest {
         });
     }
 
+    private static void callbacksFromAnOldDownloadCannotReplaceTheRetry() {
+        ModelDownloadLifecycle lifecycle = new ModelDownloadLifecycle();
+        AtomicReference<ModelDownloadTask.Listener> first = new AtomicReference<>();
+        AtomicBoolean firstCancelled = new AtomicBoolean();
+        ModelDownloadTask.Handle firstHandle = new ModelDownloadTask.Handle(firstCancelled);
+        lifecycle.start("same-pack", "catalog", listener -> {
+            first.set(listener);
+            return firstHandle;
+        });
+        ModelDownloadLifecycle.Snapshot firstSnapshot = lifecycle.snapshot();
+        first.get().onFailure("Interrupted");
+        AtomicBoolean retryCancelled = new AtomicBoolean();
+        lifecycle.start("same-pack", "catalog", listener -> new ModelDownloadTask.Handle(retryCancelled));
+        ModelDownloadLifecycle.Snapshot retry = lifecycle.snapshot();
+        first.get().onStarted(firstHandle);
+        first.get().onProgress(100, 100);
+        first.get().onComplete("previous.tzf.gz");
+        first.get().onFailure("Obsolete error");
+        assertEquals(retry, lifecycle.snapshot(), "old callbacks cannot replace the retry's state");
+        assertEquals(false, lifecycle.cancel(firstSnapshot), "a stale Cancel button cannot cancel the retry");
+        lifecycle.cancel(retry);
+        assertEquals(true, retryCancelled.get(), "Cancel still reaches the retry");
+        assertEquals(false, firstCancelled.get(), "Cancel does not reach the obsolete worker");
+    }
+
     private static void modelGuidanceUsesConservativeSizeAndDeviceTiers() {
         ModelDescriptor compact = ModelCatalog.findByFileName("whisper-tiny-Q4_K_M.gguf");
         ModelDescriptor phone = ModelCatalog.verifiedDefault();
@@ -498,7 +703,7 @@ public final class BehaviorTest {
         assertEquals(ModelGuidance.DeviceFit.NOT_ENOUGH_RAM,
                 ModelGuidance.fit(huge, ordinaryPhone),
                 "large models are rejected before download when estimated RAM is insufficient");
-        assertEquals(ModelCatalog.verifiedDefault().fileName,
+        assertEquals(ModelCatalog.GRANITE_5_FILE,
                 ModelRecommendation.recommend(ordinaryPhone,
                         new ModelRecommendation.Request("auto", false)).model.fileName,
                 "legacy automatic language selects the same supported default as an empty hint");
@@ -509,6 +714,14 @@ public final class BehaviorTest {
         ModelRecommendation.DeviceProfile highMemoryPhone =
                 new ModelRecommendation.DeviceProfile(
                         true, true, true, 12L << 30, 16L << 30, null);
+        for (String file : new String[]{ModelCatalog.WHISPER_TURBO_FILE, ModelCatalog.GRANITE_4_1_2B_FILE}) {
+            ModelDescriptor heavy = ModelCatalog.findByFileName(file);
+            assertEquals(ModelGuidance.DeviceFit.DEMANDING, ModelGuidance.fit(heavy, highMemoryPhone),
+                    "plenty of RAM does not make an expensive encoder fast");
+            assertEquals(ModelGuidance.DeviceFit.NOT_ENOUGH_STORAGE, ModelGuidance.fit(heavy,
+                    new ModelRecommendation.DeviceProfile(true, true, true, 12L << 30, 0L, null)),
+                    "a storage warning takes precedence over speed advice");
+        }
         ModelDescriptor largeCanary = ModelGuidance.largestComfortableInFamily(
                 ModelCatalog.verifiedDownloads(), "Canary", highMemoryPhone);
         assertEquals("canary-qwen-2.5b-Q4_K_M.gguf", largeCanary.fileName,
@@ -524,6 +737,31 @@ public final class BehaviorTest {
                 "nested paths are rejected before creating a part file");
         assertEquals(false, ModelInstaller.isSafeModelName(" model.gguf"),
                 "ambiguous padded names are rejected");
+        String longest = "m".repeat(195) + ".gguf";
+        assertEquals(true, ModelInstaller.isSafeModelName(longest), "a 200-character import is accepted");
+        assertEquals(false, ModelInstaller.isSafeModelName("m" + longest), "a longer import is rejected");
+        assertEquals(true, ModelInstaller.isSafeSpeechModelName("m".repeat(195) + "-2.gguf"),
+                "a longer name from an earlier version stays usable");
+    }
+
+    private static void importingTheLongestNameTwiceKeepsAndSelectsBoth() throws Exception {
+        // 200 characters and 245 bytes, then 145 and 245: a receipt for the second copy would not fit on disk.
+        importTwice("\u00e9".repeat(45) + "m".repeat(150) + ".gguf");
+        importTwice("\u00e9".repeat(100) + "m".repeat(40) + ".gguf");
+    }
+
+    private static void importTwice(String name) throws Exception {
+        Path files = Files.createTempDirectory("offline-stt-long-import-test");
+        Files.createDirectory(files.resolve("model_provenance"));
+        for (int copy = 1; copy <= 2; copy++) {
+            Path staged = Files.write(files.resolve("staged"), new byte[] {(byte) copy});
+            String installed = ModelInstaller.installImported(files.toFile(), staged.toFile(), name);
+            assertEquals(true, ModelInstaller.isSafeModelName(installed), "the copy keeps an importable name");
+            assertEquals(copy, (int) Files.readAllBytes(files.resolve("models").resolve(installed))[0],
+                    "each import keeps its own file");
+            assertEquals(installed, SpeechModelInventory.selectedModel(files.toFile()).getName(),
+                    "the newest import is selected");
+        }
     }
 
     private static void verifiedInstallerRechecksStagedBytesAndDestinationPath()

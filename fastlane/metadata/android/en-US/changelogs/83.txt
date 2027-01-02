@@ -1,0 +1,1 @@
+Tap the microphone on Home to dictate. Setup recommends Granite Speech 5 on compatible phones. Your current model stays selected. Compare estimated speeds, languages and download sizes in Models. Dictionary separates preferred words from corrections. Granite loads faster on supported phones and joins spaced or dotted letters in abbreviations such as PR and VPN.

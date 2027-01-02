@@ -66,6 +66,24 @@ final class FileApiDeviceTest {
         test.finish(code, fixture.report);
     }
 
+    static String recognizeTinyAsrAutomatic(Instrumentation test, SpeechRecognizer recognizer,
+            byte[] pcm, int timeoutSeconds) throws Exception {
+        FileApiDeviceTest fixture = new FileApiDeviceTest(test);
+        fixture.recognizer = recognizer;
+        check(fixture.directory.isDirectory() || fixture.directory.mkdirs(), "fixture directory");
+        String name = "file-api-tinyasr-automatic.wav";
+        try {
+            File audio = fixture.writeWav(name, pcm, 1);
+            Outcome outcome = fixture.recognize(fixture.request(fixture.uri(audio), null, false), timeoutSeconds);
+            check(outcome.error == 0 && outcome.results == 1 && outcome.ready && outcome.endOfSpeech,
+                    "Automatic TinyASR file failed, error=" + outcome.error + ", results=" + outcome.results
+                            + ", ready=" + outcome.ready + ", end_of_speech=" + outcome.endOfSpeech);
+            return outcome.text;
+        } finally {
+            Files.deleteIfExists(new File(fixture.directory, name).toPath());
+        }
+    }
+
     /**
      * Measures the existing caller-audio path ({@code EXTRA_AUDIO_SOURCE}) with a long saved
      * recording: {@code minutes} of the public clip streamed through a pipe, unpaced or at
@@ -198,8 +216,10 @@ final class FileApiDeviceTest {
                 BuildConfig.HAS_BUNDLED_MODEL);
         report.putBoolean("model_installed", model);
         if (!model) {
-            expectError(request(uri(bench), null, false), 13, "no model");
-            report.putString("checks", "admission, no-model ERROR_LANGUAGE_UNAVAILABLE");
+            expectError(request(uri(bench), null, false),
+                    SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE, "file without model");
+            checkCallerAudioWithoutModel();
+            report.putString("checks", "admission, no-model errors, rejection did not detach caller audio");
             return;
         }
 
@@ -296,6 +316,18 @@ final class FileApiDeviceTest {
             output.write(block, 0, count);
         }
         return output.toByteArray();
+    }
+
+    private void checkCallerAudioWithoutModel() throws Exception {
+        ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createReliablePipe();
+        try (ParcelFileDescriptor read = pipe[0]; ParcelFileDescriptor write = pipe[1]) {
+            Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, read);
+            expectError(intent, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE, "caller audio without model");
+            // The pipe reports detach independently of copies the framework still holds.
+            // Read the service's status before closing the test's own read descriptor.
+            write.checkError();
+        }
     }
 
     private void close() {
