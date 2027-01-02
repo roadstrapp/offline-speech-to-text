@@ -26,6 +26,15 @@
             android:textAppearance="?attr/textAppearanceBodyMedium"
             android:paddingStart="4dp"/>
 
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/ime_review_correction"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:text="@string/ime_review_correction"
+            android:visibility="gone" />
+
         <!-- Which microphone carries the recording; tap to switch. Shown while
              recording when a Bluetooth microphone is usable. -->
         <com.google.android.material.button.MaterialButton
@@ -46,6 +55,20 @@
             app:iconPadding="6dp" />
 
     </LinearLayout>
+
+    <TextView
+        android:id="@+id/ime_recording_preview"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="start"
+        android:singleLine="true"
+        android:paddingStart="4dp"
+        android:paddingEnd="4dp"
+        android:paddingBottom="8dp"
+        android:saveEnabled="false"
+        android:textAppearance="?attr/textAppearanceBodyLarge"
+        android:textColor="?attr/colorOnSurface"
+        android:visibility="gone" />
 
     <!-- Record area: pulsing mic-level glow behind a keyboard-key-shaped record button -->
     <TextView

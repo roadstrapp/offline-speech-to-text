@@ -12,12 +12,12 @@ import java.io.File;
 final class PendingImeTranscriptStore {
     private PendingImeTranscriptStore() { }
 
-    static boolean saveIfEmpty(Context context, String text) {
+    static PendingTranscriptFiles.Snapshot saveIfEmpty(Context context, String text) {
         return PendingTranscriptFiles.saveIfEmpty(privateDirectory(context), text);
     }
 
-    static PendingTranscriptRecord.Entry read(Context context) {
-        return PendingTranscriptFiles.read(privateDirectory(context));
+    static PendingTranscriptRecovery readRecovery(Context context) {
+        return PendingTranscriptRecovery.read(privateDirectory(context));
     }
 
     /** Atomic renames make existence safe for non-blocking UI status checks. */
@@ -25,8 +25,14 @@ final class PendingImeTranscriptStore {
         return PendingTranscriptFiles.hasRecordFast(privateDirectory(context));
     }
 
-    static boolean clear(Context context) {
-        return PendingTranscriptFiles.clear(privateDirectory(context));
+    static PendingTranscriptFiles.ClearResult clearDelivered(
+            Context context, PendingTranscriptFiles.Snapshot staged) {
+        return PendingTranscriptFiles.clear(privateDirectory(context), staged);
+    }
+
+    static PendingTranscriptFiles.ClearResult clearRecovery(
+            Context context, PendingTranscriptRecovery displayed) {
+        return displayed.clear(privateDirectory(context));
     }
 
     private static File privateDirectory(Context context) {

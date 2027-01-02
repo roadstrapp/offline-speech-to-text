@@ -1,0 +1,3 @@
+Download Parakeet TDT v2 directly from Models for English dictation. The picker and comparison show that it supports English only.
+
+Granite now handles more ways a saved name can be split or misheard in commands and messages. Fixed cases where a correction repeated part of a name or a spelling suggestion undid a correction.

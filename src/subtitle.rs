@@ -103,6 +103,24 @@ struct LiveSubtitleState {
 }
 
 static LIVE_STATE: Lazy<Mutex<Option<LiveSubtitleState>>> = Lazy::new(|| Mutex::new(None));
+static LIVE_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// Distinguish an active session from another caller briefly holding LIVE_STATE.
+pub(crate) fn subtitles_active() -> bool {
+    LIVE_ACTIVE.load(Ordering::SeqCst)
+}
+
+/// Live subtitle decoding obtains the published engine for each window.
+/// A deferred download may advance the selection revision before the first
+/// window. Keep the existing engine published until the session ends.
+pub(crate) fn with_inactive_subtitles(action: impl FnOnce() -> bool) -> Option<bool> {
+    let state = LIVE_STATE.try_lock().ok()?;
+    if state.is_some() {
+        return None;
+    }
+    Some(action())
+}
+
 
 #[no_mangle]
 pub unsafe extern "system" fn Java_dev_notune_transcribe_LiveSubtitleService_initNative(
@@ -128,7 +146,7 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_LiveSubtitleService_ini
     let pending_finals = Arc::new(AtomicUsize::new(0));
     let rtf_milli = Arc::new(AtomicU32::new(0));
 
-    *LIVE_STATE.lock().unwrap() = Some(LiveSubtitleState {
+    let state = LiveSubtitleState {
         input_scratch: Vec::with_capacity(1024),
         segment: Vec::with_capacity(MAX_SEGMENT_SAMPLES),
         preroll: VecDeque::with_capacity(PREROLL_SAMPLES),
@@ -140,7 +158,12 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_LiveSubtitleService_ini
         total_pushed: total_pushed.clone(),
         pending_finals: pending_finals.clone(),
         rtf_milli: rtf_milli.clone(),
-    });
+    };
+    {
+        let mut live = LIVE_STATE.lock().unwrap();
+        *live = Some(state);
+        LIVE_ACTIVE.store(true, Ordering::SeqCst);
+    }
 
     std::thread::spawn(move || {
         let mut env = match vm.attach_current_thread() {
@@ -151,6 +174,7 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_LiveSubtitleService_ini
             }
         };
         let service_obj = service_ref.as_obj();
+        let mut transcribe = engine::subtitle_transcriber();
         // Whether the previously processed final was dropped for lag — used
         // to emit a single "…" gap marker per run of dropped finals.
         let mut gap_pending = false;
@@ -219,7 +243,7 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_LiveSubtitleService_ini
             } else if let Some(engine_arc) = engine::get_engine() {
                 let audio_secs = job.samples.len() as f64 / SAMPLE_RATE as f64;
                 let started = std::time::Instant::now();
-                let res = engine::transcribe_shared(&engine_arc, job.samples);
+                let res = transcribe(&engine_arc, job.samples, job.is_final);
                 let elapsed = started.elapsed().as_secs_f64();
                 log::info!(
                     "Subtitle {} job: {:.1}s audio in {:.2}s (lag {:.1}s)",
@@ -268,7 +292,15 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_LiveSubtitleService_cle
     _class: JClass,
 ) {
     // Dropping the state drops the sender; the worker exits once the queue drains.
-    *LIVE_STATE.lock().unwrap() = None;
+    let stopped = {
+        let mut live = LIVE_STATE.lock().unwrap();
+        let stopped = live.take().is_some();
+        LIVE_ACTIVE.store(false, Ordering::SeqCst);
+        stopped
+    };
+    if stopped {
+        crate::models::wake_deferred_download_reload();
+    }
 }
 
 #[no_mangle]

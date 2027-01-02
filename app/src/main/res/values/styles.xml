@@ -58,7 +58,7 @@
         <item name="cornerSize">4dp</item>
     </style>
     <style name="Widget.OSTT.Button" parent="Widget.Material3.Button">
-        <item name="cornerRadius">4dp</item>
+        <item name="cornerRadius">12dp</item>
         <item name="android:minHeight">48dp</item>
     </style>
 </resources>

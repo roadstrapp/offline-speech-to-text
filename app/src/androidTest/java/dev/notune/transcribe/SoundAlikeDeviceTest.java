@@ -47,7 +47,9 @@ final class SoundAlikeDeviceTest {
             "Yo creo que nuestro proyecto is going to work well for the team"},
         {"control_fish", "sound-alike-control-fish.wav", "The tail scale of the fish was bright"},
     };
-    private static final String[] SETTING_FILES = {"custom_terms", "model_language", "model_languages"};
+    private static final String EXACT_WORDS = "exact_words";
+    private static final String[] SETTING_FILES = {
+        "custom_terms", "model_language", "model_languages", EXACT_WORDS};
     private static final int TIMING_RUNS = 10;
     private static final int[] TIMING_TERMS = {0, 20, 128};
     private static final int TIMEOUT_SECONDS = 180;
@@ -72,6 +74,20 @@ final class SoundAlikeDeviceTest {
 
     static void runCorrections(Instrumentation test) { run(test, "corrections"); }
 
+    static void runFillerWords(Instrumentation test) { run(test, "fillers"); }
+
+    static void runLanguagePackAudio(Instrumentation test) { run(test, "pack"); }
+
+    static String transcribeSavedPack(Instrumentation test) throws Exception {
+        SoundAlikeDeviceTest fixture = new SoundAlikeDeviceTest(test);
+        try {
+            fixture.open();
+            return fixture.transcribe(fixture.slovakClip(), Collections.emptyList());
+        } finally {
+            fixture.close();
+        }
+    }
+
     private static void run(Instrumentation test, String mode) {
         SoundAlikeDeviceTest fixture = new SoundAlikeDeviceTest(test);
         int code = Activity.RESULT_OK;
@@ -81,6 +97,8 @@ final class SoundAlikeDeviceTest {
                 case "probe": fixture.probe(); break;
                 case "timing": fixture.timing(); break;
                 case "corrections": fixture.corrections(); break;
+                case "fillers": fixture.fillerWords(); break;
+                case "pack": fixture.languagePack(); break;
                 default: throw new AssertionError(mode);
             }
             fixture.report.putString("status", "PASS");
@@ -195,6 +213,133 @@ final class SoundAlikeDeviceTest {
             PersonalCorrections.setEnabled(filesDir, true);
             Files.deleteIfExists(rules.toPath());
         }
+    }
+
+    /** Needs an installed model with a clean transcript style, selected as the active model. */
+    private void fillerWords() throws Exception {
+        File rules = new File(filesDir, PersonalCorrections.FILE_NAME);
+        File exact = new File(filesDir, EXACT_WORDS);
+        if (!test.getTargetContext().getPackageName().equals("app.offlinespeechtotext.validation")
+                || rules.exists() || exact.exists()) {
+            throw new AssertionError("filler words require the isolated app with default settings");
+        }
+        setLanguage("auto");
+        File clip = copyTestAsset("sound-alike-fillers.wav");
+        File bench = copyMainAsset("bench.wav");
+        File morning = copyTestAsset(CLIPS[1][1]);
+        // About 67 s, so the app joins two of its own windows. "Um" is spoken four times.
+        File recording = join(clip, bench, copyTestAsset(CLIPS[0][1]), clip, morning, bench,
+                copyTestAsset(CLIPS[3][1]), clip, copyTestAsset(CLIPS[2][1]), bench, clip, morning);
+        String clean = "I think we should start the server today.";
+        try {
+            assertText(clean, transcribe(clip, Collections.emptyList()), "default");
+            PersonalCorrections.write(filesDir, "we should start => we will start\n");
+            assertText(clean.replace("should", "will"), transcribe(clip, Collections.emptyList()), "correction");
+            Files.deleteIfExists(rules.toPath());
+            String cleanLong = transcribe(recording, Collections.emptyList());
+            report.putString("clean_recording", oneLine(cleanLong));
+
+            Files.write(exact.toPath(), new byte[0]);
+            String kept = transcribe(clip, Collections.emptyList());
+            report.putString("exact_words", oneLine(kept));
+            if (count(kept, "um") != 1 || count(kept, "I") != 3 || count(kept, "we") != 2) {
+                throw new AssertionError("exact words lost speech: " + kept);
+            }
+            String exactLong = transcribe(recording, Collections.emptyList());
+            report.putString("exact_recording", oneLine(exactLong));
+            if (count(cleanLong, "um") != 0 || count(exactLong, "um") != 4) {
+                throw new AssertionError("long recording has the wrong number of fillers");
+            }
+            for (String text : new String[]{cleanLong, exactLong}) {
+                if (count(text, "should start the server today") != 4 || count(text, "fellow Americans") != 3
+                        || count(text, "protocol this morning") != 2 || count(text, "on the server today") != 1
+                        || count(text, "of the fish") != 1 || count(text, "well for the team") != 1) {
+                    throw new AssertionError("long recording lost or repeated speech");
+                }
+            }
+            Files.delete(exact.toPath());
+            assertText(clean, transcribe(clip, Collections.emptyList()), "switched back");
+            report.putString("filler_words", "true");
+        } finally {
+            PersonalCorrections.setEnabled(filesDir, true);
+            Files.deleteIfExists(rules.toPath());
+        }
+    }
+
+    /** Needs the Slovak language pack selected as the active model. */
+    private void languagePack() throws Exception {
+        setLanguage("sk");
+        File clip = slovakClip();
+        String once = transcribe(clip, Collections.emptyList());
+        report.putString("clip", oneLine(once));
+        String tail = transcribe(join(10, clip), Collections.emptyList());
+        report.putString("ten_silent_seconds", oneLine(tail));
+        String words = transcribe(clip, Arrays.asList("o sebe", "Zapstore", "Amber"));
+        report.putString("preferred_words", oneLine(words));
+        long start = SystemClock.elapsedRealtime();
+        String recording = transcribe(join(0, clip, clip, clip, clip, clip, clip), Collections.emptyList());
+        report.putString("recording_ms", String.valueOf(SystemClock.elapsedRealtime() - start));
+        report.putString("recording", oneLine(recording));
+        int length = once.split("\\s+").length;
+        if (length < 14 || Math.abs(tail.split("\\s+").length - length) > 1) throw new AssertionError("silence changed the text: " + tail);
+        // The pack alone writes "osebe"; only a preferred word that reaches it corrects that.
+        if (once.contains(" o sebe") || !words.contains(" o sebe")
+                || words.contains("Zapstore") || words.contains("Amber")) {
+            throw new AssertionError("preferred words: " + words);
+        }
+        int all = recording.split("\\s+").length;
+        if (count(recording, "Madagaskar") != 6 || Math.abs(all - 6 * length) > 6) {
+            throw new AssertionError("long recording lost or repeated speech: " + all + " words");
+        }
+    }
+
+    private static void assertText(String expected, String actual, String stage) {
+        if (!expected.equals(actual)) {
+            throw new AssertionError(stage + ": " + actual);
+        }
+    }
+
+    private static int count(String text, String word) {
+        Matcher match = Pattern.compile("\\b" + word + "\\b", Pattern.CASE_INSENSITIVE).matcher(text);
+        int found = 0;
+        while (match.find()) found++;
+        return found;
+    }
+
+    /** Joins 16 kHz mono PCM16 clips into one recording. */
+    private File join(File... clips) throws Exception { return join(0, clips); }
+
+    private File join(int silentSeconds, File... clips) throws Exception {
+        java.io.ByteArrayOutputStream samples = new java.io.ByteArrayOutputStream();
+        for (File clip : clips) {
+            byte[] bytes = Files.readAllBytes(clip.toPath());
+            int data = new String(bytes, 0, 200, StandardCharsets.ISO_8859_1).indexOf("data") + 8;
+            if (data < 44) throw new AssertionError("unexpected WAV header: " + clip.getName());
+            samples.write(bytes, data, bytes.length - data);
+        }
+        samples.write(new byte[silentSeconds * 32000]);
+        return recording("sound-alike-recording.wav", samples.toByteArray());
+    }
+
+    private File recording(String name, byte[] pcm16) throws Exception {
+        java.nio.ByteBuffer out = java.nio.ByteBuffer.allocate(44 + pcm16.length).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        out.put("RIFF".getBytes(StandardCharsets.US_ASCII)).putInt(36 + pcm16.length)
+                .put("WAVEfmt ".getBytes(StandardCharsets.US_ASCII)).putInt(16).putShort((short) 1).putShort((short) 1)
+                .putInt(16000).putInt(32000).putShort((short) 2).putShort((short) 16)
+                .put("data".getBytes(StandardCharsets.US_ASCII)).putInt(pcm16.length).put(pcm16);
+        File file = new File(directory, name);
+        Files.write(file.toPath(), out.array());
+        return file;
+    }
+
+    /** The Slovak clip is stored as 32-bit float; join() needs PCM16. */
+    private File slovakClip() throws Exception {
+        byte[] bytes = readAll(test.getContext().getAssets().open("fleurs-sk.wav"));
+        int data = new String(bytes, 0, 200, StandardCharsets.ISO_8859_1).indexOf("data") + 8;
+        java.nio.ByteBuffer in = java.nio.ByteBuffer.wrap(bytes, data, bytes.length - data).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        java.nio.ByteBuffer out = java.nio.ByteBuffer.allocate(in.remaining() / 2).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        while (in.remaining() >= 4) out.putShort((short) Math.round(Math.max(-1, Math.min(1, in.getFloat())) * 32767));
+        return recording("sound-alike-slovak.wav", out.array());
     }
 
     private void assertCorrectionOutputs(File[] clips, String[] expected, String stage) throws Exception {

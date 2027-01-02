@@ -4,6 +4,7 @@ import java.io.File;
 import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 
 /** Spoken-language storage and the auxiliary language detector's identity. */
 public final class SpokenLanguagesTest {
@@ -57,7 +58,13 @@ public final class SpokenLanguagesTest {
         assert detector.auxiliary && detector.isVerifiedDownload();
         assert !ModelCatalog.verifiedDefault().auxiliary;
         assert ModelCatalog.findByFileName(detector.fileName) == null;
-        assert !SpokenLanguages.detectorInstalled(dir);
+        assert !SpokenLanguages.detectorInstalled(dir, null);
+
+        ModelDescriptor tinyDetector = ModelCatalog.tinyLanguageId();
+        assert tinyDetector.auxiliary && tinyDetector.isVerifiedDownload();
+        assert ModelCatalog.findByFileName(tinyDetector.fileName) == null;
+        assert SpokenLanguages.detectorFor(ModelCatalog.findByFileName("pl-cs-sk.tzf.gz")) == tinyDetector;
+        assert SpokenLanguages.detectorFor(ModelCatalog.findByFileName("canary-1b-v2-Q4_K_M.gguf")) == detector;
 
         // Installing it lands in aux-models, leaves the active model alone and verifies size.
         File staged = new File(dir, "staged");
@@ -65,7 +72,34 @@ public final class SpokenLanguagesTest {
         File aux = new File(new File(dir, ModelInstaller.AUXILIARY_DIRECTORY), detector.fileName);
         aux.getParentFile().mkdirs();
         Files.move(staged.toPath(), aux.toPath());
-        assert !SpokenLanguages.detectorInstalled(dir) : "size-only file must not be trusted";
+        assert !SpokenLanguages.detectorInstalled(dir, null) : "size-only file must not be trusted";
+        assert SpokenLanguages.verifiedPackDetector(dir, Arrays.asList("en", "de")) == null;
+        VerifiedModelProvenance.markVerified(dir, aux, detector);
+        List<String> odiaBilingual = Arrays.asList("en", "OR-in");
+        assert SpokenLanguages.verifiedPackDetector(dir, Arrays.asList("en", "de")) == detector;
+        ModelDescriptor cached = SpokenLanguages.verifiedPackDetector(dir, odiaBilingual);
+        assert cached == null : "The general detector must not be used for Odia";
+        List<ModelDescriptor> catalog = ModelCatalog.curatedDownloads();
+        PackCoveragePlan odia = PackCoveragePlan.plan(odiaBilingual, null,
+                Collections.emptyList(), catalog, cached != null);
+        assert odia.downloads.get(0) == tinyDetector : odia.downloads;
+        File tinyAux = new File(aux.getParentFile(), tinyDetector.fileName);
+        try (java.io.RandomAccessFile bytes = new java.io.RandomAccessFile(tinyAux, "rw")) {
+            bytes.setLength(tinyDetector.byteSize);
+        }
+        VerifiedModelProvenance.markVerified(dir, tinyAux, tinyDetector);
+        assert SpokenLanguages.verifiedPackDetector(dir, Arrays.asList("en", "de")) == tinyDetector;
+        cached = SpokenLanguages.verifiedPackDetector(dir, odiaBilingual);
+        assert cached == tinyDetector : "Compact detector covers Odia";
+        PackCoveragePlan cachedOdia = PackCoveragePlan.plan(odiaBilingual, null,
+                Collections.emptyList(), catalog, cached != null);
+        assert cachedOdia.status == PackCoveragePlan.Status.COVERED;
+        assert cachedOdia.languages.equals(Arrays.asList("en", "or"));
+        assert cachedOdia.packs.equals(odia.packs);
+        assert cachedOdia.downloads.equals(odia.downloads.subList(1, odia.downloads.size()));
+        Files.delete(aux.toPath());
+        assert SpokenLanguages.verifiedPackDetector(dir, Arrays.asList("en", "zz")) == null
+                : "An unsupported compact route must not use a cached TinyLID";
         assert !new File(dir, "active_model").exists();
         byte[] payload = "synthetic auxiliary model".getBytes(java.nio.charset.StandardCharsets.UTF_8);
         StringBuilder hash = new StringBuilder();

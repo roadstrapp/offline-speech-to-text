@@ -40,6 +40,7 @@ public final class ModelRecommendation {
 
     public static final class Request {
         public final String languageTag;
+        private final List<String> spokenLanguages;
         public final boolean translation;
         public final Goal goal;
 
@@ -48,10 +49,37 @@ public final class ModelRecommendation {
         }
 
         public Request(String languageTag, boolean translation, Goal goal) {
-            this.languageTag = languageTag == null || languageTag.trim().equalsIgnoreCase("auto")
-                    ? "" : languageTag.trim();
-            this.translation = translation;
+            this(languageTag, Collections.emptyList(), translation, goal);
+        }
+
+        /** A saved multi-language selection supersedes the single hint, as in the engine. */
+        public static Request forLanguages(String languageTag, List<String> spokenLanguages,
+                                           boolean translation, Goal goal) {
+            return new Request(languageTag, spokenLanguages, translation, goal);
+        }
+
+        private Request(String languageTag, List<String> spokenLanguages,
+                        boolean translation, Goal goal) {
+            this.spokenLanguages = spokenLanguages.size() < 2
+                    ? Collections.emptyList() : new ArrayList<>(spokenLanguages);
+            this.languageTag = !this.spokenLanguages.isEmpty() || languageTag == null
+                    || languageTag.trim().equalsIgnoreCase("auto") ? "" : languageTag.trim();
+            this.translation = translation || goal == Goal.TRANSLATE;
             this.goal = goal == null ? Goal.BALANCED : goal;
+        }
+
+        boolean matchesLanguages(ModelDescriptor model) {
+            if (spokenLanguages.isEmpty()) return model.supportsLanguage(languageTag);
+            // Parakeet ignores lists. Granite recognizes its supported languages
+            // automatically. Other models need to follow the detector's hint.
+            if (!ModelGuidance.isAutomaticGranite(model)
+                    && ModelGuidance.languageLock(model) != ModelDescriptor.Capability.SUPPORTED) {
+                return false;
+            }
+            for (String tag : spokenLanguages) {
+                if (!model.supportsLanguage(tag)) return false;
+            }
+            return true;
         }
     }
 
@@ -85,8 +113,8 @@ public final class ModelRecommendation {
         }
         if (device.totalRamBytes < model.minimumRamBytes) reasons.add(Reason.INSUFFICIENT_RAM);
         if (device.freeStorageBytes < model.minimumFreeBytes) reasons.add(Reason.INSUFFICIENT_STORAGE);
-        if (!model.supportsLanguage(request.languageTag)) reasons.add(Reason.LANGUAGE_UNSUPPORTED);
-        if (request.translation && model.translation != ModelDescriptor.Capability.SUPPORTED) {
+        if (!request.matchesLanguages(model)) reasons.add(Reason.LANGUAGE_UNSUPPORTED);
+        if (request.translation && ModelGuidance.translation(model) != ModelDescriptor.Capability.SUPPORTED) {
             reasons.add(Reason.FEATURE_UNSUPPORTED);
         }
         if (reasons.isEmpty()) {
@@ -110,6 +138,14 @@ public final class ModelRecommendation {
                         ? "whisper-tiny.en-Q4_K_M.gguf" : "whisper-tiny-Q4_K_M.gguf";
                 break;
             case MULTILINGUAL:
+                // A saved list defines the coverage the user needs. With no list,
+                // keep the broadest language choice, even on a supported locale.
+                if (!request.spokenLanguages.isEmpty()) {
+                    ModelDescriptor nano = ModelCatalog.findByFileName(ModelCatalog.COHERE_2_NANO_FILE);
+                    if (hardCompatible(nano, device) && languageCompatible(nano, request)) return nano;
+                }
+                preferredFile = "whisper-small-Q4_K_M.gguf";
+                break;
             case TRANSLATE:
                 preferredFile = "whisper-small-Q4_K_M.gguf";
                 break;
@@ -119,16 +155,20 @@ public final class ModelRecommendation {
             case BALANCED:
             default:
                 if (!request.translation) {
+                    ModelDescriptor granite = ModelCatalog.findByFileName(ModelCatalog.GRANITE_5_FILE);
+                    if (hardCompatible(granite, device) && request.matchesLanguages(granite)) {
+                        return granite;
+                    }
                     ModelDescriptor localePreferred =
                             ModelCatalog.localePreferredBalanced(request.languageTag);
-                    if (localePreferred != null && hardCompatible(localePreferred, device)) {
+                    if (localePreferred != null && hardCompatible(localePreferred, device)
+                            && request.matchesLanguages(localePreferred)) {
                         return localePreferred;
                     }
                 }
                 ModelDescriptor defaultModel = ModelCatalog.verifiedDefault();
-                if (!request.translation && (request.languageTag.isEmpty()
-                        || defaultModel.supportsLanguage(request.languageTag))
-                        && hardCompatible(defaultModel, device)) {
+                if (!request.translation && hardCompatible(defaultModel, device)
+                        && request.matchesLanguages(defaultModel)) {
                     return defaultModel;
                 }
                 preferredFile = "whisper-small-Q4_K_M.gguf";
@@ -181,10 +221,8 @@ public final class ModelRecommendation {
     }
 
     private static boolean languageCompatible(ModelDescriptor model, Request request) {
-        if (!request.languageTag.isEmpty() && !model.supportsLanguage(request.languageTag)) {
-            return false;
-        }
-        return !request.translation
-                || model.translation == ModelDescriptor.Capability.SUPPORTED;
+        return request.matchesLanguages(model)
+                && (!request.translation
+                    || ModelGuidance.translation(model) == ModelDescriptor.Capability.SUPPORTED);
     }
 }

@@ -60,9 +60,14 @@ impl EdgeProbe {
         };
         let primary = decode(&mut self.samples)?;
         let proposed = propose(text, &primary)?;
+        // The isolated neighbour must supply the same unique pair of words
+        // in both probes. Stop before another decode if that is impossible.
+        let expected = adjacent_words(text, &primary, edge)?;
         self.truncate(self.confirmation_len);
         let confirmation = decode(&mut self.samples)?;
-        if propose(text, &confirmation)? != proposed {
+        if propose(text, &confirmation)? != proposed
+            || adjacent_words(text, &confirmation, edge)? != expected
+        {
             return None;
         }
         let neighbour_len = match edge {
@@ -74,9 +79,7 @@ impl EdgeProbe {
         };
         self.truncate(neighbour_len);
         let neighbour = decode(&mut self.samples)?;
-        (straddles_cut(text, &primary, &neighbour, edge)
-            && straddles_cut(text, &confirmation, &neighbour, edge))
-        .then_some(proposed)
+        matches_neighbour(&expected, &neighbour, edge).then_some(proposed)
     }
 
     fn truncate(&mut self, len: usize) {
@@ -89,6 +92,23 @@ impl Drop for EdgeProbe {
     fn drop(&mut self) {
         self.samples.fill(0.0);
     }
+}
+
+/// A ring buffer can wrap once. Copy and clear each contiguous slice before
+/// releasing its storage, including when the caller only wants to discard it.
+fn remove_prefix(buffer: &mut VecDeque<f32>, len: usize, mut output: Option<&mut Vec<f32>>) {
+    if len == 0 {
+        return;
+    }
+    let (front, back) = buffer.as_mut_slices();
+    let split = len.min(front.len());
+    for part in [&mut front[..split], &mut back[..len - split]] {
+        if let Some(dest) = &mut output {
+            dest.extend_from_slice(part);
+        }
+        part.fill(0.0);
+    }
+    buffer.drain(..len);
 }
 
 /// Splits a caller's stream into leading context, the request's own audio and
@@ -154,10 +174,7 @@ impl EdgeAudio {
             let ready = (self.held.len() + samples.len()).saturating_sub(self.trailing_wanted);
             let buffered_ready = ready.min(self.held.len());
             own.reserve(ready);
-            for _ in 0..buffered_ready {
-                own.push(std::mem::take(self.held.front_mut().unwrap()));
-                self.held.pop_front();
-            }
+            remove_prefix(&mut self.held, buffered_ready, Some(own));
             let incoming_ready = ready - buffered_ready;
             own.extend_from_slice(&samples[..incoming_ready]);
             self.held.extend(&samples[incoming_ready..]);
@@ -179,10 +196,7 @@ impl EdgeAudio {
         if self.trailing_wanted > 0 {
             let kept = &added[added.len().saturating_sub(PROBE_BEFORE_CUT)..];
             let excess = (self.tail.len() + kept.len()).saturating_sub(PROBE_BEFORE_CUT);
-            for _ in 0..excess {
-                *self.tail.front_mut().unwrap() = 0.0;
-                self.tail.pop_front();
-            }
+            remove_prefix(&mut self.tail, excess, None);
             self.tail.extend(kept);
         }
     }
@@ -365,30 +379,34 @@ fn unique_match(haystack: &[Word<'_>], needle: &[Word<'_>]) -> Option<usize> {
     found
 }
 
-/// Evidence that the adjacent word in a mixed probe was spoken on the other
-/// side of the actual cut. An owned decode can miss a word near the cut, so
-/// matching the owned text alone would allow an edit at the wrong position.
-pub(crate) fn straddles_cut(text: &str, probe: &str, neighbour: &str, edge: Edge) -> bool {
-    let own_words = words(text);
-    let probe_words = words(probe);
-    let neighbour = words(neighbour);
-    if own_words.len() < EDGE_WORDS || neighbour.len() < EDGE_WORDS {
+/// Only one adjacent pair could prove the cut. It must occur exactly once,
+/// just like the request's own pair. A repeated pair is ambiguous even if
+/// one occurrence happens to touch the cut.
+fn adjacent_words(text: &str, probe: &str, edge: Edge) -> Option<[String; EDGE_WORDS]> {
+    let own = words(text);
+    let probe = words(probe);
+    let start = match edge {
+        Edge::Trailing => {
+            let tail = &own[own.len().checked_sub(EDGE_WORDS)?..];
+            unique_match(&probe, tail)? + EDGE_WORDS
+        }
+        Edge::Leading => unique_match(&probe, own.get(..EDGE_WORDS)?)?.checked_sub(EDGE_WORDS)?,
+    };
+    let pair = probe.get(start..start + EDGE_WORDS)?;
+    unique_match(&probe, pair)?;
+    Some(std::array::from_fn(|i| pair[i].normalized.clone()))
+}
+
+fn matches_neighbour(expected: &[String; EDGE_WORDS], neighbour: &str, edge: Edge) -> bool {
+    let words = words(neighbour);
+    if words.len() < EDGE_WORDS {
         return false;
     }
-    match edge {
-        Edge::Trailing => {
-            let own = &own_words[own_words.len() - EDGE_WORDS..];
-            unique_match(&probe_words, own)
-                .zip(unique_match(&probe_words, &neighbour[..EDGE_WORDS]))
-                .is_some_and(|(own, next)| own + EDGE_WORDS == next)
-        }
-        Edge::Leading => {
-            let prior = &neighbour[neighbour.len() - EDGE_WORDS..];
-            unique_match(&probe_words, prior)
-                .zip(unique_match(&probe_words, &own_words[..EDGE_WORDS]))
-                .is_some_and(|(prior, own)| prior + EDGE_WORDS == own)
-        }
-    }
+    let pair = match edge {
+        Edge::Trailing => &words[..EDGE_WORDS],
+        Edge::Leading => &words[words.len() - EDGE_WORDS..],
+    };
+    pair.iter().map(|word| &word.normalized).eq(expected)
 }
 
 /// The request's words, when `text` ends in one full stop right after its last word:
@@ -657,6 +675,31 @@ mod tests {
             assert!(probe_across(&[], &before, &after[..len], std::iter::empty()).is_none());
         }
         assert!(probe_across(&[], &before, &after, std::iter::empty()).is_some());
+    }
+
+    #[test]
+    fn impossible_neighbour_matches_skip_unneeded_decodes() {
+        for (edge, text, primary, confirmation, calls) in [
+            (Edge::Trailing, "We held it.", "held it for", "", 1),
+            (Edge::Trailing, "We held it.", "held it for me for me", "", 1),
+            (Edge::Trailing, "We held it.", "held it for me", "held it for you", 2),
+            (Edge::Leading, "Final check.", "the final check", "", 1),
+            (Edge::Leading, "Final check.", "do the do the final check", "", 1),
+            (Edge::Leading, "Final check.", "do the final check", "run the final check", 2),
+        ] {
+            let mut count = 0;
+            let probe = EdgeProbe { samples: vec![1.0; 20], cut: 8, confirmation_len: 16 };
+            let result = probe.settle(text, edge, &mut |_| {
+                count += 1;
+                Some([primary, confirmation][count - 1].to_owned())
+            });
+            assert_eq!(result, None);
+            assert_eq!(count, calls, "{primary}");
+        }
+    }
+
+    fn straddles_cut(text: &str, probe: &str, neighbour: &str, edge: Edge) -> bool {
+        adjacent_words(text, probe, edge).is_some_and(|pair| matches_neighbour(&pair, neighbour, edge))
     }
 
     #[test]

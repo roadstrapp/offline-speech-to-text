@@ -1,0 +1,2 @@
+The recorder now recognizes the built-in speech model kept after an app update.
+Dictation requests from other apps now close their audio stream when a speech model is missing.

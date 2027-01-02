@@ -10,7 +10,7 @@
 
 use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Instant;
 
 use crossbeam_channel::{Receiver, Sender};
@@ -97,9 +97,16 @@ pub(crate) struct BackgroundTranscriber {
     cancelled: Arc<AtomicBool>,
     terminal_sent: Arc<AtomicBool>,
     preparation_requested: Arc<AtomicBool>,
-    capture: Option<Arc<Mutex<CaptureBuffer>>>,
+    capture: Option<(Arc<Mutex<CaptureBuffer>>, CapturePreparation)>,
+    engine: Arc<OnceLock<Weak<Mutex<engine::Engine>>>>,
     window_limit: Mutex<Option<Option<usize>>>,
     next_sample: Arc<AtomicUsize>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum CapturePreparation {
+    BoundedModels,
+    TinyAsr,
 }
 
 impl BackgroundTranscriber {
@@ -108,29 +115,27 @@ impl BackgroundTranscriber {
         Self::start_with_capture(jvm, target, None)
     }
 
-    /// A recognition-service microphone request whose caller sent words of its own
-    /// (`EXTRA_BIASING_STRINGS`); they apply to this one job.
-    pub(crate) fn start_with_request_terms(
+    pub(crate) fn start_recognition_request(
         jvm: Arc<jni::JavaVM>,
         target: GlobalRef,
-        request_terms: Vec<String>,
+        request: engine::RecognitionRequest,
     ) -> Self {
-        Self::spawn(jvm, target, None, request_terms)
+        Self::spawn(jvm, target, None, request)
     }
 
     pub(crate) fn start_with_capture(
         jvm: Arc<jni::JavaVM>,
         target: GlobalRef,
-        capture: Option<Arc<Mutex<CaptureBuffer>>>,
+        capture: Option<(Arc<Mutex<CaptureBuffer>>, CapturePreparation)>,
     ) -> Self {
-        Self::spawn(jvm, target, capture, Vec::new())
+        Self::spawn(jvm, target, capture, engine::RecognitionRequest::default())
     }
 
     fn spawn(
         jvm: Arc<jni::JavaVM>,
         target: GlobalRef,
-        capture: Option<Arc<Mutex<CaptureBuffer>>>,
-        request_terms: Vec<String>,
+        capture: Option<(Arc<Mutex<CaptureBuffer>>, CapturePreparation)>,
+        request: engine::RecognitionRequest,
     ) -> Self {
         let (command_tx, command_rx) = crossbeam_channel::unbounded();
         let (completion_tx, completion_rx) = crossbeam_channel::bounded(1);
@@ -140,24 +145,31 @@ impl BackgroundTranscriber {
         let preparation_requested = Arc::new(AtomicBool::new(false));
         let worker_terminal = terminal_sent.clone();
         let worker_requested = preparation_requested.clone();
-        let worker_capture = capture.clone();
+        let worker_capture = capture.as_ref().map(|(buffer, _)| buffer.clone());
         let next_sample = Arc::new(AtomicUsize::new(0));
         let worker_next = next_sample.clone();
-        // Snapshot synchronously before spawning: a later recording must not
-        // receive an older job's pipeline metadata.
-        let session_id = jvm
+        // Pin a warm engine before capture starts. A download can commit while
+        // we wait for the first window or even before the worker gets scheduled.
+        let (pinned, session_id) = jvm
             .attach_current_thread()
             .ok()
-            .and_then(|mut env| {
-                match env.call_method(target.as_obj(), "getTroubleshootingSessionId", "()J", &[]) {
+            .map(|mut env| {
+                let pinned = engine::pin_current_engine(&mut env, target.as_obj()).ok();
+                let session_id = match env.call_method(target.as_obj(), "getTroubleshootingSessionId", "()J", &[]) {
                     Ok(value) => value.j().ok(),
                     Err(_) => {
                         let _ = env.exception_clear();
                         None
                     }
-                }
+                };
+                (pinned, session_id.unwrap_or(0))
             })
-            .unwrap_or(0);
+            .unwrap_or_default();
+        let engine = Arc::new(OnceLock::new());
+        if let Some(eng) = &pinned {
+            let _ = engine.set(Arc::downgrade(eng));
+        }
+        let worker_engine = engine.clone();
         std::thread::spawn(move || {
             worker_loop(
                 command_rx,
@@ -170,7 +182,9 @@ impl BackgroundTranscriber {
                 worker_requested,
                 worker_next,
                 session_id,
-                request_terms,
+                request,
+                pinned,
+                worker_engine,
             )
         });
         Self {
@@ -180,6 +194,7 @@ impl BackgroundTranscriber {
             terminal_sent,
             preparation_requested,
             capture,
+            engine,
             window_limit: Mutex::new(None),
             next_sample,
         }
@@ -188,20 +203,23 @@ impl BackgroundTranscriber {
     /// The existing capture monitor nudges us; no extra timer/wake lock and no
     /// audio work in the real-time callback. Coalesce to one queued nudge.
     pub(crate) fn request_preparation(&self) {
-        let Some(capture) = &self.capture else {
+        let Some((capture, policy)) = &self.capture else {
             return;
         };
         let Ok(mut cached) = self.window_limit.try_lock() else {
             return;
         };
         if cached.is_none() {
-            let Some(eng) = engine::get_engine() else {
+            let Some(eng) = self.engine.get().and_then(Weak::upgrade) else {
                 return;
             };
             let Ok(guard) = eng.try_lock() else {
                 return;
             };
-            *cached = Some(guard.background_window_limit());
+            *cached = Some(match policy {
+                CapturePreparation::BoundedModels => guard.background_window_limit(),
+                CapturePreparation::TinyAsr => guard.tiny_asr_background_window_limit(),
+            });
         }
         let Some(limit) = cached.flatten() else {
             return;
@@ -278,10 +296,30 @@ fn worker_loop(
     requested: Arc<AtomicBool>,
     prepared_through: Arc<AtomicUsize>,
     session_id: i64,
-    request_terms: Vec<String>,
+    request: engine::RecognitionRequest,
+    pinned: Option<CaptureEngine>,
+    capture_engine: Arc<OnceLock<Weak<Mutex<engine::Engine>>>>,
 ) {
+    let pinned = pinned.or_else(|| {
+        if cancelled.load(Ordering::SeqCst) {
+            return None;
+        }
+        let eng = engine::load_current_engine_silently_from_thread(&jvm, &target).ok()?;
+        let _ = capture_engine.set(Arc::downgrade(&eng));
+        Some(eng)
+    });
+    if cancelled.load(Ordering::SeqCst) {
+        let _ = completion.send(Completion::Cancelled);
+        return;
+    }
+    let admission = match &pinned {
+        Some(eng) if request.language.is_some() || request.model_identity.is_some() => eng.lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .validate_recognition_request(&request),
+        _ => Ok(()),
+    };
     let mut state = WorkerState {
-        request_terms,
+        request,
         prepared: None,
         next_sample: 0,
         compute_ms: 0,
@@ -299,14 +337,14 @@ fn worker_loop(
                 if cancelled.load(Ordering::SeqCst) {
                     break;
                 }
-                if terminal.load(Ordering::SeqCst) || state.preparation_failed {
+                if terminal.load(Ordering::SeqCst) || state.preparation_failed || admission.is_err() {
                     continue;
                 }
-                let Some(capture) = &capture else {
+                let (Some(capture), Some(eng)) = (&capture, &pinned) else {
                     continue;
                 };
                 if state
-                    .prepare_next_window(capture, &cancelled, &prepared_through)
+                    .prepare_next_window(eng, capture, &cancelled, &prepared_through)
                     .is_break()
                 {
                     break;
@@ -329,7 +367,7 @@ fn worker_loop(
             prepared,
             mut compute_ms,
             mut pipeline,
-            request_terms,
+            request,
             ..
         } = state;
 
@@ -344,15 +382,16 @@ fn worker_loop(
         }
 
         let created_during_capture = prepared.is_some();
-        let result = prepared
-            .map(Ok)
-            .unwrap_or_else(|| {
+        let result = admission.and_then(|()| match prepared {
+            Some(job) => Ok(job),
+            None => {
                 let started = Instant::now();
-                pipeline.model_warm = i32::from(engine::get_engine().is_some());
-                let result = prepare_job(&jvm, &target, &request_terms);
+                pipeline.model_warm = i32::from(pinned.is_some());
+                let result = prepare_job(pinned.as_ref(), &jvm, &target, &request);
                 pipeline.prepare_ms += started.elapsed().as_millis() as u64;
                 result
-            })
+            }
+        })
             .and_then(|(eng, mut job)| {
                 let started = Instant::now();
                 let setup = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -407,12 +446,12 @@ fn worker_loop(
     let _ = completion.send(Completion::Cancelled);
 }
 
-type PreparedJob = (Arc<Mutex<engine::Engine>>, engine::TranscriptionJob);
+pub(crate) type CaptureEngine = Arc<Mutex<engine::Engine>>;
+type PreparedJob = (CaptureEngine, engine::TranscriptionJob);
 
 /// Capture-time preparation state, owned by the single worker thread.
 struct WorkerState {
-    /// The request's own words; empty for every surface but the recognition service.
-    request_terms: Vec<String>,
+    request: engine::RecognitionRequest,
     prepared: Option<PreparedJob>,
     next_sample: usize,
     compute_ms: u64,
@@ -426,18 +465,11 @@ impl WorkerState {
     /// nudge; Break means the recording was cancelled.
     fn prepare_next_window(
         &mut self,
+        eng: &CaptureEngine,
         capture: &Mutex<CaptureBuffer>,
         cancelled: &AtomicBool,
         prepared_through: &AtomicUsize,
     ) -> ControlFlow<()> {
-        let Some(eng) = self
-            .prepared
-            .as_ref()
-            .map(|(eng, _)| eng.clone())
-            .or_else(engine::get_engine)
-        else {
-            return ControlFlow::Continue(());
-        };
         let Some(limit) = eng
             .try_lock()
             .ok()
@@ -465,21 +497,24 @@ impl WorkerState {
         if cancelled.load(Ordering::SeqCst) {
             return ControlFlow::Break(());
         }
+        let Some(_permit) = engine::INFERENCE_GATE.try_background() else {
+            return ControlFlow::Continue(());
+        };
         if self.prepared.is_none() {
             let started = Instant::now();
             // Bind limit, settings and decoder to this exact engine.
             let pipeline = &mut self.pipeline;
-            let request_terms = &self.request_terms;
+            let request = &self.request;
             let job = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let guard = eng.lock().unwrap_or_else(|p| p.into_inner());
                 pipeline.model_family = guard.diagnostic_family();
                 pipeline.model_warm = 1;
-                guard.begin_request_transcription(request_terms)
+                guard.begin_request_transcription(request)
             }));
             self.pipeline.prepare_ms += started.elapsed().as_millis() as u64;
             match job {
-                Ok(job) => self.prepared = Some((eng, job)),
-                Err(_) => {
+                Ok(Ok(job)) => self.prepared = Some((eng.clone(), job)),
+                Ok(Err(_)) | Err(_) => {
                     self.fail_preparation(prepared_through);
                     return ControlFlow::Continue(());
                 }
@@ -487,7 +522,6 @@ impl WorkerState {
         }
         let (eng, job) = self.prepared.as_mut().expect("prepared above");
         let started = Instant::now();
-        let _permit = engine::INFERENCE_GATE.acquire(false);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             eng.lock()
                 .unwrap_or_else(|p| p.into_inner())
@@ -521,20 +555,21 @@ impl WorkerState {
 }
 
 fn prepare_job(
+    pinned: Option<&CaptureEngine>,
     jvm: &Arc<jni::JavaVM>,
     target: &GlobalRef,
-    request_terms: &[String],
+    request: &engine::RecognitionRequest,
 ) -> Result<PreparedJob, String> {
-    if engine::get_engine().is_none() {
-        engine::ensure_loaded_from_thread(jvm, target)?;
-    }
-    let eng = engine::get_engine().ok_or_else(|| "model not loaded".to_string())?;
+    let eng = match pinned {
+        Some(eng) => eng.clone(),
+        None => engine::load_current_engine_silently_from_thread(jvm, target)?,
+    };
     let job = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         eng.lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .begin_request_transcription(request_terms)
+            .begin_request_transcription(request)
     }))
-    .map_err(|_| "transcription setup failed unexpectedly".to_string())?;
+    .map_err(|_| "transcription setup failed unexpectedly".to_string())??;
     Ok((eng, job))
 }
 

@@ -1,2 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources><item name="models_network_settings" type="id" /></resources>
+<resources>
+    <item name="models_network_settings" type="id" />
+    <item name="models_tinyasr_language_setup" type="id" />
+</resources>

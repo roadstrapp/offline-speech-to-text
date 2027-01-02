@@ -54,8 +54,11 @@ final class VerifiedModelProvenance {
         }
     }
     static void forget(File filesDir, String fileName) throws IOException {
-        if (!ModelInstaller.isSafeModelName(fileName)) return;
-        Files.deleteIfExists(marker(filesDir, fileName).toPath());
+        if (!ModelInstaller.isSafeSpeechModelName(fileName)
+                && !ModelInstaller.isSafeArchiveName(fileName)) return;
+        File marker = marker(filesDir, fileName);
+        // An import can have a name that is too long for a receipt, so asking to delete one would fail.
+        if (marker.exists()) Files.delete(marker.toPath());
     }
 
     private static boolean isExpectedModel(
@@ -70,7 +73,7 @@ final class VerifiedModelProvenance {
                 .equals(model.getCanonicalFile().getParentFile());
     }
 
-    private static File marker(File filesDir, String fileName) {
+    static File marker(File filesDir, String fileName) {
         return new File(new File(filesDir, DIRECTORY), fileName + ".verified");
     }
 

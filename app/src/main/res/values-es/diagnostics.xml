@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="diagnostics_detail">Registros e informes</string>
+    <string name="setting_diagnostic_logging">Registrar actividad</string>
+    <string name="diagnostics_activity_hint">Errores y tiempos, sin texto ni audio.</string>
+    <string name="setting_diagnostic_logging_desc">El registro está desactivado de forma predeterminada. Los registros de actividad incluyen errores, detalles del modelo y tiempos de procesamiento. Nunca incluyen audio, texto reconocido ni tu diccionario. OSTT conserva los últimos 64 KiB, o 1 MiB con los datos de rendimiento.\n\nLa captura de texto es independiente. No se envía nada automáticamente.</string>
+    <string name="troubleshooting_title">Datos de rendimiento</string>
+    <string name="troubleshooting_warning_title">¿Añadir datos de rendimiento?</string>
+    <string name="troubleshooting_warning">Registra el tiempo de CPU, el nivel de batería, la fuente de alimentación y el estado térmico durante el dictado. Esto puede afectar a la velocidad y la duración de la batería. El registro indica cuándo dictas, sin incluir audio ni texto.</string>
+    <string name="troubleshooting_enable">Durante 1 hora</string>
+    <string name="troubleshooting_enable_day">Durante 24 horas</string>
+    <string name="troubleshooting_enable_forever">Hasta que lo desactive</string>
+    <string name="troubleshooting_active">Registrando datos de rendimiento</string>
+    <string name="setting_transcript_text">Texto transcrito</string>
+    <string name="transcript_diagnostics_status_inactive">Guarda texto de otras apps durante 1 hora.</string>
+    <string name="transcript_diagnostics_status_active">Capturando texto de otras apps durante un máximo de 1 hora.</string>
+    <string name="transcript_diagnostics_retained">Captura detenida. Puedes exportar el texto guardado.</string>
+    <string name="transcript_diagnostics_active_banner">Capturando texto transcrito. Toca para ver las opciones.</string>
+    <string name="transcript_diagnostics_enable_title">¿Capturar lo que dices en privado?</string>
+    <string name="transcript_diagnostics_enable_message">Durante un máximo de 1 hora, OSTT guarda el texto original y el corregido del audio que envían otras apps. Usa frases de prueba sin datos privados.\n\nAl iniciar la captura, se reemplaza el texto anterior. La captura termina si la detienes o reinicias el teléfono. El texto se conserva en este dispositivo hasta que lo borres o inicies otra captura. No se guarda el audio.</string>
+    <string name="transcript_diagnostics_enable_confirm">Iniciar captura</string>
+    <string name="transcript_diagnostics_enabled">Captura de texto iniciada</string>
+    <string name="transcript_diagnostics_stopped">Captura de texto detenida</string>
+    <string name="transcript_diagnostics_error">No se pudo actualizar la captura de texto</string>
+    <string name="diagnostic_log_save">Exportar informe</string>
+    <string name="diagnostic_log_export_desc">Un solo archivo con los ajustes de la app y los registros disponibles. Nunca incluye audio.</string>
+    <string name="diagnostic_include_text">Incluir texto transcrito</string>
+    <string name="diagnostic_text_missing">No hay texto guardado. Primero inicia la captura de texto y reproduce el problema.</string>
+    <string name="diagnostic_text_warning">Incluye lo que dijiste en privado, las correcciones y el nombre del archivo del modelo. Elige una ubicación de confianza. La copia guardada puede sincronizarse y se conserva allí aunque borres los registros en OSTT.</string>
+    <string name="diagnostic_save_as">Elegir ubicación</string>
+    <string name="diagnostic_log_saved">Informe guardado</string>
+    <string name="diagnostic_log_export_error">No se pudo guardar el informe. Intenta exportarlo de nuevo.</string>
+    <string name="diagnostic_log_clear">Borrar registros</string>
+    <string name="diagnostic_log_clear_title">¿Borrar todos los registros?</string>
+    <string name="diagnostic_log_clear_desc">Se borrarán de OSTT los registros de actividad y el texto capturado, y se detendrá la captura de texto. Se conservarán los ajustes del registro de actividad y los archivos que hayas exportado.</string>
+    <string name="diagnostic_log_cleared">Registros y texto capturado borrados</string>
+    <string name="diagnostic_log_error">No se pudieron actualizar los registros</string>
+    <string name="settings_keyboard_typing">Inserción de texto</string>
+    <string name="settings_keyboard_recording">Grabación</string>
+    <string name="settings_recording_audio">Audio</string>
+    <string name="settings_recording_pause">Silencio</string>
+    <string name="settings_recording_text">Texto</string>
+    <string name="settings_advanced_test">Pruebas</string>
+    <string name="settings_theme">Tema</string>
+    <string name="settings_more">Información de la app</string>
+</resources>

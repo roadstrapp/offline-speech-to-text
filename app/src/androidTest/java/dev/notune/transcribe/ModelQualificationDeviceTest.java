@@ -98,6 +98,14 @@ final class ModelQualificationDeviceTest {
             fixture.download(model);
             fixture.select(name);
             fixture.report.put("transcription", fixture.transcribe());
+            if (ModelCatalog.COHERE_2_NANO_FILE.equals(name)) {
+                fixture.keywordRun();
+                fixture.preferredNameRun();
+            }
+            if (ModelCatalog.GRANITE_4_1_2B_FILE.equals(name)) {
+                fixture.keywordRun();
+                fixture.granite2bLanguageAndTranslateRun(name);
+            }
             if (bilingual) fixture.bilingual(name);
             String referenceName = REFERENCE.equals(name) ? DefaultModelContract.FILE_NAME : REFERENCE;
             ModelDescriptor reference = ModelCatalog.findByFileName(referenceName);
@@ -119,26 +127,197 @@ final class ModelQualificationDeviceTest {
         test.finish(code, result);
     }
 
+    /** A TinyASR pack: download, one chosen language at each thread setting, a saved list, and a switch away and back. */
+    static void runLanguagePack(Instrumentation test) {
+        ModelQualificationDeviceTest fixture = new ModelQualificationDeviceTest(test);
+        Bundle result = new Bundle();
+        int code = Activity.RESULT_OK;
+        try {
+            fixture.check(test.getTargetContext().getPackageName().equals("app.offlinespeechtotext.validation"), "isolated package required");
+            fixture.languagePack();
+            fixture.report.put("status", "PASS");
+        } catch (Throwable error) {
+            code = Activity.RESULT_CANCELED;
+            try { fixture.report.put("status", "FAIL"); fixture.report.put("failure", error.toString()); }
+            catch (Exception ignored) { }
+        } finally {
+            fixture.closeFile();
+            if (fixture.models != null) test.runOnMainSync(fixture.models::finish);
+        }
+        result.putString("language_pack", fixture.report.toString());
+        test.finish(code, result);
+    }
+
+    private void languagePack() throws Exception {
+        ModelDescriptor pack = ModelCatalog.findByFileName("pl-cs-sk.tzf.gz");
+        check(ModelCatalog.curatedDownloads().contains(pack), "pack is not offered");
+        File threads = new File(directory, "model_threads");
+        SpokenLanguages.write(directory, java.util.Collections.singletonList("sk"));
+        Files.deleteIfExists(threads.toPath());
+        models = test.startActivitySync(new Intent(test.getTargetContext(), ModelsActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        download(pack);
+        for (int count : new int[] {0, 1, 4, 2}) {
+            if (count > 0) Files.write(threads.toPath(), Integer.toString(count).getBytes(StandardCharsets.UTF_8));
+            expectedThreads = count;
+            select(pack.fileName);
+            slovak(count == 0 ? "automatic_threads" : "threads_" + count);
+        }
+        slovak("warm");
+        downloadDetector(ModelCatalog.languageId(), pack.fileName);
+        SpokenLanguages.write(directory, java.util.Arrays.asList("cs", "sk"));
+        select(pack.fileName);
+        slovak("czech_and_slovak_list");
+        twoPacks(pack);
+        SpokenLanguages.write(directory, java.util.Collections.singletonList("sk"));
+        ModelDescriptor other = ModelCatalog.findByFileName(REFERENCE);
+        download(other);
+        select(other.fileName);
+        report.put("switch_to_reference", transcribe());
+        select(pack.fileName);
+        slovak("switch_back");
+    }
+
+    /** Each recording goes to the pack that writes its language, until the second pack is deleted. */
+    private void twoPacks(ModelDescriptor pack) throws Exception {
+        // Only the compact detector is left to tell the languages apart.
+        check(new File(new File(directory, ModelInstaller.AUXILIARY_DIRECTORY),
+                ModelCatalog.languageId().fileName).delete(), "large detector was not installed");
+        downloadDetector(ModelCatalog.tinyLanguageId(), pack.fileName);
+        // The second pack has neither saved language; the first one still writes both.
+        ModelDescriptor second = ModelCatalog.findByFileName("en-es-it-pt.tzf.gz");
+        download(second);
+        if (report.optBoolean("download_reused_" + second.id)) select(second.fileName);
+        slovak("second_pack_active");
+        SpokenLanguages.write(directory, java.util.Arrays.asList("sk", "en"));
+        select(pack.fileName);
+        for (int round = 1; round <= 2; round++) {
+            slovak("two_packs_slovak_" + round);
+            JSONObject english = transcribe();
+            report.put("two_packs_english_" + round, english);
+            check(english.getDouble("word_error_rate") <= 0.2, "two packs, English: " + english.getString("text"));
+        }
+
+        String before = loadedConfiguration();
+        java.lang.reflect.Method delete = ModelsActivity.class.getDeclaredMethod("confirmDelete", String.class);
+        delete.setAccessible(true);
+        test.runOnMainSync(() -> {
+            try { delete.invoke(models, second.fileName); }
+            catch (Exception error) { throw new AssertionError(error); }
+        });
+        long deadline = SystemClock.elapsedRealtime() + 60000;
+        String after = before;
+        while (after == null || after.equals(before) || !after.endsWith(";detector=")) {
+            check(SystemClock.elapsedRealtime() < deadline, "engine kept a deleted pack: " + after);
+            android.view.accessibility.AccessibilityNodeInfo window = test.getUiAutomation().getRootInActiveWindow();
+            if (window != null) {
+                for (android.view.accessibility.AccessibilityNodeInfo node
+                        : window.findAccessibilityNodeInfosByText(test.getTargetContext().getString(android.R.string.ok))) {
+                    if (node.isClickable()) node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK);
+                }
+            }
+            SystemClock.sleep(200);
+            after = loadedConfiguration();
+        }
+        check(!new File(new File(directory, "models"), second.fileName).exists(), "pack was not deleted");
+        report.put("after_pack_deletion", after);
+        slovak("one_pack_left");
+    }
+
+    private void slovak(String key) throws Exception {
+        JSONObject run = transcribe("fleurs-sk.wav", "87bb277cd46efdae0747510be7c6c63cd2a0bc37fcd31645fc09113887d45a9b",
+                "madagaskar je zďaleka tým najväčším a je sám o sebe kontinentom keď ide o divokú prírodu");
+        report.put(key, run);
+        check(run.getDouble("word_error_rate") <= 0.2, key + ": " + run.getString("text"));
+    }
+
+    /** Without the decoder check, Nano writes "Lulechka" and the text corrections leave it (held-out clip). */
+    private void preferredNameRun() throws Exception {
+        File terms = new File(directory, CustomTerms.FILE_NAME);
+        byte[] original = terms.isFile() ? Files.readAllBytes(terms.toPath()) : null;
+        try {
+            Files.deleteIfExists(terms.toPath());
+            JSONObject plain = lelechka();
+            report.put("name_without_terms", plain);
+            check(!plain.getString("text").contains("Lelechka"), "the clip no longer needs the preferred word");
+            CustomTerms.write(directory, "Lelechka");
+            JSONObject checked = lelechka();
+            report.put("name_with_terms", checked);
+            check(checked.getString("text").contains("Lelechka"), "preferred name not used: " + checked.getString("text"));
+        } finally {
+            if (original == null) Files.deleteIfExists(terms.toPath());
+            else Files.write(terms.toPath(), original);
+        }
+    }
+
+    private JSONObject lelechka() throws Exception {
+        return transcribe("librispeech-lelechka.wav", "0a352658b41fba37167a9fde5d3aeee20587ce7ceeee9a5e4505b6a0311911bd", "several days passed lelechka caught cold");
+    }
+
+    /** Models that use preferred words during recognition still write the sentence, with its punctuation. */
+    private void keywordRun() throws Exception {
+        File terms = new File(directory, CustomTerms.FILE_NAME);
+        byte[] original = terms.isFile() ? Files.readAllBytes(terms.toPath()) : null;
+        try {
+            CustomTerms.write(directory, "Americans\nKennedy\nMarmot\nZapstore\nAmber");
+            JSONObject run = transcribe();
+            String text = run.getString("text");
+            check(run.getDouble("word_error_rate") <= 0.15, "keyword run accuracy");
+            check(text.matches("(?s).*[.?!].*"), "keyword run lost sentence punctuation");
+            check(Character.isUpperCase(text.trim().charAt(0)), "keyword run lost the sentence capital");
+            report.put("transcription_with_terms", run);
+        } finally {
+            if (original == null) Files.deleteIfExists(terms.toPath());
+            else Files.write(terms.toPath(), original);
+        }
+    }
+
+    /** Granite 4.1 2B accepts a multi-language list without a detector and works with Translate on. */
+    private void granite2bLanguageAndTranslateRun(String name) throws Exception {
+        File langFile = new File(directory, "model_language");
+        File translateFile = new File(directory, "model_translate");
+        File spokenFile = new File(directory, SpokenLanguages.LIST_FILE);
+        byte[] origLang = langFile.isFile() ? Files.readAllBytes(langFile.toPath()) : null;
+        byte[] origTranslate = translateFile.isFile() ? Files.readAllBytes(translateFile.toPath()) : null;
+        byte[] origSpoken = spokenFile.isFile() ? Files.readAllBytes(spokenFile.toPath()) : null;
+        try {
+            SpokenLanguages.write(directory, java.util.Arrays.asList("en", "de"));
+            select(name);
+            JSONObject multi = transcribe();
+            check(multi.getDouble("word_error_rate") <= 0.15, "2B multilingual list accuracy");
+            report.put("transcription_multilingual_list", multi);
+
+            Files.deleteIfExists(spokenFile.toPath());
+            Files.write(langFile.toPath(), "en".getBytes(StandardCharsets.UTF_8));
+            Files.write(translateFile.toPath(), "1".getBytes(StandardCharsets.UTF_8));
+            select(name);
+            String[] translateStatus = new String[1];
+            test.runOnMainSync(() -> translateStatus[0] =
+                    ((TextView) models.findViewById(R.id.txt_model_status)).getText().toString());
+            String translateConfig = loadedConfiguration();
+            check("Ready".equals(translateStatus[0]),
+                    "2B translate fell back to transcription: " + translateStatus[0]);
+            check(translateConfig != null && translateConfig.contains(";task=translate;target=en;"),
+                    "2B translate configuration missing task=translate;target=en: " + translateConfig);
+            JSONObject translated = transcribe();
+            String translatedText = translated.getString("text").trim();
+            check(!translatedText.isEmpty(), "2B translate run empty");
+            check(translated.getDouble("word_error_rate") <= 0.25, "2B translate run accuracy");
+            report.put("transcription_translate_en", translated);
+        } finally {
+            if (origLang == null) Files.deleteIfExists(langFile.toPath());
+            else Files.write(langFile.toPath(), origLang);
+            if (origTranslate == null) Files.deleteIfExists(translateFile.toPath());
+            else Files.write(translateFile.toPath(), origTranslate);
+            if (origSpoken == null) Files.deleteIfExists(spokenFile.toPath());
+            else Files.write(spokenFile.toPath(), origSpoken);
+        }
+    }
+
     private void bilingual(String name) throws Exception {
         check("canary-1b-v2-Q4_K_M.gguf".equals(name), "bilingual fixture requires pinned Canary v2");
         ModelDescriptor detector = ModelCatalog.languageId();
-        stage("download language detector");
-        java.util.concurrent.CountDownLatch terminal = new java.util.concurrent.CountDownLatch(1);
-        String[] failure = new String[1];
-        ModelDownloadTask.Handle handle = ModelDownloadTask.start(directory, detector, new ModelDownloadTask.Listener() {
-            public void onStarted(ModelDownloadTask.Handle handle) { }
-            public void onProgress(long downloaded, long total) { }
-            public void onComplete(String installed) { terminal.countDown(); }
-            public void onFailure(String reason) { failure[0] = reason; terminal.countDown(); }
-        });
-        if (!terminal.await(180, java.util.concurrent.TimeUnit.SECONDS)) {
-            handle.cancel();
-            check(terminal.await(40, java.util.concurrent.TimeUnit.SECONDS), "detector cancellation did not finish");
-            throw new AssertionError("detector download timed out");
-        }
-        check(failure[0] == null, "detector download failed: " + failure[0]);
-        check(SpokenLanguages.detectorInstalled(directory), "auxiliary download missing provenance");
-        check(new String(Files.readAllBytes(new File(directory, "active_model").toPath()), StandardCharsets.UTF_8).trim().equals(name), "auxiliary model changed selection");
+        downloadDetector(detector, name);
         File auxiliary = new File(new File(directory, ModelInstaller.AUXILIARY_DIRECTORY), detector.fileName);
         check(hash(auxiliary).equals(detector.sha256), "detector bytes not pinned");
         Files.write(new File(directory, "model_language").toPath(), "en".getBytes(StandardCharsets.UTF_8));
@@ -161,9 +340,11 @@ final class ModelQualificationDeviceTest {
         check(!held.exists(), "stale detector fixture exists");
         Files.move(auxiliary.toPath(), held.toPath());
         try {
-            java.lang.reflect.Method select = ModelsActivity.class.getDeclaredMethod("selectModel", String.class);
-            select.setAccessible(true);
-            test.runOnMainSync(() -> { try { select.invoke(models, name); } catch (Exception e) { throw new AssertionError(e); } });
+            java.lang.reflect.Method reload = ModelsActivity.class.getDeclaredMethod("reloadModel", ModelsActivity.class);
+            reload.setAccessible(true);
+            // The model screen offers the detector instead of loading, so load it the way a restart does.
+            ImportedModelSelection.activate(directory, name);
+            test.runOnMainSync(() -> { try { reload.invoke(models, models); } catch (Exception e) { throw new AssertionError(e); } });
             long deadline = SystemClock.elapsedRealtime() + 300000;
             boolean rejected = false;
             while (SystemClock.elapsedRealtime() < deadline) {
@@ -192,6 +373,26 @@ final class ModelQualificationDeviceTest {
         report.put("english_only_switch", english);
         select(name);
         report.put("canary_switch_back", transcribe());
+    }
+
+    private void downloadDetector(ModelDescriptor detector, String name) throws Exception {
+        stage("download language detector");
+        java.util.concurrent.CountDownLatch terminal = new java.util.concurrent.CountDownLatch(1);
+        String[] failure = new String[1];
+        ModelDownloadTask.Handle handle = ModelDownloadTask.start(directory, detector, new ModelDownloadTask.Listener() {
+            public void onStarted(ModelDownloadTask.Handle handle) { }
+            public void onProgress(long downloaded, long total) { }
+            public void onComplete(String installed) { terminal.countDown(); }
+            public void onFailure(String reason) { failure[0] = reason; terminal.countDown(); }
+        });
+        if (!terminal.await(180, java.util.concurrent.TimeUnit.SECONDS)) {
+            handle.cancel();
+            check(terminal.await(40, java.util.concurrent.TimeUnit.SECONDS), "detector cancellation did not finish");
+            throw new AssertionError("detector download timed out");
+        }
+        check(failure[0] == null, "detector download failed: " + failure[0]);
+        check(SpokenLanguages.detectorInstalled(directory, ModelCatalog.findByFileName(name)), "auxiliary download missing provenance");
+        check(new String(Files.readAllBytes(new File(directory, "active_model").toPath()), StandardCharsets.UTF_8).trim().equals(name), "auxiliary model changed selection");
     }
 
     private void stage(String name) throws Exception {
@@ -243,17 +444,63 @@ final class ModelQualificationDeviceTest {
             try { begin.invoke(models, model, "catalog"); }
             catch (Exception error) { throw new AssertionError(error); }
         });
-        check(lifecycle.snapshot().state == ModelDownloadLifecycle.State.RUNNING
-                && model.id.equals(lifecycle.snapshot().modelId), "download did not start for requested model; check network/busy UI");
+        ModelDownloadLifecycle.Snapshot startedDownload = lifecycle.snapshot();
+        check(startedDownload.state == ModelDownloadLifecycle.State.RUNNING
+                && model.id.equals(startedDownload.modelId), "download did not start for requested model; check network/busy UI");
+        // Exercise a real pinned transfer without retaining the initiating Activity.
+        // The instrumentation process stays alive but the target UI is gone and HOME
+        // backgrounds the app, just as it would during an ordinary user download.
+        test.runOnMainSync(models::finish);
+        test.getUiAutomation().performGlobalAction(
+                android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME);
+        test.waitForIdleSync();
+        long destroyDeadline = SystemClock.elapsedRealtime() + 5000;
+        while (!models.isDestroyed() && SystemClock.elapsedRealtime() < destroyDeadline) {
+            test.waitForIdleSync();
+            SystemClock.sleep(50);
+        }
+        check(models.isDestroyed(), "initiating model picker was not destroyed");
+        long backgroundStartBytes = lifecycle.snapshot().downloaded;
+        check(lifecycle.isRunning(), "transfer ended before background scenario could be exercised");
+        android.app.ActivityManager activities = test.getTargetContext().getSystemService(android.app.ActivityManager.class);
+        long foregroundDeadline = SystemClock.elapsedRealtime() + 10000;
+        boolean foreground = false;
+        while (!foreground && SystemClock.elapsedRealtime() < foregroundDeadline) {
+            for (android.app.ActivityManager.RunningServiceInfo info : activities.getRunningServices(30)) {
+                if (info.foreground && info.service.getClassName().equals(ModelDownloadService.class.getName())) {
+                    foreground = true;
+                    break;
+                }
+            }
+            if (!foreground) SystemClock.sleep(100);
+        }
+        check(foreground, "model transfer is not a foreground service after activity destruction");
+        report.put("download_background_foreground_service_" + model.id, true);
+        report.put("download_background_start_bytes_" + model.id, backgroundStartBytes);
+        long backgroundMaxBytes = backgroundStartBytes;
         long lastProgress = 0;
         while (SystemClock.elapsedRealtime() - started < 1200000) {
             ModelDownloadLifecycle.Snapshot snapshot = lifecycle.snapshot();
+            backgroundMaxBytes = Math.max(backgroundMaxBytes, snapshot.downloaded);
             if (snapshot.state == ModelDownloadLifecycle.State.FAILED) throw new AssertionError("download: " + snapshot.failure);
             if (!lifecycle.isRunning() && VerifiedModelProvenance.isVerified(directory, file, model)) {
                 stage("hash " + model.fileName);
                 check(hash(file).equals(model.sha256), "downloaded bytes do not match pinned digest");
                 report.put("download_ms_" + model.id, SystemClock.elapsedRealtime() - started);
                 report.put("download_bytes_" + model.id, file.length());
+                check(backgroundMaxBytes > backgroundStartBytes || file.length() > backgroundStartBytes,
+                        "no download progress observed after picker destruction");
+                report.put("download_background_completed_" + model.id, true);
+                report.put("download_background_max_bytes_" + model.id, backgroundMaxBytes);
+                stage("load downloaded in background " + model.fileName);
+                long loadDeadline = SystemClock.elapsedRealtime() + 300000;
+                while (!file.getAbsolutePath().equals(loadedPath())
+                        && SystemClock.elapsedRealtime() < loadDeadline) SystemClock.sleep(100);
+                check(file.getAbsolutePath().equals(loadedPath()),
+                        "background installation did not update native engine");
+                report.put("download_background_native_loaded_" + model.id, true);
+                models = test.startActivitySync(new Intent(test.getTargetContext(), ModelsActivity.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                 stage("select downloaded " + model.fileName);
                 awaitLoaded(model.fileName);
                 return;
@@ -264,7 +511,7 @@ final class ModelQualificationDeviceTest {
             }
             SystemClock.sleep(250);
         }
-        lifecycle.cancel();
+        lifecycle.cancel(startedDownload);
         long cancelDeadline = SystemClock.elapsedRealtime() + 35000;
         while (lifecycle.isRunning() && SystemClock.elapsedRealtime() < cancelDeadline) SystemClock.sleep(100);
         check(!lifecycle.isRunning(), "download cancellation still pending; host must stop isolated process");

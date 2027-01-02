@@ -1,6 +1,5 @@
 package dev.notune.transcribe;
 
-import android.Manifest;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -21,7 +20,6 @@ import android.service.notification.StatusBarNotification;
 
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.ServiceCompat;
-import androidx.core.content.PermissionChecker;
 
 /** Sole owner for long-running microphone capture and on-device inference. */
 public final class ForegroundRecordingService extends Service {
@@ -137,18 +135,7 @@ public final class ForegroundRecordingService extends Service {
         if (TransientResultVault.global().peek() != null) return false;
         if (!ForegroundRecordingActivity.hasUsableModel(this)) return false;
         if (!ForegroundRecordingActivity.hasVisibleMicrophonePermission(this)) return false;
-        if (Build.VERSION.SDK_INT >= 33
-                && PermissionChecker.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-                != PermissionChecker.PERMISSION_GRANTED) return false;
-        NotificationManager nm = getSystemService(NotificationManager.class);
-        if (Build.VERSION.SDK_INT >= 24 && !nm.areNotificationsEnabled()) return false;
-        if (Build.VERSION.SDK_INT >= 26) {
-            NotificationChannel channel = nm.getNotificationChannel(CHANNEL_ID);
-            if (channel == null || channel.getImportance() == NotificationManager.IMPORTANCE_NONE) {
-                return false;
-            }
-        }
-        return true;
+        return ResultNotification.canPost(this);
     }
 
     private void startSession(int startId) {
@@ -401,10 +388,7 @@ public final class ForegroundRecordingService extends Service {
                 if (!TransientResultVault.global().commit(session.token, session.generation,
                         session.notificationNonce)
                         || !coordinator.resultReady(session.generation)) {
-                    TransientResultVault.global().rollback(session.token, session.generation,
-                            session.notificationNonce);
-                    cancelResultNotification(session.generation);
-                    failSession(session.generation);
+                    failPublication(session);
                     return;
                 }
                 boolean discardRequested = coordinator.finishPublication(session.generation);
@@ -415,7 +399,7 @@ public final class ForegroundRecordingService extends Service {
                 if (discardRequested) {
                     TransientResultVault.global().clear(session.token, session.generation,
                             session.notificationNonce);
-                    cancelResultNotification(session.generation);
+                    ResultNotification.cancel(this, session.generation);
                 }
                 stopSelfResult(latestStartId);
             });
@@ -425,10 +409,7 @@ public final class ForegroundRecordingService extends Service {
     public void onAudioLevel(float ignored) { }
     /** Content-free timing emitted only when the user opted into diagnostics. */
     public void onTranscriptionMetrics(long audioMs, long computeMs, int threads) {
-        DiagnosticLog.event(getFilesDir(), "timing",
-                "process=service,audio_ms=" + Math.max(0L, audioMs)
-                        + ",duration_ms=" + Math.max(0L, computeMs)
-                        + ",cpu_threads=" + Math.max(0, threads));
+        DiagnosticLog.transcriptionTiming(getFilesDir(), "service", audioMs, computeMs, threads);
     }
     public void onAutoStop() {
         main.post(() -> {
@@ -561,24 +542,26 @@ public final class ForegroundRecordingService extends Service {
         Runnable check = new Runnable() {
             @Override public void run() {
                 if (!ResultNotification.canPost(ForegroundRecordingService.this)) {
-                    TransientResultVault.global().rollback(session.token, session.generation,
-                            session.notificationNonce);
-                    cancelResultNotification(session.generation);
-                    failSession(session.generation);
+                    failPublication(session);
                 } else if (notificationMatches(RESULT_NOTIFICATION_ID, session,
                         ForegroundRecordingCoordinator.State.RESULT_READY, -1L)) {
                     confirmed.run();
                 } else if (android.os.SystemClock.elapsedRealtime() - started < NOTIFICATION_CONFIRM_TIMEOUT_MS) {
                     main.postDelayed(this, 50L);
                 } else {
-                    TransientResultVault.global().rollback(session.token, session.generation,
-                            session.notificationNonce);
-                    cancelResultNotification(session.generation);
-                    failSession(session.generation);
+                    failPublication(session);
                 }
             }
         };
         main.post(check);
+    }
+
+    /** Withdraws an unread result whose notification or hand-over could not be confirmed. */
+    private void failPublication(ForegroundRecordingCoordinator.Session session) {
+        TransientResultVault.global().rollback(session.token, session.generation,
+                session.notificationNonce);
+        ResultNotification.cancel(this, session.generation);
+        failSession(session.generation);
     }
 
     private void confirmActiveNotificationAbsentThen(
@@ -589,20 +572,14 @@ public final class ForegroundRecordingService extends Service {
                 if (!ResultNotification.canPost(ForegroundRecordingService.this)
                         || !notificationMatches(RESULT_NOTIFICATION_ID, session,
                         ForegroundRecordingCoordinator.State.RESULT_READY, -1L)) {
-                    TransientResultVault.global().rollback(session.token, session.generation,
-                            session.notificationNonce);
-                    cancelResultNotification(session.generation);
-                    failSession(session.generation);
+                    failPublication(session);
                 } else if (!notificationPresent(ACTIVE_NOTIFICATION_ID, null)) {
                     confirmed.run();
                 } else if (android.os.SystemClock.elapsedRealtime() - started
                         < NOTIFICATION_CONFIRM_TIMEOUT_MS) {
                     main.postDelayed(this, 50L);
                 } else {
-                    TransientResultVault.global().rollback(session.token, session.generation,
-                            session.notificationNonce);
-                    cancelResultNotification(session.generation);
-                    failSession(session.generation);
+                    failPublication(session);
                 }
             }
         };
@@ -668,7 +645,7 @@ public final class ForegroundRecordingService extends Service {
             String[] expectedActions = NotificationContract.forState(state).actions;
             if (notification.actions == null || notification.actions.length != expectedActions.length) return false;
             for (int i = 0; i < expectedActions.length; i++) {
-                if (!actionLabel(expectedActions[i]).contentEquals(notification.actions[i].title)) return false;
+                if (!NotificationContract.labelFor(expectedActions[i]).contentEquals(notification.actions[i].title)) return false;
             }
             return true;
         }
@@ -688,14 +665,6 @@ public final class ForegroundRecordingService extends Service {
             return true;
         }
         return false;
-    }
-
-    private void cancelResultNotification(long generation) {
-        ResultNotification.cancel(this, generation);
-    }
-
-    private static String actionLabel(String action) {
-        return NotificationContract.labelFor(action);
     }
 
     private void startForegroundCompat(Notification notification, boolean capture) {

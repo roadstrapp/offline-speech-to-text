@@ -27,9 +27,7 @@ import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.WindowManager;
-import android.widget.Button;
 import android.widget.TextView;
-import android.widget.LinearLayout;
 
 import androidx.annotation.RequiresApi;
 
@@ -52,7 +50,7 @@ public class LiveSubtitleService extends Service {
     private MediaProjection mMediaProjection;
     private AudioRecord mAudioRecord;
     private Thread mAudioThread;
-    private boolean isRecording = false;
+    private volatile boolean isRecording = false;
 
     private WindowManager mWindowManager;
     private View mOverlayView;
@@ -144,17 +142,24 @@ public class LiveSubtitleService extends Service {
             }
             mAudioThread = null;
         }
-        if (mAudioRecord != null) {
-            mAudioRecord.stop();
-            mAudioRecord.release();
-            mAudioRecord = null;
+        // Release the native capture reservation even if the recorder has failed.
+        cleanupNative();
+        AudioRecord recorder = mAudioRecord;
+        mAudioRecord = null;
+        if (recorder != null) {
+            try {
+                recorder.stop();
+            } catch (IllegalStateException error) {
+                Log.w(TAG, "AudioRecord could not stop", error);
+            } finally {
+                recorder.release();
+            }
         }
         if (mMediaProjection != null) {
             mMediaProjection.stop();
             mMediaProjection = null;
         }
         removeOverlay();
-        cleanupNative();
     }
 
     private void setupOverlay() {
@@ -174,17 +179,10 @@ public class LiveSubtitleService extends Service {
             startService(stopIntent);
         });
         
-        int layoutFlag;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            layoutFlag = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
-        } else {
-            layoutFlag = WindowManager.LayoutParams.TYPE_PHONE;
-        }
-
         WindowManager.LayoutParams params = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.WRAP_CONTENT,
-                layoutFlag,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | 
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT);
@@ -296,7 +294,8 @@ public class LiveSubtitleService extends Service {
             }
             
             isRecording = true;
-            mAudioThread = new Thread(this::audioLoop);
+            AudioRecord recorder = mAudioRecord;
+            mAudioThread = new Thread(() -> audioLoop(recorder));
             mAudioThread.start();
             
         } catch (Exception e) {
@@ -305,12 +304,13 @@ public class LiveSubtitleService extends Service {
         }
     }
 
-    private void audioLoop() {
+    private void audioLoop(AudioRecord recorder) {
         int bufferSize = 1024; // Process in small chunks
         short[] buffer = new short[bufferSize];
         float[] floatBuffer = new float[bufferSize];
         while (isRecording) {
-            int read = mAudioRecord.read(buffer, 0, bufferSize);
+            int read = recorder.read(buffer, 0, bufferSize);
+            if (!isRecording) return;
             if (read > 0) {
                 // Convert short to float
                 for (int i = 0; i < read; i++) {
@@ -324,7 +324,12 @@ public class LiveSubtitleService extends Service {
                     Log.e(TAG, "Audio read error: BAD_VALUE");
                 } else if (read == AudioRecord.ERROR_DEAD_OBJECT) {
                     Log.e(TAG, "Audio read error: DEAD_OBJECT");
-                    isRecording = false;
+                    mMainHandler.post(() -> {
+                        if (mAudioRecord != recorder) return;
+                        stopSubtitleSession();
+                        stopSelf();
+                    });
+                    return;
                 } else if (read == 0) {
                      // Sometimes happens if no audio is playing?
                 } else {
@@ -417,12 +422,10 @@ public class LiveSubtitleService extends Service {
     }
 
     private void createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            NotificationChannel channel = new NotificationChannel(CHANNEL_ID, "Live Subtitles", NotificationManager.IMPORTANCE_LOW);
-            NotificationManager manager = getSystemService(NotificationManager.class);
-            if (manager != null) {
-                manager.createNotificationChannel(channel);
-            }
+        NotificationChannel channel = new NotificationChannel(CHANNEL_ID, "Live Subtitles", NotificationManager.IMPORTANCE_LOW);
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (manager != null) {
+            manager.createNotificationChannel(channel);
         }
     }
 

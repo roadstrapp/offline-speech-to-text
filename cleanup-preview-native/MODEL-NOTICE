@@ -1,0 +1,5 @@
+Hex CleanupTaggerV3.1, from the Hex project (Anomaly), model release model-cleanup-tagger-3.
+https://github.com/anomalyco/hex/releases/tag/model-cleanup-tagger-3
+The upstream release describes the model as Apache-2.0 with jhu-clsp/ettin-encoder-32m as its encoder.
+The experimental app uses the unmodified INT8 ONNX model, tokenizer and runtime metadata.
+Runtime adapted from the MIT-licensed Hex implementation; see LICENSE-HEX.

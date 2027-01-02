@@ -1,0 +1,102 @@
+--- a/src/arch/qwen3_asr/model.cpp
++++ b/src/arch/qwen3_asr/model.cpp
+@@ -419,6 +419,26 @@
+     return k_chat_frame_tokens + T_enc + (lang_prefix_ids != nullptr ? static_cast<int>(lang_prefix_ids->size()) : 0);
+ }
+
++// Only tokenizers carrying the complete Reson8 control set (all six typed as
++// control tokens) get these defaults.
++std::vector<int32_t> rumble_controls(const transcribe::Tokenizer & tok) {
++    for (const char * token : {"<nodigits>", "<filler>", "<noverbatim>"}) {
++        const int32_t id = tok.find(token);
++        if (id < 0 || !tok.is_control(id)) {
++            return {};
++        }
++    }
++    const int32_t digits = tok.find("<digits>");
++    const int32_t nofiller = tok.find("<nofiller>");
++    const int32_t verbatim = tok.find("<verbatim>");
++    if (digits < 0 || !tok.is_control(digits) ||
++        nofiller < 0 || !tok.is_control(nofiller) ||
++        verbatim < 0 || !tok.is_control(verbatim)) {
++        return {};
++    }
++    return {digits, nofiller, verbatim};
++}
++
+ // Generic prompting -> system-message ids: vocabulary joined " " (measured
+ // better than ", ": fewer whole-dictionary dumps into the output), then
+ // " " + prompt verbatim. `budget` is the room the context window leaves
+@@ -426,9 +446,10 @@
+ // the context first, then terms (see fit_terms_and_context).
+ transcribe_status encode_system_context(const transcribe::Tokenizer & tok,
+                                         const transcribe_run_params * params,
+-                                        int                           budget,
++                                        int                           budget_after_controls,
++                                        const std::vector<int32_t> & controls,
+                                         std::vector<int32_t> &        out) {
+-    out.clear();
++    out = controls;
+     if (params == nullptr) {
+         return TRANSCRIBE_OK;
+     }
+@@ -439,11 +460,11 @@
+     }
+     transcribe::prompting::FittedPrompt fit;
+     if (const transcribe_status st = transcribe::prompting::fit_terms_and_context(
+-            tok, terms, { "", " ", "" }, ctx, std::max(budget, 0), "qwen3_asr run", fit);
++            tok, terms, { "", " ", "" }, ctx, std::max(budget_after_controls, 0), "qwen3_asr run", fit);
+         st != TRANSCRIBE_OK) {
+         return st;
+     }
+-    out = std::move(fit.term_ids);
++    out.insert(out.end(), fit.term_ids.begin(), fit.term_ids.end());
+     out.insert(out.end(), fit.ctx_ids.begin(), fit.ctx_ids.end());
+     return TRANSCRIBE_OK;
+ }
+@@ -700,7 +721,9 @@
+     // the same bound as the prompt gate below, checked before an over-length
+     // clip pays for the encoder.
+     const int ceiling = qwen3_context_ceiling(cc->n_ctx, cm->hparams);
+-    if (const int T_min = prompt_tokens_without_system(timing.T_enc, lang_prefix_ptr);
++    const auto controls = rumble_controls(cm->tok);
++    const int control_count = static_cast<int>(controls.size());
++    if (const int T_min = prompt_tokens_without_system(timing.T_enc, lang_prefix_ptr) + control_count;
+         T_min + k_gen_reserve > ceiling) {
+         transcribe::log_msg(TRANSCRIBE_LOG_LEVEL_ERROR,
+                             "qwen3_asr run: input too long — %d audio + %d prompt tokens "
+@@ -834,8 +857,8 @@
+     std::vector<int64_t> audio_positions;
+     std::vector<int32_t> system_ids;
+     if (const transcribe_status st = encode_system_context(
+-            cm->tok, params, ceiling - k_gen_reserve - prompt_tokens_without_system(T_enc, lang_prefix_ptr),
+-            system_ids);
++            cm->tok, params, ceiling - k_gen_reserve - prompt_tokens_without_system(T_enc, lang_prefix_ptr) - control_count,
++            controls, system_ids);
+         st != TRANSCRIBE_OK) {
+         return st;
+     }
+@@ -1670,11 +1693,13 @@
+     // that fit would get a different system context from run(), so the batch
+     // then goes serial (see fit_terms_and_context: otherwise the fits match).
+     const int ceiling       = qwen3_context_ceiling(cc->n_ctx, cm->hparams);
++    const auto controls = rumble_controls(cm->tok);
++    const int control_count = static_cast<int>(controls.size());
+     auto      system_budget = [&](int T_enc) {
+         return std::max(ceiling - k_gen_reserve - prompt_tokens_without_system(T_enc, lang_prefix_ptr), 0);
+     };
+     std::vector<int32_t> system_ids;
+-    if (encode_system_context(cm->tok, params, system_budget(0), system_ids) != TRANSCRIBE_OK) {
++    if (encode_system_context(cm->tok, params, std::max(system_budget(0) - control_count, 0), controls, system_ids) != TRANSCRIBE_OK) {
+         return run_batch_serial(cc, pcm, n_samples, n, params);
+     }
+
+@@ -1694,7 +1719,7 @@
+     // real max prompt length before allocating it.
+     std::vector<std::vector<float>> enc_hosts(n);
+     std::vector<int>                T_enc(n, 0);
+-    const int     T_enc_cap  = ceiling - k_gen_reserve - prompt_tokens_without_system(0, lang_prefix_ptr);
++    const int     T_enc_cap  = ceiling - k_gen_reserve - prompt_tokens_without_system(0, lang_prefix_ptr) - control_count;
+     const int64_t t_encpass0 = ggml_time_us();
+     if (const transcribe_status st = encode_all_batched(cc, cm, pcm, n_samples, n, T_enc_cap, valid, fail_status,
+                                                         enc_hosts, T_enc, mel_us, enc_us);

@@ -10,17 +10,24 @@
 //! (keeping the overlap the long-audio reconciliation needs) and, once the
 //! input has ended, the tail. Kept free of JNI so the policy runs in host tests.
 
+use crate::long_audio::WindowJoin;
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 #[derive(Debug)]
 pub(crate) enum Work {
     /// A complete intermediate window to decode.
-    Window(Vec<f32>),
+    Window(Window),
     /// Input ended: the remaining audio (possibly empty) and the total length.
-    Tail(Vec<f32>, u64),
+    Tail(Window, u64),
     /// Cancelled or failed: stop without decoding anything else.
     Stop,
+}
+
+#[derive(Debug)]
+pub(crate) struct Window {
+    pub(crate) samples: Vec<f32>,
+    pub(crate) join: WindowJoin,
 }
 
 /// Pending audio the decoder has not consumed yet. A writer faster than the model (a
@@ -37,31 +44,29 @@ pub(crate) const STOP_DRAIN_EXTRA: usize = 30 * 16_000;
 // A stream that arrives at the speed of speech is someone dictating, and they wait for
 // the result from the moment they stop. With windows cut only by the model's bound (up
 // to a minute) a dictation shorter than that is decoded entirely after the stop. For a
-// live stream a window may therefore end earlier, but only at a real pause, and with
-// the same overlap and text reconciliation as every other window. Without such a pause
-// nothing is cut early and the model's bound applies as before.
+// live stream a window may therefore end earlier, but only at a real pause. The caller
+// selects whether these pause cuts carry acoustic overlap. Without such a pause nothing
+// is cut early, and the model's overlapping window bound applies as before.
 
-/// Shortest early window, overlap included. Each window after the first repeats three
-/// seconds, so a shorter window spends a larger share of the model's time on repeated
-/// audio (a third at twelve seconds) and gives the model less context; twelve seconds is
-/// still longer than most single dictations to the keyboard. The undecoded rest at the
-/// end is then usually between 3 and 20 seconds of audio.
+/// Shortest early window, including any overlap. A shorter window gives the model less
+/// context and, where overlap is used, spends more of its time on repeated audio.
+/// Twelve seconds is still longer than most single dictations to the keyboard.
 pub(crate) const LIVE_MIN_WINDOW: usize = 12 * 16_000;
 /// 20 ms, as in `endpoint.rs`.
 const LIVE_FRAME: usize = 320;
 /// A pause is at least this long (500 ms). Stop consonants and short hesitations inside
 /// a phrase stay below 200 ms; half a second is a breath or the end of a phrase.
 const LIVE_PAUSE_FRAMES: usize = 25;
-/// The cut lies this far into the pause (200 ms), so the last word has ended and nearly
-/// all of the repeated three seconds before it is speech the two texts can be aligned on.
+/// The cut lies this far into the pause (200 ms), so the last word has ended. Where
+/// overlap is used, most of the three seconds before the cut can contain shared words.
 const LIVE_CUT_INTO_PAUSE: usize = 3_200;
 /// A pause frame is within this of the quietest tenth of the window...
 const LIVE_QUIET_ABOVE_FLOOR_DB: f32 = 8.0;
 /// ...and this far below its loudest frames. Where speech does not stand out this clearly
 /// from the background, no pause is trusted and nothing is cut early.
 const LIVE_QUIET_BELOW_SPEECH_DB: f32 = 15.0;
-/// Of the repeated audio before the cut, this much must be speech (1.5 of 3 s): the
-/// reconciliation needs shared words, otherwise the texts would only be joined.
+/// The three seconds before the cut must contain at least 1.5 s of speech. This avoids
+/// cutting after an empty passage and supplies shared words where overlap is used.
 const LIVE_OVERLAP_SPEECH_FRAMES: usize = 75;
 /// A stream counts as live while its audio is at most 1.25 times the time it took to
 /// arrive, plus two seconds for the first buffers. A saved recording written at once is
@@ -69,6 +74,9 @@ const LIVE_OVERLAP_SPEECH_FRAMES: usize = 75;
 /// earlier windows would only add repeated work.
 const LIVE_RATE_PERCENT: u64 = 125;
 const LIVE_HEAD_START_MS: u64 = 2_000;
+/// Wall-clock interval over which recent arrival pacing is sampled so a live stream that
+/// starts with a buffered catch-up burst resumes pause-aligned cutting once real-time pacing settles.
+const LIVE_RATE_WINDOW_MS: u64 = 3_000;
 
 /// Where an early window may end: 200 ms into the latest pause that starts at or after
 /// `LIVE_MIN_WINDOW` within the first `limit` samples, if the audio before it is speech.
@@ -119,6 +127,24 @@ fn live_cut(samples: &[f32], limit: usize, levels: &mut Vec<f32>) -> Option<usiz
     None
 }
 
+#[derive(Default, PartialEq, Eq)]
+enum QueuePhase {
+    #[default]
+    Open,
+    /// A caller Stop allows the reader to drain into the extra queue space.
+    Draining,
+    /// Input ended normally. Complete windows and the tail remain available.
+    Ended,
+    /// Cancelled, failed, or already returned the tail.
+    Stopped,
+}
+
+impl QueuePhase {
+    fn accepts_audio(&self) -> bool {
+        matches!(self, Self::Open | Self::Draining)
+    }
+}
+
 #[derive(Default)]
 struct State {
     buffer: crate::file_audio::Buffer,
@@ -126,15 +152,20 @@ struct State {
     /// When the first and the latest audio arrived, for the live-stream test.
     first_audio: Option<Instant>,
     arrival_ms: u64,
+    /// Cumulative time spent blocked on queue backpressure, excluded from live pacing.
+    backpressure_wait_ms: u64,
+    /// Recent arrival-rate checkpoint so an initial catch-up burst does not suppress live cuts forever.
+    rate_window_samples: u64,
+    rate_window_ms: u64,
+    recent_live: bool,
     /// Buffer length at the last search that found no early cut; nothing to repeat
     /// until more audio arrives.
     searched: usize,
     /// Energy of each complete frame from the current buffer start.
     live_levels: Vec<f32>,
-    ended: bool,
-    stopped: bool,
-    /// A caller Stop is draining: `STOP_DRAIN_EXTRA` applies.
-    stop_draining: bool,
+    /// How the next window begins relative to the preceding window.
+    next_join: WindowJoin,
+    phase: QueuePhase,
 }
 
 #[derive(Default)]
@@ -149,13 +180,18 @@ impl Queue {
         for chunk in samples.chunks(16_000) {
             let mut state = self.lock();
             let first = *state.first_audio.get_or_insert_with(Instant::now);
-            state.arrival_ms = first.elapsed().as_millis() as u64;
-            while !state.ended && !state.stopped && state.buffer.len() + chunk.len() > state.bound() {
+            let mut backpressured = false;
+            let mut wait_ms = 0u64;
+            while state.phase.accepts_audio() && state.buffer.len() + chunk.len() > state.bound() {
+                backpressured = true;
+                let wait_start = Instant::now();
                 state = self.changed.wait(state).unwrap_or_else(|p| p.into_inner());
+                wait_ms = wait_ms.saturating_add(wait_start.elapsed().as_millis() as u64);
             }
-            if state.ended || state.stopped { return; }
+            if !state.phase.accepts_audio() { return; }
             state.buffer.push(chunk);
-            state.total_samples = state.total_samples.saturating_add(chunk.len() as u64);
+            let arrival_ms = first.elapsed().as_millis() as u64;
+            state.note_arrival(arrival_ms, chunk.len() as u64, backpressured, wait_ms);
             drop(state);
             self.changed.notify_all();
         }
@@ -168,37 +204,45 @@ impl Queue {
     /// The caller stopped: its bounded drain may queue a little past the pending bound,
     /// and a reader waiting for room is released to perform it.
     pub(crate) fn drain_for_stop(&self) {
-        self.lock().stop_draining = true;
+        let mut state = self.lock();
+        if state.phase == QueuePhase::Open {
+            state.phase = QueuePhase::Draining;
+        }
+        drop(state);
         self.changed.notify_all();
     }
 
     /// No more input: what is buffered is decoded, then the tail.
     pub(crate) fn end(&self) {
-        self.lock().ended = true;
+        let mut state = self.lock();
+        if state.phase.accepts_audio() {
+            state.phase = QueuePhase::Ended;
+        }
+        drop(state);
         self.changed.notify_all();
     }
 
     /// Cancel or failure: the decoder stops at the next window boundary.
     pub(crate) fn stop(&self) {
-        self.lock().stopped = true;
+        self.lock().phase = QueuePhase::Stopped;
         self.changed.notify_all();
     }
 
     /// Blocks until there is work. `limit` is the model's window size.
-    pub(crate) fn next(&self, limit: usize) -> Work {
+    pub(crate) fn next(&self, limit: usize, pause_join: WindowJoin) -> Work {
         let mut state = self.lock();
         loop {
-            if state.stopped {
+            if state.phase == QueuePhase::Stopped {
                 return Work::Stop;
             }
-            if let Some(window) = state.take_window(limit) {
+            if let Some(window) = state.take_window(limit, pause_join) {
                 self.changed.notify_all();
                 return Work::Window(window);
             }
-            if state.ended {
-                state.stopped = true;
+            if state.phase == QueuePhase::Ended {
+                state.phase = QueuePhase::Stopped;
                 let total = state.total_samples;
-                return Work::Tail(state.buffer.finish(), total);
+                return Work::Tail(Window { samples: state.buffer.finish(), join: state.next_join }, total);
             }
             state = self
                 .changed
@@ -214,37 +258,83 @@ impl Queue {
 }
 
 impl State {
+    fn note_arrival(&mut self, arrival_ms: u64, added_samples: u64, backpressured: bool, wait_ms: u64) {
+        self.backpressure_wait_ms = self.backpressure_wait_ms.saturating_add(wait_ms);
+        let effective_ms = arrival_ms.saturating_sub(self.backpressure_wait_ms);
+        self.arrival_ms = effective_ms;
+        self.total_samples = self.total_samples.saturating_add(added_samples);
+        if backpressured {
+            self.rate_window_samples = self.total_samples;
+            self.rate_window_ms = effective_ms;
+            self.recent_live = false;
+            return;
+        }
+        let elapsed = effective_ms.saturating_sub(self.rate_window_ms);
+        let delta_audio_ms = self.total_samples.saturating_sub(self.rate_window_samples) / 16;
+        if elapsed >= LIVE_RATE_WINDOW_MS {
+            self.recent_live = delta_audio_ms <= elapsed * LIVE_RATE_PERCENT / 100;
+            self.rate_window_samples = self.total_samples;
+            self.rate_window_ms = effective_ms;
+        } else if delta_audio_ms > LIVE_RATE_WINDOW_MS * LIVE_RATE_PERCENT / 100 {
+            self.recent_live = false;
+            self.rate_window_samples = self.total_samples;
+            self.rate_window_ms = effective_ms;
+        }
+    }
+
     /// Audio arrives about as fast as it is spoken.
     fn live(&self) -> bool {
         let audio_ms = self.total_samples / 16;
-        audio_ms <= self.arrival_ms * LIVE_RATE_PERCENT / 100 + LIVE_HEAD_START_MS
+        let cumulative_live = self.backpressure_wait_ms == 0
+            && audio_ms <= self.arrival_ms * LIVE_RATE_PERCENT / 100 + LIVE_HEAD_START_MS;
+        cumulative_live || self.recent_live
     }
 
     /// The next window to decode, if one is complete. A live stream that is still open
     /// may end a window at a pause; otherwise, and always when there is no such pause,
     /// only the model's bound ends one. Windows are taken when the decoder is free, so
     /// a model that cannot keep up simply gets longer windows.
-    fn take_window(&mut self, limit: usize) -> Option<Vec<f32>> {
-        let cut = if !self.ended && self.live() && self.buffer.len() != self.searched {
+    fn take_window(&mut self, limit: usize, pause_join: WindowJoin) -> Option<Window> {
+        let cut = if self.phase.accepts_audio() && self.live() && self.buffer.len() != self.searched {
             self.searched = self.buffer.len();
             live_cut(self.buffer.samples(), limit, &mut self.live_levels)
         } else {
             None
         };
-        let window = match cut {
-            Some(cut) => Some(self.buffer.take_at(cut, limit)),
-            None => self.buffer.take_ready(limit),
+        let (samples, next_join) = if let Some(cut) = cut {
+            let overlap = match pause_join {
+                WindowJoin::Consecutive => 0,
+                WindowJoin::Overlapping => crate::long_audio::overlap_samples(limit),
+            };
+            (self.buffer.take_at(cut, overlap), pause_join)
+        } else {
+            (self.buffer.take_ready(limit)?, WindowJoin::Overlapping)
         };
-        if window.is_some() {
-            self.searched = 0;
-            // Both cuts move the buffer start and can change the frame alignment.
-            self.live_levels.clear();
-        }
-        window
+        self.searched = 0;
+        // Both cuts move the buffer start and can change the frame alignment.
+        self.live_levels.clear();
+        let join = std::mem::replace(&mut self.next_join, next_join);
+        Some(Window { samples, join })
     }
 
     fn bound(&self) -> usize {
-        if self.stop_draining { MAX_QUEUED + STOP_DRAIN_EXTRA } else { MAX_QUEUED }
+        if self.phase == QueuePhase::Draining { MAX_QUEUED + STOP_DRAIN_EXTRA } else { MAX_QUEUED }
+    }
+}
+
+#[cfg(test)]
+impl Queue {
+    /// Audio that took `arrival_ms` to arrive so far.
+    pub(crate) fn push_paced(&self, samples: &[f32], arrival_ms: u64) {
+        let mut state = self.lock();
+        state.first_audio.get_or_insert_with(Instant::now);
+        state.buffer.push(samples);
+        state.note_arrival(arrival_ms, samples.len() as u64, false, 0);
+    }
+
+    /// Returns ready work without blocking on the next arrival.
+    pub(crate) fn next_ready_with_join(&self, limit: usize, pause_join: WindowJoin) -> Option<Window> {
+        self.lock().take_window(limit, pause_join)
     }
 }
 
@@ -264,14 +354,16 @@ mod tests {
         let queue = Queue::default();
         queue.push(&speechless(5));
         queue.end();
-        match queue.next(LIMIT) {
-            Work::Tail(audio, total) => {
+        queue.drain_for_stop();
+        match queue.next(LIMIT, WindowJoin::Overlapping) {
+            Work::Tail(Window { samples: audio, .. }, total) => {
                 assert_eq!(audio.len(), 5 * 16_000);
                 assert_eq!(total, 5 * 16_000);
             }
             other => panic!("expected tail, got {other:?}"),
         }
-        assert!(matches!(queue.next(LIMIT), Work::Stop));
+        queue.end();
+        assert!(matches!(queue.next(LIMIT, WindowJoin::Overlapping), Work::Stop));
     }
 
     #[test]
@@ -293,8 +385,8 @@ mod tests {
         }
         assert!(windows >= 2, "expected windows before the end, got {windows}");
         queue.end();
-        match queue.next(LIMIT) {
-            Work::Tail(tail, total) => {
+        match queue.next(LIMIT, WindowJoin::Overlapping) {
+            Work::Tail(Window { samples: tail, .. }, total) => {
                 assert_eq!(total, 65 * 16_000);
                 // Windows overlap, so together they cover at least the whole input.
                 assert!(covered + tail.len() >= 65 * 16_000);
@@ -307,8 +399,11 @@ mod tests {
     fn stop_wins_over_buffered_audio_and_later_input_is_ignored() {
         let queue = Queue::default();
         queue.push(&speechless(65));
+        queue.end();
         queue.stop();
-        assert!(matches!(queue.next(LIMIT), Work::Stop));
+        queue.end();
+        queue.drain_for_stop();
+        assert!(matches!(queue.next(LIMIT, WindowJoin::Overlapping), Work::Stop));
         queue.push(&speechless(1));
         assert_eq!(queue.total_samples(), 65 * 16_000);
     }
@@ -318,13 +413,13 @@ mod tests {
         let queue = Arc::new(Queue::default());
         let decoder = {
             let queue = queue.clone();
-            std::thread::spawn(move || queue.next(LIMIT))
+            std::thread::spawn(move || queue.next(LIMIT, WindowJoin::Overlapping))
         };
         std::thread::sleep(Duration::from_millis(50));
         queue.push(&speechless(2));
         queue.end();
         match decoder.join().unwrap() {
-            Work::Tail(audio, total) => {
+            Work::Tail(Window { samples: audio, .. }, total) => {
                 assert_eq!(audio.len(), 2 * 16_000);
                 assert_eq!(total, 2 * 16_000);
             }
@@ -345,8 +440,8 @@ mod tests {
             }
         }
         queue.end();
-        match queue.next(limit) {
-            Work::Tail(tail, total) => {
+        match queue.next(limit, WindowJoin::Overlapping) {
+            Work::Tail(Window { samples: tail, .. }, total) => {
                 assert_eq!(total, audio.len() as u64);
                 (windows, tail, peak)
             }
@@ -482,8 +577,8 @@ mod tests {
             }
         }
         queue.end();
-        match queue.next(limit) {
-            Work::Tail(tail, total) => {
+        match queue.next(limit, WindowJoin::Overlapping) {
+            Work::Tail(Window { samples: tail, .. }, total) => {
                 assert_eq!(total, audio.len() as u64);
                 assert_eq!(rebuilt(&windows, &tail, limit), audio, "audio lost or repeated");
                 (windows, tail, cuts)
@@ -494,6 +589,45 @@ mod tests {
 
     fn rms(samples: &[f32]) -> f32 {
         (samples.iter().map(|x| x * x).sum::<f32>() / samples.len().max(1) as f32).sqrt()
+    }
+
+    #[test]
+    fn disjoint_live_pause_leaves_the_following_size_cut_overlapping() {
+        let mut audio = Vec::new();
+        talk(14_000, 0.002, &mut audio);
+        hush(900, 0.002, &mut audio);
+        let prefix = audio.len();
+        talk(65_000, 0.002, &mut audio);
+
+        let queue = Queue::default();
+        for (index, frame) in audio[..prefix].chunks(320).enumerate() {
+            queue.push_paced(frame, index as u64 * 20);
+        }
+        let policy = WindowJoin::Consecutive;
+        let pause = queue.next_ready_with_join(MINUTE, policy).expect("live pause");
+        let cut = pause.samples.len();
+        assert_eq!(pause.join, WindowJoin::Consecutive);
+        assert!(cut < prefix && cut > 14 * 16_000);
+        assert_eq!(pause.samples, audio[..cut]);
+
+        // A later size-bound cut retains its audio even though it follows a pause.
+        queue.push_paced(&audio[prefix..], prefix as u64 / 16);
+        let bounded = queue.next_ready_with_join(MINUTE, policy).expect("size-bound cut");
+        assert_eq!(bounded.join, WindowJoin::Consecutive);
+        assert_eq!(bounded.samples, audio[cut..cut + bounded.samples.len()]);
+
+        queue.end();
+        let Work::Tail(tail, total) = queue.next(MINUTE, policy) else {
+            panic!("expected remaining audio");
+        };
+        assert_eq!(total, audio.len() as u64);
+        assert_eq!(tail.join, WindowJoin::Overlapping);
+        let overlap = crate::long_audio::overlap_samples(MINUTE);
+        assert_eq!(tail.samples, audio[cut + bounded.samples.len() - overlap..]);
+        assert_eq!(
+            rebuilt(&[bounded.samples], &tail.samples, MINUTE),
+            audio[cut..],
+        );
     }
 
     #[test]
@@ -608,6 +742,98 @@ mod tests {
     }
 
     #[test]
+    fn live_stream_after_initial_catchup_burst_resumes_pause_aligned_windows() {
+        let mut burst = Vec::new();
+        talk(9_500, 0.002, &mut burst);
+        hush(700, 0.002, &mut burst);
+
+        let mut live_part = Vec::new();
+        for _ in 0..3 {
+            talk(6_840, 0.002, &mut live_part);
+            hush(700, 0.002, &mut live_part);
+        }
+
+        let queue = Queue::default();
+        // Initial 10.2 s buffered burst arrives immediately (e.g., queued follow-up handoff).
+        queue.push_paced(&burst, 50);
+        assert!(queue.next_ready(MINUTE).is_none());
+
+        // Subsequent speech streams live at real-time speed (100 ms per 100 ms).
+        let mut windows = Vec::new();
+        for (index, buffer) in live_part.chunks(1_600).enumerate() {
+            let arrival_ms = 50 + (index as u64 + 1) * 100;
+            queue.push_paced(buffer, arrival_ms);
+            while let Some(window) = queue.next_ready(MINUTE) {
+                windows.push(window);
+            }
+        }
+        queue.end();
+        let tail = match queue.next(MINUTE, WindowJoin::Overlapping) {
+            Work::Tail(Window { samples: tail, .. }, total) => {
+                assert_eq!(total, (burst.len() + live_part.len()) as u64);
+                tail
+            }
+            other => panic!("expected tail, got {other:?}"),
+        };
+        assert!(!windows.is_empty(), "expected pause-aligned cut once live pacing resumed");
+        assert!(tail.len() <= 20 * 16_000, "tail stayed short: {} samples", tail.len());
+    }
+
+    #[test]
+    fn backpressured_fast_writer_does_not_flip_to_live_cutting() {
+        let mut state = State::default();
+        state.note_arrival(0, 60 * 16_000, false, 0);
+        assert!(!state.live());
+        // Even a 60-second queue wait (long enough to cross the cumulative threshold) must stay non-live.
+        state.note_arrival(60_000, 16_000, true, 60_000);
+        assert!(!state.live());
+        state.note_arrival(60_050, 20 * 16_000, false, 0);
+        assert!(!state.live());
+    }
+
+    #[test]
+    fn queue_push_under_backpressure_keeps_model_windows_instead_of_live_cuts() {
+        let mut audio = Vec::new();
+        // 160 s of speech with clean pauses every 15 s (> MAX_QUEUED = 120 s).
+        for _ in 0..10 {
+            talk(15_300, 0.002, &mut audio);
+            hush(700, 0.002, &mut audio);
+        }
+        let queue = Arc::new(Queue::default());
+        let writer_queue = Arc::clone(&queue);
+        let total_samples = audio.len() as u64;
+        let writer = std::thread::spawn(move || {
+            writer_queue.push(&audio);
+            writer_queue.end();
+        });
+        // Hold the writer in Queue::push's backpressure wait before draining slowly.
+        let start = Instant::now();
+        while queue.total_samples() < MAX_QUEUED as u64 && start.elapsed() < Duration::from_secs(2) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        let mut window_lengths = Vec::new();
+        loop {
+            match queue.next(MINUTE, WindowJoin::Overlapping) {
+                Work::Window(window) => window_lengths.push(window.samples.len()),
+                Work::Tail(_, total) => {
+                    assert_eq!(total, total_samples);
+                    break;
+                }
+                Work::Stop => panic!("unexpected stop"),
+            }
+        }
+        writer.join().unwrap();
+        assert!(!window_lengths.is_empty());
+        assert!(
+            window_lengths.iter().all(|&len| len >= 45 * 16_000),
+            "backpressured fast writer must keep model-sized windows instead of ~15s live cuts, got {window_lengths:?}",
+        );
+        assert!(queue.lock().backpressure_wait_ms > 0);
+        assert!(!queue.lock().live());
+    }
+
+    #[test]
     fn recording_written_at_once_keeps_the_models_windows() {
         let mut audio = Vec::new();
         for _ in 0..7 {
@@ -698,17 +924,9 @@ mod tests {
     impl Queue {
         /// Test helper: a ready window without blocking.
         fn next_ready(&self, limit: usize) -> Option<Vec<f32>> {
-            self.lock().take_window(limit)
+            self.next_ready_with_join(limit, WindowJoin::Overlapping).map(|window| window.samples)
         }
 
-        /// Test helper: audio that took `arrival_ms` to arrive so far.
-        fn push_paced(&self, samples: &[f32], arrival_ms: u64) {
-            let mut state = self.lock();
-            state.first_audio.get_or_insert_with(Instant::now);
-            state.arrival_ms = arrival_ms;
-            state.buffer.push(samples);
-            state.total_samples += samples.len() as u64;
-        }
     }
 }
 
@@ -750,12 +968,6 @@ mod caller_end_tests {
     use std::os::fd::AsRawFd;
     use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
     use std::sync::{mpsc, Arc};
-
-    impl Queue {
-        fn ended(&self) -> bool {
-            self.lock().ended
-        }
-    }
 
     /// Releases the real queue's tail, checking the shared end already published its
     /// reason and closed the input, as the decoder's tail priority relies on.
@@ -838,7 +1050,7 @@ mod caller_end_tests {
         // Stop owns the claim: the cap tick releases nothing and leaves the input open.
         assert!(!capped);
         assert_eq!(releases.load(Ordering::SeqCst), 0);
-        assert!(!queue.ended());
+        assert!(queue.lock().phase.accepts_audio());
         assert!(!input_closed.load(Ordering::SeqCst));
         assert_eq!(end_reason.load(Ordering::SeqCst), 0);
         resume_tx.send(()).unwrap();
@@ -847,14 +1059,14 @@ mod caller_end_tests {
         assert!(matches!(end, InputEnd::Drained));
         assert_eq!(received, pcm);
         assert_eq!(releases.load(Ordering::SeqCst), 1);
-        match queue.next(20 * 16_000) {
-            Work::Tail(audio, total) => {
+        match queue.next(20 * 16_000, WindowJoin::Overlapping) {
+            Work::Tail(Window { samples: audio, .. }, total) => {
                 assert_eq!(total, pcm.len() as u64);
                 assert_eq!(audio.len(), pcm.len());
             }
             other => panic!("expected tail, got {other:?}"),
         }
-        assert!(matches!(queue.next(20 * 16_000), Work::Stop));
+        assert!(matches!(queue.next(20 * 16_000, WindowJoin::Overlapping), Work::Stop));
         // The decoder admits the tail as foreground only when the caller ended the input.
         assert_eq!(end_reason.load(Ordering::SeqCst), EndReason::Stopped as u8);
         assert!(ended_by_caller(&end_reason));

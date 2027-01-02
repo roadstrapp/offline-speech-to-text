@@ -23,7 +23,7 @@ public final class ImeTranscriptRecoveryActivity extends AppCompatActivity {
     private Button keep;
     private Button delete;
     private final ExecutorService recoveryIo = Executors.newSingleThreadExecutor();
-    private String displayedText;
+    private PendingTranscriptRecovery displayed;
     private int loadGeneration;
 
     @Override protected void onCreate(Bundle state) {
@@ -52,92 +52,91 @@ public final class ImeTranscriptRecoveryActivity extends AppCompatActivity {
 
     private void loadRecord() {
         int generation = ++loadGeneration;
-        displayedText = null;
+        displayed = null;
         transcript.setText(R.string.ime_recovery_loading);
         copy.setEnabled(false);
         keep.setVisibility(View.VISIBLE);
         delete.setVisibility(View.GONE);
         recoveryIo.execute(() -> {
-            PendingTranscriptRecord.Entry pending = PendingImeTranscriptStore.read(this);
-            String pendingText = pending == null ? EmergencyTranscriptBuffer.peek() : pending.text;
-            boolean hasRecord = pending == null && PendingImeTranscriptStore.hasRecordFast(this);
-            runOnUiThread(() -> renderLoaded(generation, pendingText, hasRecord));
+            PendingTranscriptRecovery pending = PendingImeTranscriptStore.readRecovery(this);
+            runOnUiThread(() -> renderLoaded(generation, pending));
         });
     }
 
-    private void renderLoaded(int generation, String pendingText, boolean damaged) {
+    private void renderLoaded(int generation, PendingTranscriptRecovery pending) {
         if (generation != loadGeneration || isFinishing() || isDestroyed()) return;
-        displayedText = pendingText;
-        if (pendingText == null) {
+        displayed = pending;
+        if (pending == null || pending.text == null) {
+            boolean damaged = pending != null;
             transcript.setText(damaged
                     ? R.string.ime_recovery_damaged : R.string.ime_recovery_unavailable);
             copy.setEnabled(false);
             keep.setVisibility(View.GONE);
             delete.setVisibility(damaged ? View.VISIBLE : View.GONE);
-            return;
+        } else {
+            transcript.setText(pending.text);
+            copy.setEnabled(true);
+            keep.setVisibility(View.VISIBLE);
+            delete.setVisibility(View.VISIBLE);
         }
-        transcript.setText(pendingText);
-        copy.setEnabled(true);
-        keep.setVisibility(View.VISIBLE);
-        delete.setVisibility(View.VISIBLE);
+        delete.setEnabled(pending != null);
     }
 
     private void copyAndClear() {
-        String pendingText = displayedText;
-        if (pendingText == null) {
+        PendingTranscriptRecovery record = displayed;
+        if (record == null || record.text == null) {
             loadRecord();
             return;
         }
         try {
-            if (!TranscriptClipboard.copy(this, pendingText)) {
+            if (!TranscriptClipboard.copy(this, record.text)) {
                 Toast.makeText(this, R.string.ime_recovery_copy_failed, Toast.LENGTH_LONG).show();
                 return;
             }
-            copy.setEnabled(false);
-            recoveryIo.execute(() -> {
-                boolean cleared = PendingImeTranscriptStore.clear(this);
-                runOnUiThread(() -> {
-                    if (cleared) {
-                        EmergencyTranscriptBuffer.clear();
-                        Toast.makeText(this, R.string.ime_recovery_copied,
-                                Toast.LENGTH_SHORT).show();
-                        finish();
-                    } else {
-                        copy.setEnabled(true);
-                        Toast.makeText(this, R.string.ime_recovery_clear_failed,
-                                Toast.LENGTH_LONG).show();
-                    }
-                });
-            });
         } catch (RuntimeException unavailable) {
             Toast.makeText(this, R.string.ime_recovery_copy_failed, Toast.LENGTH_LONG).show();
+            return;
         }
+        clearDisplayed(record, true);
     }
 
     private void confirmDelete() {
+        PendingTranscriptRecovery record = displayed;
+        if (record == null) return;
         new MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.ime_recovery_delete_title)
                 .setMessage(R.string.ime_recovery_delete_message)
                 .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(R.string.ime_recovery_delete, (dialog, which) -> {
-                    copy.setEnabled(false);
-                    delete.setEnabled(false);
-                    recoveryIo.execute(() -> {
-                        boolean cleared = PendingImeTranscriptStore.clear(this);
-                        runOnUiThread(() -> {
-                            if (cleared) {
-                                EmergencyTranscriptBuffer.clear();
-                                finish();
-                            } else {
-                                copy.setEnabled(displayedText != null);
-                                delete.setEnabled(true);
-                                Toast.makeText(this, R.string.ime_recovery_clear_failed,
-                                        Toast.LENGTH_LONG).show();
-                            }
-                        });
-                    });
-                })
+                .setPositiveButton(R.string.ime_recovery_delete,
+                        (dialog, which) -> clearDisplayed(record, false))
                 .show();
+    }
+
+    private void clearDisplayed(PendingTranscriptRecovery record, boolean copied) {
+        copy.setEnabled(false);
+        delete.setEnabled(false);
+        recoveryIo.execute(() -> {
+            PendingTranscriptFiles.ClearResult result =
+                    PendingImeTranscriptStore.clearRecovery(this, record);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (result == PendingTranscriptFiles.ClearResult.FAILED) {
+                    copy.setEnabled(displayed != null && displayed.text != null);
+                    delete.setEnabled(displayed != null);
+                    Toast.makeText(this, R.string.ime_recovery_clear_failed,
+                            Toast.LENGTH_LONG).show();
+                    return;
+                }
+                if (copied) {
+                    Toast.makeText(this, R.string.ime_recovery_copied, Toast.LENGTH_SHORT).show();
+                }
+                if (result == PendingTranscriptFiles.ClearResult.CHANGED) {
+                    loadRecord();
+                } else {
+                    finish();
+                }
+            });
+        });
     }
 
     @Override protected void onDestroy() {

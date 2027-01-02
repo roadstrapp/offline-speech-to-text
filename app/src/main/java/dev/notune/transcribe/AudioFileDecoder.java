@@ -6,7 +6,6 @@ import android.media.MediaCodec;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.net.Uri;
-import android.util.Log;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;

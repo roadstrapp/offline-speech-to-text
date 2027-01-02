@@ -1,0 +1,11 @@
+<merge xmlns:android="http://schemas.android.com/apk/res/android">
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:gravity="center_vertical" android:minHeight="60dp"
+        android:fontFamily="sans-serif-medium" android:textSize="23sp" android:textStyle="bold"
+        android:textColor="@color/colorOnSurface" android:letterSpacing="0.03"
+        android:text="@string/ostt_brand" android:drawableStart="@drawable/ic_mic"
+        android:drawableTint="@color/colorPrimary" android:drawablePadding="6dp" />
+    <dev.notune.transcribe.SpeechLandscapeView
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginHorizontal="-24dp" android:layout_marginBottom="14dp" />
+</merge>

@@ -22,13 +22,10 @@ final class ResultNotification {
         if (Build.VERSION.SDK_INT >= 33
                 && PermissionChecker.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
                 != PermissionChecker.PERMISSION_GRANTED) return false;
-        if (Build.VERSION.SDK_INT >= 24 && !manager.areNotificationsEnabled()) return false;
-        if (Build.VERSION.SDK_INT >= 26) {
-            NotificationChannel channel = manager.getNotificationChannel(
-                    ForegroundRecordingService.CHANNEL_ID);
-            return channel != null && channel.getImportance() != NotificationManager.IMPORTANCE_NONE;
-        }
-        return true;
+        if (!manager.areNotificationsEnabled()) return false;
+        NotificationChannel channel = manager.getNotificationChannel(
+                ForegroundRecordingService.CHANNEL_ID);
+        return channel != null && channel.getImportance() != NotificationManager.IMPORTANCE_NONE;
     }
 
     static void post(Context context, TransientResultVault.Entry entry) {

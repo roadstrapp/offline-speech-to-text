@@ -109,11 +109,20 @@ pub(crate) enum StitchOutcome {
 #[cfg(test)]
 pub(crate) fn stitch_with_join(previous: &str, next: &str) -> (String, StitchOutcome) {
     let mut text = previous.to_owned();
-    let outcome = stitch_into(&mut text, next);
+    let outcome = stitch_into(&mut text, next, WindowJoin::Overlapping);
     (text, outcome)
 }
 
-pub(crate) fn stitch_into(previous: &mut String, next: &str) -> StitchOutcome {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum WindowJoin {
+    /// A pause separates the windows, and each sample is decoded only once.
+    #[default]
+    Consecutive,
+    /// The windows share samples and the corresponding words can be reconciled.
+    Overlapping,
+}
+
+pub(crate) fn stitch_into(previous: &mut String, next: &str, join: WindowJoin) -> StitchOutcome {
     let left = previous.trim_start();
     let start = previous.len() - left.len();
     previous.truncate(start + left.trim_end().len());
@@ -129,8 +138,9 @@ pub(crate) fn stitch_into(previous: &mut String, next: &str) -> StitchOutcome {
         return StitchOutcome::Aligned { truncated_at: previous.len() };
     }
 
-    let Some((truncated_at, contextual_start, replaced_first)) = find_alignment(previous, next)
-    else {
+    let alignment = (join == WindowJoin::Overlapping)
+        .then(|| find_alignment(previous, next)).flatten();
+    let Some((truncated_at, contextual_start, replaced_first)) = alignment else {
         previous.push(' ');
         let join = previous.len();
         previous.push_str(next);
@@ -369,10 +379,24 @@ mod tests {
     }
 
     #[test]
+    fn consecutive_windows_keep_deliberately_repeated_words() {
+        let phrase = "I will say that again";
+        let mut previous = format!("{phrase}.");
+        let next = format!("{phrase}, and then continue.");
+        let join = previous.len() + 1;
+        assert_eq!(
+            stitch_into(&mut previous, &next, WindowJoin::Consecutive),
+            StitchOutcome::Fallback { join },
+        );
+        assert_eq!(&previous[join..], next);
+        assert_eq!(previous, format!("{phrase}. {next}"));
+    }
+
+    #[test]
     fn stitching_reports_utf8_offsets_after_trimming_previous_text() {
         let mut previous = " \u{2002}α言.\u{2003}Ŋoa dé word.\t".to_owned();
         assert_eq!(
-            stitch_into(&mut previous, "  ŋoa dé word remains. \n"),
+            stitch_into(&mut previous, "  ŋoa dé word remains. \n", WindowJoin::Overlapping),
             StitchOutcome::Aligned {
                 truncated_at: "α言.".len(),
             }
@@ -380,7 +404,7 @@ mod tests {
         assert_eq!(previous, "α言. Ŋoa dé word remains.");
         let join = previous.len() + 1;
         assert_eq!(
-            stitch_into(&mut previous, "δ dawn."),
+            stitch_into(&mut previous, "δ dawn.", WindowJoin::Overlapping),
             StitchOutcome::Fallback { join }
         );
         assert_eq!(&previous[join..], "δ dawn.");

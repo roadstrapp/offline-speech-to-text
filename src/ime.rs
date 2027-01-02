@@ -42,10 +42,26 @@ pub unsafe extern "system" fn Java_dev_notune_transcribe_RustInputMethodService_
     _class: JClass,
     auto_stop: jboolean,
     trailing_pause_ms: jni::sys::jint,
+    preview_id: jni::sys::jlong,
 ) {
     let mut guard = IME_STATE.lock().unwrap();
     if let Some(state) = guard.as_mut() {
-        voice_session::start_recording(env, state, auto_stop != JNI_FALSE, trailing_pause_ms);
+        voice_session::start_recording(
+            env, state, auto_stop != JNI_FALSE, trailing_pause_ms, preview_id,
+        );
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn Java_dev_notune_transcribe_RustInputMethodService_cancelRecordingPreview(
+    env: JNIEnv,
+    caller: JObject,
+) {
+    let mut guard = IME_STATE.lock().unwrap();
+    if let Some(state) = guard.as_mut().filter(|state| {
+        env.is_same_object(&state.target_ref, &caller).unwrap_or(false)
+    }) {
+        voice_session::stop_recording_preview(state);
     }
 }
 

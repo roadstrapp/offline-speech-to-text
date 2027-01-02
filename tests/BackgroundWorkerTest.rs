@@ -98,10 +98,14 @@ mod long_audio;
 
 #[derive(Default)]
 struct Control {
+    tiny_asr: bool,
     calls: usize,
     decoded_lengths: Vec<usize>,
     refreshes: usize,
     request_terms: Vec<String>,
+    request_language: Option<String>,
+    request_model_identity: Option<String>,
+    expected_model_identity: Option<String>,
     panic_on_refresh: bool,
     entered: bool,
     release: bool,
@@ -117,11 +121,53 @@ mod engine {
     pub(crate) static INFERENCE_GATE: std::sync::LazyLock<crate::inference_gate::Gate> =
         std::sync::LazyLock::new(crate::inference_gate::Gate::default);
     use super::*;
+    use std::collections::VecDeque;
     static ENGINE: OnceLock<Mutex<Option<Arc<Mutex<Engine>>>>> = OnceLock::new();
+    static COLD_LOADS: Mutex<VecDeque<ColdLoad>> = Mutex::new(VecDeque::new());
+    static LOAD_STATUSES: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+
+    pub(super) struct ColdLoad {
+        pub statuses: &'static [&'static str],
+        pub result: Result<Arc<Mutex<Engine>>, &'static str>,
+        pub started: mpsc::Sender<()>,
+        pub resume: Option<mpsc::Receiver<()>>,
+    }
+
+    pub(super) fn set_cold_loads(loads: impl IntoIterator<Item = ColdLoad>) {
+        *ENGINE.get_or_init(|| Mutex::new(None)).lock().unwrap() = None;
+        *COLD_LOADS.lock().unwrap() = loads.into_iter().collect();
+        LOAD_STATUSES.lock().unwrap().clear();
+    }
+
+    pub(super) fn load_statuses() -> Vec<&'static str> {
+        LOAD_STATUSES.lock().unwrap().clone()
+    }
+
+    fn load(report_status: bool) -> Result<Arc<Mutex<Engine>>, String> {
+        let attempt = COLD_LOADS.lock().unwrap().pop_front();
+        let Some(attempt) = attempt else {
+            return get_engine().ok_or_else(|| "not loaded".into());
+        };
+        if report_status {
+            LOAD_STATUSES.lock().unwrap().extend(attempt.statuses);
+        }
+        let _ = attempt.started.send(());
+        if let Some(resume) = attempt.resume {
+            resume.recv_timeout(Duration::from_secs(5)).unwrap();
+        }
+        attempt.result.map_err(str::to_string)
+    }
     pub struct Engine {
         pub limit: Option<usize>,
         pub control: SharedControl,
     }
+    #[derive(Default)]
+    pub(crate) struct RecognitionRequest {
+        pub(crate) terms: Vec<String>,
+        pub(crate) language: Option<String>,
+        pub(crate) model_identity: Option<String>,
+    }
+
     pub struct TranscriptionJob {
         count: usize,
         text: String,
@@ -142,15 +188,28 @@ mod engine {
             .unwrap()
             .clone()
     }
-    pub fn ensure_loaded_from_thread(
+    #[allow(dead_code)] // Used by the regression's pre-fix control.
+    pub fn load_current_engine_from_thread(
         _: &Arc<JavaVM>,
         _: &objects::GlobalRef,
-    ) -> Result<(), String> {
-        Err("not loaded".into())
+    ) -> Result<Arc<Mutex<Engine>>, String> {
+        load(true)
+    }
+    pub fn load_current_engine_silently_from_thread(
+        _: &Arc<JavaVM>,
+        _: &objects::GlobalRef,
+    ) -> Result<Arc<Mutex<Engine>>, String> {
+        load(false)
+    }
+    pub fn pin_current_engine(_: &mut JNIEnv, _: &objects::JObject) -> Result<Arc<Mutex<Engine>>, String> {
+        get_engine().ok_or_else(|| "not loaded".into())
     }
     impl Engine {
         pub fn background_window_limit(&self) -> Option<usize> {
             self.limit
+        }
+        pub fn tiny_asr_background_window_limit(&self) -> Option<usize> {
+            self.limit.filter(|_| self.control.0.lock().unwrap().tiny_asr)
         }
         pub fn diagnostic_family(&self) -> i32 {
             2
@@ -162,13 +221,30 @@ mod engine {
             drop(state);
             assert!(!panic, "injected term refresh panic");
         }
-        pub fn begin_request_transcription(&self, request_terms: &[String]) -> TranscriptionJob {
-            self.control.0.lock().unwrap().request_terms = request_terms.to_vec();
-            TranscriptionJob {
+        pub fn begin_request_transcription(&self, request: &RecognitionRequest)
+            -> Result<TranscriptionJob, String>
+        {
+            self.validate_recognition_request(request)?;
+            let mut control = self.control.0.lock().unwrap();
+            control.request_terms.clone_from(&request.terms);
+            control.request_language.clone_from(&request.language);
+            control.request_model_identity.clone_from(&request.model_identity);
+            Ok(TranscriptionJob {
                 count: 0,
                 text: String::new(),
-            }
+            })
         }
+
+        pub fn validate_recognition_request(&self, request: &RecognitionRequest) -> Result<(), String> {
+            let control = self.control.0.lock().unwrap();
+            if request.model_identity.is_some() && control.expected_model_identity.is_some()
+                && request.model_identity != control.expected_model_identity
+            {
+                return Err("The speech model changed; try again".into());
+            }
+            Ok(())
+        }
+
         pub fn prepared_window_count(job: &TranscriptionJob) -> usize {
             job.count
         }
@@ -253,6 +329,21 @@ fn setup(
     Arc<Mutex<background_chunking::CaptureBuffer>>,
     SharedControl,
 ) {
+    setup_with_preparation(limit, fail_at, panic_at, block,
+        background_transcription::CapturePreparation::BoundedModels)
+}
+
+fn setup_with_preparation(
+    limit: Option<usize>,
+    fail_at: Option<usize>,
+    panic_at: Option<usize>,
+    block: bool,
+    policy: background_transcription::CapturePreparation,
+) -> (
+    background_transcription::BackgroundTranscriber,
+    Arc<Mutex<background_chunking::CaptureBuffer>>,
+    SharedControl,
+) {
     let control = Arc::new((
         Mutex::new(Control {
             fail_at,
@@ -270,7 +361,7 @@ fn setup(
     let worker = background_transcription::BackgroundTranscriber::start_with_capture(
         Arc::new(JavaVM),
         objects::GlobalRef,
-        Some(capture.clone()),
+        Some((capture.clone(), policy)),
     );
     (worker, capture, control)
 }
@@ -333,6 +424,18 @@ fn preparation_matches_deferred_audio_and_cleans_only_once() {
 }
 
 #[test]
+fn tiny_asr_capture_reuses_the_completed_window_at_stop() {
+    let _serial = TEST_LOCK.lock().unwrap();
+    let (worker, capture, control) = setup_with_preparation(Some(16_000), None, None, false,
+        background_transcription::CapturePreparation::TinyAsr);
+    control.0.lock().unwrap().tiny_asr = true;
+    capture.lock().unwrap().push(&audio());
+    worker.request_preparation();
+    wait_for(&control, 1);
+    assert_eq!(finish(&worker, &capture).1, 1);
+}
+
+#[test]
 fn failed_preparation_retains_original_and_retries_only_at_stop() {
     let _serial = TEST_LOCK.lock().unwrap();
     for panic_at in [None, Some(1)] {
@@ -389,22 +492,31 @@ fn panic_after_a_success_discards_mutated_cache_and_decodes_every_word() {
 }
 
 #[test]
-fn request_words_reach_the_one_job_of_their_request_and_no_other() {
+fn recognition_options_reach_only_their_own_job() {
     let _serial = TEST_LOCK.lock().unwrap();
     let (_, _, control) = setup(None, None, None, false);
     let words = vec!["Droneboard".to_string(), "Zapstore".to_string()];
-    let worker = background_transcription::BackgroundTranscriber::start_with_request_terms(
+    let worker = background_transcription::BackgroundTranscriber::start_recognition_request(
         Arc::new(JavaVM),
         objects::GlobalRef,
-        words.clone(),
+        engine::RecognitionRequest {
+            terms: words.clone(),
+            language: Some("de".into()),
+            model_identity: Some("model.gguf".into()),
+        },
     );
     let completion = worker.finish(audio(), 55_000).unwrap();
     assert!(matches!(
         completion.recv_timeout(Duration::from_secs(5)).unwrap(),
         background_transcription::Completion::Finished { .. }
     ));
-    assert_eq!(control.0.lock().unwrap().request_terms, words);
-    // The next request sent none: nothing is carried over from the previous one.
+    {
+        let control = control.0.lock().unwrap();
+        assert_eq!(control.request_terms, words);
+        assert_eq!(control.request_language.as_deref(), Some("de"));
+        assert_eq!(control.request_model_identity.as_deref(), Some("model.gguf"));
+    }
+    // The next request sent no options.
     let worker = background_transcription::BackgroundTranscriber::start(
         Arc::new(JavaVM),
         objects::GlobalRef,
@@ -414,7 +526,180 @@ fn request_words_reach_the_one_job_of_their_request_and_no_other() {
         completion.recv_timeout(Duration::from_secs(5)).unwrap(),
         background_transcription::Completion::Finished { .. }
     ));
-    assert!(control.0.lock().unwrap().request_terms.is_empty());
+    let control = control.0.lock().unwrap();
+    assert!(control.request_terms.is_empty());
+    assert!(control.request_language.is_none());
+    assert!(control.request_model_identity.is_none());
+}
+
+#[test]
+fn selection_change_after_short_capture_starts_keeps_its_admitted_engine() {
+    let _serial = TEST_LOCK.lock().unwrap();
+    use background_transcription::{BackgroundTranscriber, Completion};
+
+    for model_identity in [None, Some("4|old model".to_string())] {
+        let (_, _, admitted) = setup(None, None, None, false);
+        admitted.0.lock().unwrap().expected_model_identity = Some("4|old model".to_string());
+        let worker = match model_identity {
+            Some(identity) => BackgroundTranscriber::start_recognition_request(
+                Arc::new(JavaVM),
+                objects::GlobalRef,
+                engine::RecognitionRequest {
+                    language: Some("de".into()),
+                    model_identity: Some(identity),
+                    ..engine::RecognitionRequest::default()
+                },
+            ),
+            None => BackgroundTranscriber::start_with_capture(Arc::new(JavaVM), objects::GlobalRef, None),
+        };
+
+        // Simulate the downloader committing a later engine before Stop. No
+        // utterance window has been prepared and the worker need not have run.
+        let (_, _, next) = setup(None, None, None, false);
+        next.0.lock().unwrap().expected_model_identity = Some("5|new model".to_string());
+        let completion = worker.finish(vec![0.1; 4000], 4000).unwrap();
+        let result = completion.recv_timeout(Duration::from_secs(5)).unwrap();
+        let Completion::Finished { text, pipeline, .. } = result else {
+            panic!("expected a transcript");
+        };
+        assert!(text.unwrap().ends_with("cleaned once"));
+        assert_eq!(pipeline.prepared_windows, 0);
+        assert_eq!(admitted.0.lock().unwrap().calls, 1);
+        assert_eq!(next.0.lock().unwrap().calls, 0);
+    }
+}
+
+#[test]
+fn named_short_capture_refuses_an_engine_that_was_replaced_before_admission() {
+    let _serial = TEST_LOCK.lock().unwrap();
+    use background_transcription::{BackgroundTranscriber, Completion};
+
+    let (_, _, current) = setup(None, None, None, false);
+    current.0.lock().unwrap().expected_model_identity = Some("5|new model".to_string());
+    let worker = BackgroundTranscriber::start_recognition_request(
+        Arc::new(JavaVM),
+        objects::GlobalRef,
+        engine::RecognitionRequest {
+            language: Some("de".into()),
+            model_identity: Some("4|old model".into()),
+            ..engine::RecognitionRequest::default()
+        },
+    );
+    let completion = worker.finish(vec![0.1; 4000], 4000).unwrap();
+    let result = completion.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(matches!(result, Completion::Finished { text: Err(error), .. }
+        if error == "The speech model changed; try again"));
+    assert_eq!(current.0.lock().unwrap().calls, 0);
+}
+
+#[test]
+fn cold_capture_pins_the_loaded_revision_and_keeps_fallback_silent() {
+    let _serial = TEST_LOCK.lock().unwrap();
+    use background_transcription::{BackgroundTranscriber, Completion};
+
+    let (_, _, admitted) = setup(None, None, None, false);
+    admitted.0.lock().unwrap().expected_model_identity = Some("4|old model".into());
+    let (started, loading) = mpsc::channel();
+    engine::set_cold_loads([engine::ColdLoad {
+        statuses: &["Waiting for model...", "Error loading selected model; using built-in model", "Ready"],
+        result: Ok(engine::get_engine().unwrap()),
+        started,
+        resume: None,
+    }]);
+    let worker = BackgroundTranscriber::start_recognition_request(
+        Arc::new(JavaVM),
+        objects::GlobalRef,
+        engine::RecognitionRequest {
+            language: Some("de".into()),
+            model_identity: Some("4|old model".into()),
+            ..engine::RecognitionRequest::default()
+        },
+    );
+    loading.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(engine::load_statuses().is_empty());
+
+    let (_, _, replacement) = setup(None, None, None, false);
+    replacement.0.lock().unwrap().expected_model_identity = Some("5|new model".into());
+    let completion = worker.finish(vec![0.1; 4000], 4000).unwrap();
+    assert!(matches!(completion.recv_timeout(Duration::from_secs(5)).unwrap(),
+        Completion::Finished { text: Ok(_), .. }));
+    assert_eq!(admitted.0.lock().unwrap().calls, 1);
+    assert_eq!(replacement.0.lock().unwrap().calls, 0);
+    assert!(engine::load_statuses().is_empty());
+}
+
+#[test]
+fn a_cold_load_failure_retries_at_stop_and_reports_one_completion() {
+    let _serial = TEST_LOCK.lock().unwrap();
+    use background_transcription::{BackgroundTranscriber, Completion};
+
+    let (started, loading) = mpsc::channel();
+    let (release, resume) = mpsc::channel();
+    let (retried, retry) = mpsc::channel();
+    engine::set_cold_loads([
+        engine::ColdLoad {
+            statuses: &["Waiting for model...", "Error: no model installed"],
+            result: Err("no model installed"),
+            started,
+            resume: Some(resume),
+        },
+        engine::ColdLoad {
+            statuses: &["Checking assets...", "Error: model unavailable"],
+            result: Err("model unavailable"),
+            started: retried,
+            resume: None,
+        },
+    ]);
+    let worker = BackgroundTranscriber::start(Arc::new(JavaVM), objects::GlobalRef);
+    loading.recv_timeout(Duration::from_secs(5)).unwrap();
+    let prewarm_statuses = engine::load_statuses();
+    release.send(()).unwrap();
+    assert!(prewarm_statuses.is_empty());
+    assert!(matches!(retry.try_recv(), Err(mpsc::TryRecvError::Empty)));
+
+    let completion = worker.finish(vec![0.1; 4000], 4000).unwrap();
+    retry.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(matches!(completion.recv_timeout(Duration::from_secs(5)).unwrap(),
+        Completion::Finished { text: Err(error), .. } if error == "model unavailable"));
+    assert!(engine::load_statuses().is_empty());
+    assert!(worker.finish(vec![0.1; 4000], 4000).is_none());
+    assert!(matches!(completion.recv_timeout(Duration::from_secs(5)),
+        Err(mpsc::RecvTimeoutError::Disconnected)));
+}
+
+#[test]
+fn cancel_during_cold_loading_does_not_notify_or_wait_for_request_validation() {
+    let _serial = TEST_LOCK.lock().unwrap();
+    use background_transcription::{BackgroundTranscriber, Completion};
+
+    let (_, _, control) = setup(None, None, None, false);
+    let loaded = engine::get_engine().unwrap();
+    let held_engine = loaded.lock().unwrap();
+    let (started, loading) = mpsc::channel();
+    let (release, resume) = mpsc::channel();
+    engine::set_cold_loads([engine::ColdLoad {
+        statuses: &["Waiting for model...", "Ready"],
+        result: Ok(loaded.clone()),
+        started,
+        resume: Some(resume),
+    }]);
+    let worker = BackgroundTranscriber::start_recognition_request(
+        Arc::new(JavaVM),
+        objects::GlobalRef,
+        engine::RecognitionRequest {
+            language: Some("de".into()),
+            ..engine::RecognitionRequest::default()
+        },
+    );
+    loading.recv_timeout(Duration::from_secs(5)).unwrap();
+    let completion = worker.cancel().unwrap();
+    assert!(worker.finish(vec![0.1; 4000], 4000).is_none());
+    release.send(()).unwrap();
+    let result = completion.recv_timeout(Duration::from_secs(5));
+    drop(held_engine);
+    assert!(matches!(result, Ok(Completion::Cancelled)));
+    assert!(engine::load_statuses().is_empty());
+    assert_eq!(control.0.lock().unwrap().calls, 0);
 }
 
 #[test]

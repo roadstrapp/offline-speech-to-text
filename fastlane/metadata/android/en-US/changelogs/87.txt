@@ -1,0 +1,3 @@
+In Settings → Diagnostics, use the Transcript text switch to start or stop capture. OSTT asks before it saves text and stops automatically after one hour.
+
+Export report has a matching switch to include saved text. It starts off for every report.
